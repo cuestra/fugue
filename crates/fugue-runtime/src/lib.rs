@@ -1,0 +1,23 @@
+//! Fugue local runtime.
+//!
+//! Today this is the single-node, virtual-time executor from DESIGN.md §7 and
+//! milestones 1–2 of §18: logical tags, staged writes, commit-then-publish,
+//! explicit no-change markers, delayed edges for feedback, queued effects and
+//! a bounded schedule.
+//!
+//! Not here yet, on purpose: transport (milestone 3), assets and audio
+//! (milestone 4), clock mapping and the readiness protocol (milestone 5),
+//! video and the spatial profile (milestones 7+). The executor is written so
+//! those can attach without changing tag semantics: an effect becomes a
+//! message, an input cause becomes a received frame, a tick becomes a mapped
+//! clock instant.
+
+pub mod core_ops;
+pub mod error;
+pub mod executor;
+pub mod scheduler;
+
+pub use core_ops::{CAPTURE_KIND, Capture, SOURCE_KIND};
+pub use error::{ExecError, RuntimeDiagnostic};
+pub use executor::{CommitRecord, EffectRecord, Executor, ExecutorLimits};
+pub use scheduler::Scheduler;

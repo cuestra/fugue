@@ -3,5 +3,20 @@
 version = 4
 
 [[package]]
-name = "fugue"
+name = "fugue-ir"
 version = "0.1.0"
+
+[[package]]
+name = "fugue-runtime"
+version = "0.1.0"
+dependencies = [
+ "fugue-ir",
+ "fugue-sdk",
+]
+
+[[package]]
+name = "fugue-sdk"
+version = "0.1.0"
+dependencies = [
+ "fugue-ir",
+]

@@ -1,0 +1,340 @@
+//! The operator registry (LANGUAGE_SPEC.md §10, DESIGN.md §6).
+//!
+//! A descriptor is what the rest of the system is allowed to know about a
+//! native operator: a stable identifier, a version, port schemas, its
+//! execution class and the capabilities it needs. The builder copies that
+//! information into the IR so a graph stays self-describing, and the runtime
+//! uses the factory to instantiate the operator on the node that will run it.
+//!
+//! Registration is manual in slice 1 on purpose (DESIGN.md §6: "manual
+//! registration is sufficient for MVP"; derive macros and a versioned plugin
+//! ABI come later).
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+
+use fugue_ir::{ExecutionClass, ParamMap, PortSchema, TypeSchema, schema::signal_of};
+
+use crate::traits::{
+    ControlOperator, EffectBatch, EvalContext, InputSnapshot, OperatorError, OutputBatch,
+};
+use crate::wire::Wire;
+
+pub type Factory =
+    Arc<dyn Fn(&ParamMap) -> Result<Box<dyn ControlOperator>, OperatorError> + Send + Sync>;
+
+#[derive(Clone)]
+pub struct OperatorDescriptor {
+    /// Stable identifier, e.g. `audio.rms`. Dotted, module-qualified.
+    pub kind: String,
+    /// Implementation version. Schemas are versioned independently of
+    /// implementation (DESIGN.md §4), so this is the *operator* version.
+    pub version: String,
+    pub ports: Vec<PortSchema>,
+    pub execution: ExecutionClass,
+    /// Capabilities the deployment must grant before arming.
+    pub capabilities: Vec<String>,
+    pub summary: String,
+    pub factory: Factory,
+}
+
+impl fmt::Debug for OperatorDescriptor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OperatorDescriptor")
+            .field("kind", &self.kind)
+            .field("version", &self.version)
+            .field("ports", &self.ports)
+            .field("execution", &self.execution)
+            .field("capabilities", &self.capabilities)
+            .finish_non_exhaustive()
+    }
+}
+
+impl OperatorDescriptor {
+    pub fn new(
+        kind: impl Into<String>,
+        version: impl Into<String>,
+        ports: Vec<PortSchema>,
+        execution: ExecutionClass,
+        factory: Factory,
+    ) -> Self {
+        Self {
+            kind: kind.into(),
+            version: version.into(),
+            ports,
+            execution,
+            capabilities: Vec::new(),
+            summary: String::new(),
+            factory,
+        }
+    }
+
+    pub fn requires_capability(mut self, capability: impl Into<String>) -> Self {
+        self.capabilities.push(capability.into());
+        self
+    }
+
+    pub fn summary(mut self, summary: impl Into<String>) -> Self {
+        self.summary = summary.into();
+        self
+    }
+
+    pub fn instantiates(
+        &self,
+        params: &ParamMap,
+    ) -> Result<Box<dyn ControlOperator>, OperatorError> {
+        (self.factory)(params)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RegistryError {
+    Duplicate { kind: String, version: String },
+    NotFound { kind: String },
+}
+
+impl fmt::Display for RegistryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RegistryError::Duplicate { kind, version } => write!(
+                f,
+                "operator `{kind}` version `{version}` is already registered"
+            ),
+            RegistryError::NotFound { kind } => {
+                write!(f, "no registered operator has kind `{kind}`")
+            }
+        }
+    }
+}
+
+impl std::error::Error for RegistryError {}
+
+/// Cloning is cheap (the descriptors are behind `Arc`s), which is what lets a
+/// builder borrow one while a caller keeps its own.
+#[derive(Clone, Debug, Default)]
+pub struct Registry {
+    descriptors: BTreeMap<(String, String), Arc<OperatorDescriptor>>,
+}
+
+impl Registry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(&mut self, descriptor: OperatorDescriptor) -> Result<(), RegistryError> {
+        let key = (descriptor.kind.clone(), descriptor.version.clone());
+        if self.descriptors.contains_key(&key) {
+            return Err(RegistryError::Duplicate {
+                kind: key.0,
+                version: key.1,
+            });
+        }
+        self.descriptors.insert(key, Arc::new(descriptor));
+        Ok(())
+    }
+
+    /// Resolve `kind` at the requested version, or the highest registered
+    /// version when none is requested. Versions compare numerically by
+    /// dot-separated component, which is enough for the `0.1.0` style used in
+    /// the design document.
+    pub fn resolve(
+        &self,
+        kind: &str,
+        version: Option<&str>,
+    ) -> Result<Arc<OperatorDescriptor>, RegistryError> {
+        if let Some(version) = version
+            && let Some(descriptor) = self.descriptors.get(&(kind.to_owned(), version.to_owned()))
+        {
+            return Ok(descriptor.clone());
+        }
+        if version.is_some() {
+            return Err(RegistryError::NotFound {
+                kind: kind.to_owned(),
+            });
+        }
+        self.descriptors
+            .iter()
+            .filter(|((registered_kind, _), _)| registered_kind == kind)
+            .max_by_key(|((_, registered_version), _)| version_rank(registered_version))
+            .map(|(_, descriptor)| descriptor.clone())
+            .ok_or_else(|| RegistryError::NotFound {
+                kind: kind.to_owned(),
+            })
+    }
+
+    pub fn contains(&self, kind: &str, version: &str) -> bool {
+        self.descriptors
+            .contains_key(&(kind.to_owned(), version.to_owned()))
+    }
+
+    /// Every registered `(kind, version)`, sorted.
+    pub fn entries(&self) -> Vec<(String, String)> {
+        self.descriptors.keys().cloned().collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.descriptors.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.descriptors.is_empty()
+    }
+
+    /// Register a pure, single-input function lifted over a signal (§5:
+    /// "pure functions lift pointwise over signals"). Ports are `x` and `out`.
+    ///
+    /// Purity is a trusted contract here, as §10 states; a macro that proves it
+    /// is not available and would not be sound anyway.
+    pub fn register_fn1<A, B, F>(
+        &mut self,
+        kind: &str,
+        version: &str,
+        f: F,
+    ) -> Result<(), RegistryError>
+    where
+        A: Wire,
+        B: Wire,
+        F: Fn(A) -> B + Clone + Send + Sync + 'static,
+    {
+        let descriptor = OperatorDescriptor::new(
+            kind,
+            version,
+            vec![
+                PortSchema::input("x", signal_of::<A>()),
+                PortSchema::output("out", signal_of::<B>()),
+            ],
+            ExecutionClass::Pure,
+            Arc::new(move |_params: &ParamMap| Ok(Box::new(Lift1::new(f.clone())))),
+        )
+        .summary("pure unary function lifted pointwise over a signal");
+        self.register(descriptor)
+    }
+
+    /// Register a pure binary function lifted over signals. Ports are `a`, `b`
+    /// and `out`. The output is recomputed whenever either input changes,
+    /// using the *current* value of the other (a pointwise lift over signals,
+    /// not over updates).
+    pub fn register_fn2<A, B, C, F>(
+        &mut self,
+        kind: &str,
+        version: &str,
+        f: F,
+    ) -> Result<(), RegistryError>
+    where
+        A: Wire,
+        B: Wire,
+        C: Wire,
+        F: Fn(A, B) -> C + Clone + Send + Sync + 'static,
+    {
+        let descriptor = OperatorDescriptor::new(
+            kind,
+            version,
+            vec![
+                PortSchema::input("a", signal_of::<A>()),
+                PortSchema::input("b", signal_of::<B>()),
+                PortSchema::output("out", signal_of::<C>()),
+            ],
+            ExecutionClass::Pure,
+            Arc::new(move |_params: &ParamMap| Ok(Box::new(Lift2::new(f.clone())))),
+        )
+        .summary("pure binary function lifted pointwise over signals");
+        self.register(descriptor)
+    }
+}
+
+fn version_rank(version: &str) -> Vec<u64> {
+    version
+        .split('.')
+        .map(|part| {
+            let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse().unwrap_or(0)
+        })
+        .collect()
+}
+
+fn port_error(error: impl fmt::Display) -> OperatorError {
+    OperatorError::new(format!("operator port contract violated: {error}"))
+}
+
+struct Lift1<A, B, F> {
+    f: F,
+    _marker: std::marker::PhantomData<fn(A) -> B>,
+}
+
+impl<A, B, F> Lift1<A, B, F> {
+    fn new(f: F) -> Self {
+        Self {
+            f,
+            _marker: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<A, B, F> ControlOperator for Lift1<A, B, F>
+where
+    A: Wire,
+    B: Wire,
+    F: Fn(A) -> B + Send,
+{
+    fn evaluate(
+        &mut self,
+        _ctx: &EvalContext,
+        inputs: &InputSnapshot<'_>,
+        outputs: &mut OutputBatch<'_>,
+        _effects: &mut EffectBatch<'_>,
+    ) -> Result<(), OperatorError> {
+        match inputs.update::<A>("x").map_err(port_error)? {
+            fugue_ir::Update::Value(value) => {
+                outputs.set("out", (self.f)(value)).map_err(port_error)
+            }
+            // No input update means no output update: a pure lift is pointwise,
+            // it does not re-emit stale values (§5).
+            fugue_ir::Update::NoChange => Ok(()),
+        }
+    }
+}
+
+struct Lift2<A, B, C, F> {
+    f: F,
+    _marker: std::marker::PhantomData<fn(A, B) -> C>,
+}
+
+impl<A, B, C, F> Lift2<A, B, C, F> {
+    fn new(f: F) -> Self {
+        Self {
+            f,
+            _marker: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<A, B, C, F> ControlOperator for Lift2<A, B, C, F>
+where
+    A: Wire,
+    B: Wire,
+    C: Wire,
+    F: Fn(A, B) -> C + Send,
+{
+    fn evaluate(
+        &mut self,
+        _ctx: &EvalContext,
+        inputs: &InputSnapshot<'_>,
+        outputs: &mut OutputBatch<'_>,
+        _effects: &mut EffectBatch<'_>,
+    ) -> Result<(), OperatorError> {
+        let a_changed = inputs.changed("a").map_err(port_error)?;
+        let b_changed = inputs.changed("b").map_err(port_error)?;
+        if !a_changed && !b_changed {
+            return Ok(());
+        }
+        let a = inputs.required::<A>("a").map_err(port_error)?;
+        let b = inputs.required::<B>("b").map_err(port_error)?;
+        outputs.set("out", (self.f)(a, b)).map_err(port_error)
+    }
+}
+
+/// Helper for descriptors whose operator needs a concrete element schema.
+pub fn element_schema_of<T: Wire>() -> TypeSchema {
+    fugue_ir::schema::element_schema(&signal_of::<T>()).clone()
+}

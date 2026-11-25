@@ -1,0 +1,1076 @@
+//! Local reactive executor (DESIGN.md §7, LANGUAGE_SPEC.md §5).
+//!
+//! The executor is deliberately the boring part of the system: one thread, one
+//! dependency order, an explicit dirty set per tag, staged writes that become
+//! visible to observers only when the tag commits. Everything interesting
+//! (transport, clocks, media) is meant to sit *around* this, not inside it.
+//!
+//! Per tag the executor does exactly five things:
+//!
+//! 1. applies the cause for this microstep (initial commit, a host input
+//!    write, or a clock tick) and computes the dirty set;
+//! 2. evaluates dirty operators in dependency order, writer-to-staged;
+//! 3. commits: staged writes become the committed values;
+//! 4. publishes committed changes to observers, and only now enqueues the
+//!    effects operators asked for;
+//! 5. rolls this tag's change set into the previous-change set that delayed
+//!    edges read, and clears the per-tag state.
+//!
+//! Steps 3 and 4 are the ones §5 and DESIGN.md §7 are strict about: an
+//! observer never sees a partially updated graph, and an effect is never
+//! performed before the state that justifies it is committed.
+//!
+//! ## Slice-1 shape
+//!
+//! * Storage is a flat vector of scalar [`Value`] slots, one per indicator
+//!   (output) port. Operator *inputs* read a per-tag snapshot copied from the
+//!   slots, so input reads and output writes can never alias.
+//! * Intensity: values are cloned into the snapshot. That is a deliberate
+//!   correctness-first choice; see docs/SEMANTICS.md.
+//! * Dirty propagation is conservative: a dirty operator's consumers are
+//!   marked dirty even if it ends up writing nothing. Pruning on explicit
+//!   no-change markers is a later optimisation, and the markers are already
+//!   in place for it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fugue_ir::{
+    Consistency, Duration, Endpoint, Epoch, ExecutionClass, Graph, OperatorId, ParamValue,
+    Severity, Tag, TypeSchema, Value, element_schema, validate,
+};
+use fugue_sdk::{
+    ControlOperator, EffectBatch, EvalContext, InputIndex, InputPortRef, InputSnapshot,
+    OutputBatch, OutputIndex, OutputPortRef, PendingEffect, Registry,
+};
+
+use crate::core_ops;
+use crate::error::{ExecError, RuntimeDiagnostic};
+
+/// Bounds the executor enforces so a bad graph cannot hang a show
+/// (DESIGN.md §7: "guard against unbounded microsteps and excessive operator
+/// execution time").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExecutorLimits {
+    /// Independent causes that may land on one logical instant. Each gets its
+    /// own microstep, so this bounds microsteps per instant.
+    pub max_microsteps_per_instant: u32,
+    /// Operator evaluations permitted inside one tag.
+    pub max_operator_evaluations_per_tag: u32,
+}
+
+impl Default for ExecutorLimits {
+    fn default() -> Self {
+        Self {
+            max_microsteps_per_instant: 32,
+            max_operator_evaluations_per_tag: 10_000,
+        }
+    }
+}
+
+/// A committed value change, as an observer sees it: after the tag, never
+/// during it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommitRecord {
+    pub tag: Tag,
+    pub endpoint: Endpoint,
+    pub value: Value,
+}
+
+/// An effect an operator asked for, stamped with the tag whose commit made it
+/// legitimate.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectRecord {
+    pub tag: Tag,
+    pub operator: OperatorId,
+    pub label: String,
+    pub payload: Vec<(String, Value)>,
+    pub severity: Severity,
+}
+
+#[derive(Clone, Debug)]
+struct Cause {
+    /// Lower runs first when causes share an instant (LANGUAGE_SPEC.md §5:
+    /// simultaneous events are ordered by declared priority first).
+    priority: i32,
+    /// Stable origin, the second tie-break.
+    origin: fugue_ir::OriginId,
+    /// Monotonic sequence within an origin, the third tie-break.
+    sequence: u64,
+    kind: CauseKind,
+}
+
+#[derive(Clone, Debug)]
+enum CauseKind {
+    /// The commit that happens once when the graph starts.
+    Initial,
+    /// A value written by the host into a declared input.
+    External { slot: usize, value: Value },
+    /// A tick of a periodic control clock.
+    Tick { clock: fugue_ir::ClockId },
+}
+
+impl Cause {
+    fn initial() -> Self {
+        Self {
+            priority: i32::MIN,
+            origin: fugue_ir::OriginId::new("runtime"),
+            sequence: 0,
+            kind: CauseKind::Initial,
+        }
+    }
+
+    fn external(slot: usize, value: Value, sequence: u64) -> Self {
+        Self {
+            priority: 0,
+            origin: fugue_ir::OriginId::new("host"),
+            sequence,
+            kind: CauseKind::External { slot, value },
+        }
+    }
+
+    fn tick(clock: fugue_ir::ClockId) -> Self {
+        Self {
+            priority: 0,
+            origin: fugue_ir::OriginId::new(format!("clock:{clock}")),
+            sequence: 0,
+            kind: CauseKind::Tick { clock },
+        }
+    }
+}
+
+/// One operator instance, its ports, and where its slots live.
+struct OpSlot {
+    id: OperatorId,
+    kind: String,
+    version: String,
+    /// Position in `Graph::operators`, for looking the instance back up.
+    instance_position: usize,
+    externally_driven: bool,
+    /// Set for clock-triggered stateful operators.
+    clock: Option<fugue_ir::ClockId>,
+    /// `None` for host-driven inputs: there is no operator to evaluate.
+    operator: Option<Box<dyn ControlOperator>>,
+    inputs: InputIndex,
+    /// Producer slot per input port, in the same order as `inputs`. `None`
+    /// means the input has no producer and reads as absent.
+    input_slots: Vec<Option<usize>>,
+    outputs: OutputIndex,
+    /// First of this operator's contiguous slot range.
+    output_base: usize,
+}
+
+#[derive(Clone, Debug)]
+struct Slots {
+    /// Last committed value per port.
+    committed: Vec<Option<Value>>,
+    /// This tag's staged write per port. Only meaningful where `staged_dirty`
+    /// is set.
+    staged: Vec<Option<Value>>,
+    /// Did this tag write the port?
+    staged_dirty: Vec<bool>,
+    /// Did this tag's commit change the port?
+    changed: Vec<bool>,
+    /// Did the previous tag's commit change the port? This is what a delayed
+    /// edge reads.
+    prev_changed: Vec<bool>,
+}
+
+impl Slots {
+    fn new(count: usize) -> Self {
+        Self {
+            committed: vec![None; count],
+            staged: vec![None; count],
+            staged_dirty: vec![false; count],
+            changed: vec![false; count],
+            prev_changed: vec![false; count],
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.committed.len()
+    }
+}
+
+pub struct Executor {
+    graph: Graph,
+    ops: Vec<OpSlot>,
+    /// Operator indices in dependency order over instantaneous edges.
+    eval_order: Vec<usize>,
+    slots: Slots,
+    /// Slot index of every output port.
+    slot_of_endpoint: BTreeMap<Endpoint, usize>,
+    /// Slot index -> the endpoint it belongs to (every slot is an output).
+    endpoint_of_slot: Vec<Endpoint>,
+    /// Declared element schema per slot, for injection checks.
+    schema_of_slot: Vec<TypeSchema>,
+    /// Non-delayed consumers of a slot, by operator index.
+    consumer_ops_of_slot: BTreeMap<usize, Vec<usize>>,
+    /// Non-delayed consumers of an operator, by operator index.
+    consumer_ops_of_op: BTreeMap<usize, Vec<usize>>,
+    dirty: Vec<bool>,
+    observed: BTreeSet<usize>,
+    // per-tag scratch, reused so steady-state execution allocates nothing
+    input_values: Vec<Option<Value>>,
+    input_changed: Vec<bool>,
+    pending_effects: Vec<(usize, PendingEffect)>,
+    /// Timestamped host writes waiting for their instant.
+    pending_inputs: Vec<(i64, u64, usize, Value)>,
+    dirty_queue: Vec<usize>,
+    // observable state
+    epoch: Epoch,
+    tag: Tag,
+    last_instant: Option<i64>,
+    microsteps_used: u32,
+    host_sequence: u64,
+    started: bool,
+    limits: ExecutorLimits,
+    commits: Vec<Tag>,
+    history: Vec<CommitRecord>,
+    effects: Vec<EffectRecord>,
+    diagnostics: Vec<RuntimeDiagnostic>,
+}
+
+impl Executor {
+    /// Prepare a graph for local execution.
+    ///
+    /// Preparation is side-effect limited (LANGUAGE_SPEC.md §11): validation,
+    /// operator instantiation and slot layout. Nothing is evaluated and no
+    /// effect is performed until [`Executor::start`].
+    pub fn new(graph: Graph, registry: &Registry) -> Result<Self, ExecError> {
+        let report = validate(&graph);
+        if !report.is_ok() {
+            return Err(ExecError::Invalid(report));
+        }
+
+        let order = graph.instantaneous_order().map_err(|cycle| {
+            // Validation already rejected cycles; reaching here means the two
+            // disagree, which is a bug worth surfacing loudly.
+            ExecError::Invalid({
+                let mut report = fugue_ir::ValidationReport::default();
+                report.push(fugue_ir::Diagnostic {
+                    severity: Severity::Error,
+                    code: "E_INSTANTANEOUS_CYCLE",
+                    message: cycle.to_string(),
+                    operator: None,
+                    edge: None,
+                });
+                report
+            })
+        })?;
+
+        let mut ops = Vec::with_capacity(graph.operators.len());
+        let mut endpoint_of_slot = Vec::new();
+        let mut schema_of_slot = Vec::new();
+
+        for (instance_index, instance) in graph.operators.iter().enumerate() {
+            let output_base = endpoint_of_slot.len();
+
+            let mut outputs = Vec::new();
+            for port in instance.outputs() {
+                let element = element_schema(&port.schema);
+                if !element.is_scalar() {
+                    return Err(ExecError::UnsupportedPort {
+                        operator: instance.id.clone(),
+                        port: port.name.clone(),
+                        schema: Box::new(port.schema.clone()),
+                    });
+                }
+                outputs.push(OutputPortRef {
+                    name: port.name.clone(),
+                    schema: element.clone(),
+                });
+                endpoint_of_slot.push(Endpoint::new(instance.id.clone(), port.name.clone()));
+                schema_of_slot.push(element.clone());
+            }
+
+            let mut inputs = Vec::new();
+            for port in instance.inputs() {
+                inputs.push(InputPortRef {
+                    name: port.name.clone(),
+                    delayed: false,
+                });
+            }
+            let input_count = inputs.len();
+
+            let clock = match &instance.execution {
+                ExecutionClass::Stateful {
+                    trigger: fugue_ir::Trigger::OnClock(clock),
+                } => Some(clock.clone()),
+                _ => None,
+            };
+
+            let operator = if instance.externally_driven {
+                None
+            } else {
+                let factory = match core_ops::builtin(&instance.kind) {
+                    Some(factory) => factory,
+                    None => {
+                        let descriptor = registry
+                            .resolve(&instance.kind, Some(&instance.version))
+                            .map_err(|_| ExecError::UnknownOperator {
+                                operator: instance.id.clone(),
+                                kind: instance.kind.clone(),
+                                version: instance.version.clone(),
+                            })?;
+                        // The artifact and the code must agree. A mismatch
+                        // would otherwise show up as a wrong-typed write
+                        // somewhere else entirely.
+                        if descriptor.ports != instance.ports {
+                            return Err(ExecError::ContractMismatch {
+                                operator: instance.id.clone(),
+                                detail: format!(
+                                    "graph records {:?} but `{}` version `{}` declares {:?}",
+                                    instance.ports,
+                                    instance.kind,
+                                    instance.version,
+                                    descriptor.ports
+                                ),
+                            });
+                        }
+                        if descriptor.execution != instance.execution {
+                            return Err(ExecError::ContractMismatch {
+                                operator: instance.id.clone(),
+                                detail: format!(
+                                    "graph records execution class {:?} but `{}` version `{}` declares {:?}",
+                                    instance.execution,
+                                    instance.kind,
+                                    instance.version,
+                                    descriptor.execution
+                                ),
+                            });
+                        }
+                        descriptor.factory.clone()
+                    }
+                };
+                let operator =
+                    factory(&instance.params).map_err(|source| ExecError::FactoryFailed {
+                        operator: instance.id.clone(),
+                        source,
+                    })?;
+                Some(operator)
+            };
+
+            ops.push(OpSlot {
+                id: instance.id.clone(),
+                kind: instance.kind.clone(),
+                version: instance.version.clone(),
+                instance_position: instance_index,
+                externally_driven: instance.externally_driven,
+                clock,
+                operator,
+                inputs: InputIndex::new(inputs),
+                input_slots: vec![None; input_count],
+                outputs: OutputIndex::new(outputs),
+                output_base,
+            });
+        }
+
+        let slot_count = endpoint_of_slot.len();
+
+        let mut slot_of_endpoint: BTreeMap<Endpoint, usize> = BTreeMap::new();
+        for op in &ops {
+            for (position, port) in op.outputs.iter().enumerate() {
+                slot_of_endpoint.insert(
+                    Endpoint::new(op.id.clone(), port.name.clone()),
+                    op.output_base + position,
+                );
+            }
+        }
+
+        let mut consumer_ops_of_slot: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut consumer_ops_of_op: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for edge in &graph.edges {
+            let Some(&from_slot) = slot_of_endpoint.get(&edge.from) else {
+                return Err(ExecError::UnknownEndpoint {
+                    endpoint: edge.from.clone(),
+                });
+            };
+            let Some(consumer_index) = graph.operator_index(&edge.to.operator) else {
+                return Err(ExecError::UnknownEndpoint {
+                    endpoint: edge.to.clone(),
+                });
+            };
+            let Some(position) = ops[consumer_index].inputs.position(&edge.to.port) else {
+                return Err(ExecError::UnknownEndpoint {
+                    endpoint: edge.to.clone(),
+                });
+            };
+            if edge.is_delayed() {
+                // The producer slot is still the input's source of values; it
+                // is only the *triggering* that differs. Leaving the slot
+                // unset here would make a delayed input look like an absent
+                // one, which is exactly the confusion §5 forbids.
+                ops[consumer_index].inputs.mark_delayed(position);
+                ops[consumer_index].input_slots[position] = Some(from_slot);
+                // A delayed edge is not a same-tag trigger: the consumer sees
+                // this value only after the next commit, so it must be driven
+                // by something else (a clock trigger, in practice).
+                continue;
+            }
+            ops[consumer_index].input_slots[position] = Some(from_slot);
+            if edge.consistency == Consistency::Latest {
+                // Local execution of a latest edge behaves like a consistent
+                // one until transport exists; the difference is in what a
+                // remote admission may coalesce. Recorded, not yet enforced.
+            }
+            consumer_ops_of_slot
+                .entry(from_slot)
+                .or_default()
+                .push(consumer_index);
+            consumer_ops_of_op
+                .entry(
+                    graph
+                        .operator_index(&edge.from.operator)
+                        .expect("producer exists"),
+                )
+                .or_default()
+                .push(consumer_index);
+        }
+        for consumers in consumer_ops_of_slot.values_mut() {
+            consumers.sort_unstable();
+            consumers.dedup();
+        }
+        for consumers in consumer_ops_of_op.values_mut() {
+            consumers.sort_unstable();
+            consumers.dedup();
+        }
+
+        for input in &graph.inputs {
+            let Some(op) = graph.operator(&input.operator) else {
+                return Err(ExecError::UnknownEndpoint {
+                    endpoint: input.clone(),
+                });
+            };
+            if !op.externally_driven {
+                return Err(ExecError::InputNotDriven {
+                    endpoint: input.clone(),
+                });
+            }
+        }
+
+        let mut eval_order = Vec::with_capacity(order.len());
+        for id in &order {
+            let Some(index) = graph.operator_index(id) else {
+                return Err(ExecError::UnknownEndpoint {
+                    endpoint: Endpoint::new(id.clone(), ""),
+                });
+            };
+            eval_order.push(index);
+        }
+
+        let mut observed = BTreeSet::new();
+        for export in &graph.exports {
+            if let Some(&slot) = slot_of_endpoint.get(export) {
+                observed.insert(slot);
+            }
+        }
+
+        let op_count = ops.len();
+        Ok(Self {
+            graph,
+            ops,
+            eval_order,
+            slots: Slots::new(slot_count),
+            slot_of_endpoint,
+            endpoint_of_slot,
+            schema_of_slot,
+            consumer_ops_of_slot,
+            consumer_ops_of_op,
+            dirty: vec![false; op_count],
+            observed,
+            input_values: Vec::new(),
+            input_changed: Vec::new(),
+            pending_effects: Vec::new(),
+            pending_inputs: Vec::new(),
+            dirty_queue: Vec::new(),
+            epoch: Epoch(0),
+            tag: Tag::start(Epoch(0)),
+            last_instant: None,
+            microsteps_used: 0,
+            host_sequence: 0,
+            started: false,
+            limits: ExecutorLimits::default(),
+            commits: Vec::new(),
+            history: Vec::new(),
+            effects: Vec::new(),
+            diagnostics: Vec::new(),
+        })
+    }
+
+    pub fn limits_mut(&mut self) -> &mut ExecutorLimits {
+        &mut self.limits
+    }
+
+    pub fn graph(&self) -> &Graph {
+        &self.graph
+    }
+
+    /// Start the epoch: seed declared initial state and commit the graph once
+    /// at logical zero, first microstep. This is the "the graph has a value"
+    /// half of §5 — a signal with no initial value stays absent.
+    pub fn start(&mut self) -> Result<(), ExecError> {
+        if self.started {
+            return Err(ExecError::AlreadyStarted);
+        }
+        self.started = true;
+        self.epoch = Epoch(0);
+        self.last_instant = None;
+        self.microsteps_used = 0;
+        debug_assert!(
+            self.slots.staged_dirty.iter().all(|dirty| !dirty)
+                && self.slots.changed.iter().all(|changed| !changed),
+            "per-tag state must be clear before the epoch starts"
+        );
+        // Seeding is not a separate step: the declared initial values are this
+        // tag's staged writes, so the first commit publishes them exactly like
+        // any other tag's writes.
+        self.seed_initial_outputs()?;
+        self.run_causes(0, vec![Cause::initial()])
+    }
+
+    fn seed_initial_outputs(&mut self) -> Result<(), ExecError> {
+        for index in 0..self.ops.len() {
+            let initial: Vec<(String, Value)> = if self.ops[index].externally_driven {
+                // A host-driven input takes its value from the `initial`
+                // parameter; the host can replace it at any instant.
+                let instance = &self.graph.operators[self.ops[index].instance_position];
+                match instance
+                    .params
+                    .get("initial")
+                    .and_then(ParamValue::to_value)
+                {
+                    Some(value) => vec![("out".to_owned(), value)],
+                    None => Vec::new(),
+                }
+            } else if let Some(operator) = &self.ops[index].operator {
+                operator.initial_outputs()
+            } else {
+                Vec::new()
+            };
+
+            for (port, value) in initial {
+                let operator = self.ops[index].id.clone();
+                let Some(position) = self.ops[index].outputs.position(&port) else {
+                    return Err(ExecError::InitialOutput {
+                        operator,
+                        port,
+                        detail: "the operator declares no such output port".to_owned(),
+                    });
+                };
+                let declared = self.ops[index]
+                    .outputs
+                    .port(&port)
+                    .expect("just found")
+                    .schema
+                    .clone();
+                let written = value.schema();
+                if !declared.is_compatible_with(&written) {
+                    return Err(ExecError::InitialOutput {
+                        operator,
+                        port,
+                        detail: format!("declared {declared}, initial value is {written}"),
+                    });
+                }
+                let slot = self.ops[index].output_base + position;
+                self.slots.staged[slot] = Some(value);
+                self.slots.staged_dirty[slot] = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Write a value into a declared input at the current logical instant.
+    ///
+    /// The write is an external cause, so it takes a microstep of its own. Two
+    /// writes in the same instant do not race: they are ordered by origin and
+    /// sequence and each commits before the next runs (§5).
+    pub fn emit<T: fugue_sdk::Wire>(
+        &mut self,
+        endpoint: &Endpoint,
+        value: T,
+    ) -> Result<(), ExecError> {
+        if !self.started {
+            return Err(ExecError::NotStarted);
+        }
+        let (slot, value) = self.prepare_input(endpoint, value.to_value())?;
+        self.host_sequence += 1;
+        let sequence = self.host_sequence;
+        let instant = self.current_instant();
+        self.run_causes(instant, vec![Cause::external(slot, value, sequence)])
+    }
+
+    /// Declare an input value for a future logical instant, the way a real
+    /// arrival would be timestamped. Nothing is applied until
+    /// [`Executor::advance_by`] reaches that instant, at which point the write
+    /// becomes a cause on the same footing as a clock tick.
+    ///
+    /// Rejects an instant that has already passed: §6 requires an explicit
+    /// late policy and the default is rejection, so a caller that wants
+    /// "execute now" should call [`Executor::emit`].
+    pub fn schedule_input<T: fugue_sdk::Wire>(
+        &mut self,
+        endpoint: &Endpoint,
+        value: T,
+        at: Duration,
+    ) -> Result<(), ExecError> {
+        if !self.started {
+            return Err(ExecError::NotStarted);
+        }
+        let now = self.current_instant();
+        if at.as_nanos() < now {
+            return Err(ExecError::LateInput {
+                endpoint: endpoint.clone(),
+                at_ns: at.as_nanos(),
+                now_ns: now,
+            });
+        }
+        let (slot, value) = self.prepare_input(endpoint, value.to_value())?;
+        self.host_sequence += 1;
+        self.pending_inputs
+            .push((at.as_nanos(), self.host_sequence, slot, value));
+        Ok(())
+    }
+
+    fn prepare_input(
+        &self,
+        endpoint: &Endpoint,
+        value: Value,
+    ) -> Result<(usize, Value), ExecError> {
+        let slot = self.input_slot(endpoint)?;
+        let declared = &self.schema_of_slot[slot];
+        if !declared.is_compatible_with(&value.schema()) {
+            return Err(ExecError::SchemaMismatch {
+                endpoint: endpoint.clone(),
+                expected: Box::new(declared.clone()),
+                found: Box::new(value.schema()),
+            });
+        }
+        Ok((slot, value))
+    }
+
+    fn input_slot(&self, endpoint: &Endpoint) -> Result<usize, ExecError> {
+        if !self.graph.inputs.contains(endpoint) {
+            return Err(ExecError::NotAnInput {
+                endpoint: endpoint.clone(),
+            });
+        }
+        self.slot_of_endpoint
+            .get(endpoint)
+            .copied()
+            .ok_or_else(|| ExecError::UnknownEndpoint {
+                endpoint: endpoint.clone(),
+            })
+    }
+
+    /// Advance virtual time, firing every clock tick in `(now, now + delta]`.
+    /// This is the deterministic test path (DESIGN.md §7): no wall clock, no
+    /// sleeping.
+    pub fn advance_by(&mut self, delta: Duration) -> Result<(), ExecError> {
+        if !self.started {
+            return Err(ExecError::NotStarted);
+        }
+        let start = self.current_instant();
+        if delta.as_nanos() < 0 {
+            return Err(ExecError::ClockRegression {
+                from: start,
+                to: start + delta.as_nanos(),
+            });
+        }
+        let target = start + delta.as_nanos();
+
+        // Everything landing in this window, grouped by instant. Ticks and
+        // scheduled inputs at the same instant are separate causes and so take
+        // separate microsteps, in the order §5 prescribes.
+        let mut causes_at: BTreeMap<i64, Vec<Cause>> = BTreeMap::new();
+
+        for clock in self.graph.clocks.clone() {
+            let Some(period) = clock.period else {
+                continue;
+            };
+            let period_ns = period.as_nanos();
+            if period_ns <= 0 {
+                continue;
+            }
+            let mut k = start.div_euclid(period_ns) + 1;
+            while k * period_ns <= target {
+                causes_at
+                    .entry(k * period_ns)
+                    .or_default()
+                    .push(Cause::tick(clock.id.clone()));
+                k += 1;
+            }
+        }
+
+        let pending = std::mem::take(&mut self.pending_inputs);
+        for (at_ns, sequence, slot, value) in pending {
+            if at_ns <= target {
+                causes_at
+                    .entry(at_ns)
+                    .or_default()
+                    .push(Cause::external(slot, value, sequence));
+            } else {
+                self.pending_inputs.push((at_ns, sequence, slot, value));
+            }
+        }
+
+        for (instant, causes) in causes_at {
+            self.run_causes(instant, causes)?;
+        }
+
+        // Time moves even when no cause fires: otherwise a later host write
+        // would be admitted against a stale instant and could be ordered
+        // before a cause that already ran.
+        if target > self.current_instant() {
+            self.last_instant = Some(target);
+            self.microsteps_used = 0;
+        }
+        Ok(())
+    }
+
+    /// Run every cause landing on one logical instant, one microstep each, in
+    /// the order §5 prescribes: priority, then stable origin, then sequence.
+    fn run_causes(&mut self, logical_ns: i64, mut causes: Vec<Cause>) -> Result<(), ExecError> {
+        match self.last_instant {
+            Some(last) if logical_ns < last => {
+                return Err(ExecError::ClockRegression {
+                    from: last,
+                    to: logical_ns,
+                });
+            }
+            Some(last) if logical_ns > last => self.microsteps_used = 0,
+            _ => {}
+        }
+        self.last_instant = Some(logical_ns);
+
+        causes.sort_by(|left, right| {
+            (left.priority, left.origin.as_str(), left.sequence).cmp(&(
+                right.priority,
+                right.origin.as_str(),
+                right.sequence,
+            ))
+        });
+
+        for cause in &causes {
+            if self.microsteps_used >= self.limits.max_microsteps_per_instant {
+                return Err(ExecError::MicrostepLimit {
+                    instant_ns: logical_ns,
+                    limit: self.limits.max_microsteps_per_instant,
+                });
+            }
+            let microstep = self.microsteps_used;
+            self.microsteps_used += 1;
+            self.execute_tag(logical_ns, microstep, cause)?;
+        }
+        Ok(())
+    }
+
+    fn execute_tag(
+        &mut self,
+        logical_ns: i64,
+        microstep: u32,
+        cause: &Cause,
+    ) -> Result<(), ExecError> {
+        let tag = Tag::new(self.epoch, logical_ns, microstep);
+        self.tag = tag;
+
+        match &cause.kind {
+            CauseKind::Initial => {
+                // The initial commit gives every operator that derives its
+                // value from the graph a chance to compute one. Clock-triggered
+                // operators are excluded: they report their declared initial
+                // outputs and wait for a tick that a clock actually declared,
+                // so logical zero is not a phantom tick.
+                for (index, op) in self.ops.iter().enumerate() {
+                    self.dirty[index] = op.clock.is_none();
+                }
+            }
+            CauseKind::External { slot, value } => {
+                // The host wrote a source port directly; the source instance
+                // itself has no operator to evaluate.
+                self.slots.staged[*slot] = Some(value.clone());
+                self.slots.staged_dirty[*slot] = true;
+                self.mark_dirty_from_slots(&[*slot]);
+            }
+            CauseKind::Tick { clock } => {
+                let triggered: Vec<usize> = self
+                    .ops
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, op)| op.clock.as_ref() == Some(clock))
+                    .map(|(index, _)| index)
+                    .collect();
+                for index in triggered {
+                    self.mark_dirty_op_and_downstream(index);
+                }
+            }
+        }
+
+        let mut evaluations = 0u32;
+        for position in 0..self.eval_order.len() {
+            let index = self.eval_order[position];
+            if !self.dirty[index] {
+                continue;
+            }
+            evaluations += 1;
+            if evaluations > self.limits.max_operator_evaluations_per_tag {
+                return Err(ExecError::TagBudgetExceeded {
+                    tag,
+                    limit: self.limits.max_operator_evaluations_per_tag,
+                });
+            }
+            if let Err(error) = self.evaluate_op(index, tag) {
+                // A fault discards the whole transaction: staged writes are
+                // dropped, nothing commits and no effect is queued. Rollback
+                // of *performed* effects is impossible, which is why none are
+                // performed before commit (§7).
+                self.push_diagnostic(RuntimeDiagnostic {
+                    severity: Severity::Error,
+                    code: "E_OPERATOR_FAULT",
+                    message: format!(
+                        "operator `{}` (kind `{}` version `{}`): {error}",
+                        self.ops[index].id, self.ops[index].kind, self.ops[index].version
+                    ),
+                    operator: Some(self.ops[index].id.clone()),
+                    tag: Some(tag),
+                });
+                self.discard_tag();
+                return Err(error);
+            }
+        }
+
+        self.commit(tag);
+        Ok(())
+    }
+
+    fn evaluate_op(&mut self, index: usize, tag: Tag) -> Result<(), ExecError> {
+        // Gather this tag's inputs. A non-delayed input is the writer's staged
+        // value if it wrote this tag, else its last committed value; a delayed
+        // input is always the last committed value, with the previous tag's
+        // change marker.
+        self.input_values.clear();
+        self.input_changed.clear();
+        {
+            let op = &self.ops[index];
+            for (position, port) in op.inputs.iter().enumerate() {
+                let (value, changed) = match op.input_slots[position] {
+                    None => (None, false),
+                    Some(slot) => {
+                        if port.delayed {
+                            (
+                                self.slots.committed[slot].clone(),
+                                self.slots.prev_changed[slot],
+                            )
+                        } else if self.slots.staged_dirty[slot] {
+                            (self.slots.staged[slot].clone(), true)
+                        } else {
+                            (self.slots.committed[slot].clone(), false)
+                        }
+                    }
+                };
+                self.input_values.push(value);
+                self.input_changed.push(changed);
+            }
+        }
+
+        let Self {
+            ops,
+            slots,
+            input_values,
+            input_changed,
+            pending_effects,
+            ..
+        } = self;
+
+        let op = &mut ops[index];
+        let Some(operator) = op.operator.as_mut() else {
+            // Host-driven input: its value arrives as a cause, not from code.
+            return Ok(());
+        };
+        let base = op.output_base;
+        let count = op.outputs.len();
+        let ctx = EvalContext::new(tag, op.id.clone());
+        let id = op.id.clone();
+        let snapshot = InputSnapshot::new(
+            &id,
+            &op.inputs,
+            input_values.as_slice(),
+            input_changed.as_slice(),
+        );
+        let mut outputs = OutputBatch::new(
+            &id,
+            &op.outputs,
+            &mut slots.staged[base..base + count],
+            &mut slots.staged_dirty[base..base + count],
+        );
+        let mut effects = EffectBatch::new(pending_effects, index);
+        operator
+            .evaluate(&ctx, &snapshot, &mut outputs, &mut effects)
+            .map_err(|source| ExecError::OperatorFault {
+                operator: id,
+                tag,
+                source,
+            })
+    }
+
+    fn discard_tag(&mut self) {
+        for slot in 0..self.slots.len() {
+            self.slots.staged_dirty[slot] = false;
+            self.slots.changed[slot] = false;
+        }
+        self.dirty.iter_mut().for_each(|dirty| *dirty = false);
+        self.pending_effects.clear();
+        self.input_values.clear();
+        self.input_changed.clear();
+    }
+
+    fn commit(&mut self, tag: Tag) {
+        for slot in 0..self.slots.len() {
+            if self.slots.staged_dirty[slot] {
+                self.slots.committed[slot] = self.slots.staged[slot].clone();
+                self.slots.changed[slot] = true;
+            }
+        }
+
+        // Observers see committed values only, and only for tags that changed
+        // them: this is what makes the diamond test's history [31, 61] rather
+        // than anything involving 51.
+        for slot in 0..self.slots.len() {
+            if !self.slots.changed[slot] || !self.observed.contains(&slot) {
+                continue;
+            }
+            if let Some(value) = &self.slots.committed[slot] {
+                self.history.push(CommitRecord {
+                    tag,
+                    endpoint: self.endpoint_of_slot[slot].clone(),
+                    value: value.clone(),
+                });
+            }
+        }
+
+        for (index, pending) in self.pending_effects.drain(..) {
+            self.effects.push(EffectRecord {
+                tag,
+                operator: self.ops[index].id.clone(),
+                label: pending.label,
+                payload: pending.payload,
+                severity: Severity::Info,
+            });
+        }
+
+        self.commits.push(tag);
+
+        // Roll forward: this tag's change set becomes what delayed edges read
+        // next tag.
+        self.slots.prev_changed.copy_from_slice(&self.slots.changed);
+        self.slots.changed.fill(false);
+        self.slots.staged_dirty.fill(false);
+        self.dirty.fill(false);
+    }
+
+    fn mark_dirty_from_slots(&mut self, slots: &[usize]) {
+        for slot in slots {
+            if let Some(consumers) = self.consumer_ops_of_slot.get(slot) {
+                let consumers = consumers.clone();
+                for consumer in consumers {
+                    self.mark_dirty_op_and_downstream(consumer);
+                }
+            }
+        }
+    }
+
+    fn mark_dirty_op_and_downstream(&mut self, index: usize) {
+        self.dirty_queue.clear();
+        self.dirty_queue.push(index);
+        while let Some(current) = self.dirty_queue.pop() {
+            if self.dirty[current] {
+                continue;
+            }
+            self.dirty[current] = true;
+            if let Some(consumers) = self.consumer_ops_of_op.get(&current) {
+                for &consumer in consumers {
+                    if !self.dirty[consumer] {
+                        self.dirty_queue.push(consumer);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Watch a port. Observers record committed changes; they cannot influence
+    /// execution (§16.3 makes the same point for visualization).
+    pub fn observe(&mut self, endpoint: &Endpoint) -> Result<(), ExecError> {
+        let slot = self
+            .slot_of_endpoint
+            .get(endpoint)
+            .copied()
+            .ok_or_else(|| ExecError::UnknownEndpoint {
+                endpoint: endpoint.clone(),
+            })?;
+        self.observed.insert(slot);
+        Ok(())
+    }
+
+    pub fn current_instant(&self) -> i64 {
+        self.last_instant.unwrap_or(0)
+    }
+
+    pub fn now(&self) -> Duration {
+        Duration::from_nanos(self.current_instant())
+    }
+
+    pub fn tag(&self) -> Tag {
+        self.tag
+    }
+
+    pub fn epoch(&self) -> Epoch {
+        self.epoch
+    }
+
+    /// Committed changes of one port, in tag order.
+    pub fn history(&self, endpoint: &Endpoint) -> Vec<(Tag, Value)> {
+        self.history
+            .iter()
+            .filter(|record| &record.endpoint == endpoint)
+            .map(|record| (record.tag, record.value.clone()))
+            .collect()
+    }
+
+    /// Committed changes of one port, values only.
+    pub fn values(&self, endpoint: &Endpoint) -> Vec<Value> {
+        self.history
+            .iter()
+            .filter(|record| &record.endpoint == endpoint)
+            .map(|record| record.value.clone())
+            .collect()
+    }
+
+    /// The current committed value of a port, if it has one.
+    pub fn latest(&self, endpoint: &Endpoint) -> Option<&Value> {
+        let slot = self.slot_of_endpoint.get(endpoint)?;
+        self.slots.committed[*slot].as_ref()
+    }
+
+    /// Every tag that committed, in order. A tag that faulted is absent,
+    /// because nothing about it was published.
+    pub fn commits(&self) -> &[Tag] {
+        &self.commits
+    }
+
+    pub fn effects(&self) -> &[EffectRecord] {
+        &self.effects
+    }
+
+    pub fn take_effects(&mut self) -> Vec<EffectRecord> {
+        std::mem::take(&mut self.effects)
+    }
+
+    pub fn diagnostics(&self) -> &[RuntimeDiagnostic] {
+        &self.diagnostics
+    }
+
+    /// Record a fault for the host without changing execution. Called
+    /// internally; public so a host can annotate the log with its own events.
+    pub fn push_diagnostic(&mut self, diagnostic: RuntimeDiagnostic) {
+        self.diagnostics.push(diagnostic);
+    }
+}

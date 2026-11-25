@@ -1,0 +1,9 @@
+[package]
+name = "fugue-ir"
+description = "Canonical graph IR, wire values, tags and validation for Fugue."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]

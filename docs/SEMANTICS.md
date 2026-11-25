@@ -1,0 +1,244 @@
+# Fugue — Executor Semantics
+
+**Status:** addendum to `LANGUAGE_SPEC.md` and `DESIGN.md`, resolved for the
+local executor as built. **Scope:** the decisions those documents deliberately
+leave open, plus the ones building the runtime turned out to require.
+
+Everything here is implemented in `crates/fugue-runtime` and covered by tests in
+`crates/fugue-runtime/tests/`. Where a decision is provisional, it says so and
+says what would change it.
+
+## 1. Tags
+
+A logical occurrence is a `Tag { epoch, logical_ns, microstep }`, ordered
+lexicographically.
+
+* `epoch` — a deployment or explicit restart (§5, §11). Tags from different
+  epochs are never compared for consistency; an epoch change invalidates
+  pending state instead of merging with it. The executor starts at epoch 0.
+* `logical_ns` — the logical instant, `i64` nanoseconds (1 ns resolution,
+  ~292 years). Integer nanoseconds rather than a rational: it is exact for
+  everything up to a sample clock and keeps comparisons total, which matters
+  more to a scheduler than range does. Rationals would be needed for
+  non-decimal frame rates; that is a video concern (§9), not a control one.
+* `microstep` — the ordering index of independent causes on one instant (§5).
+
+Logical time never moves backwards (§6: a clock correction must not silently
+rewrite committed time). `ClockRegression` is returned when it would.
+
+## 2. Causes and microsteps
+
+A **cause** is anything that asks the graph to run at an instant: the initial
+commit, a host input write, or a clock tick. Every cause on one instant gets its
+own microstep, so simultaneous causes are ordered explicitly rather than by
+whichever order the scheduler happened to produce.
+
+Ordering follows §5 — priority, then stable origin, then sequence — with these
+slice-1 defaults:
+
+| Cause | Priority | Origin | Sequence |
+|---|---|---|---|
+| Initial commit | `i32::MIN` | `runtime` | 0 |
+| Clock tick | 0 | `clock:<id>` | 0 |
+| Host input | 0 | `host` | monotonic counter |
+
+So a tick and a host write on the same instant run in that order, in separate
+microsteps. This is a *default*, not a principle: §3 has no syntax to declare an
+edge's or a source's priority yet, and when it does, declared priority replaces
+the origin-based tie-break.
+
+Microsteps are numbered per instant, from zero, continuing if another cause
+arrives at an instant already in progress. `max_microsteps_per_instant`
+(default 32) bounds the worst case; exceeding it is a fault, not a slowdown.
+
+## 3. Slots, staging, commit
+
+Storage is one slot per output port, holding `Option<Value>`:
+
+* `committed` — the last committed value. Operators and observers read this.
+* `staged` / `staged_dirty` — this tag's in-flight writes.
+* `changed` — did this tag's *commit* change the slot?
+* `prev_changed` — did the previous tag's commit change the slot? Delayed edges
+  read this.
+
+Within a tag an operator reading a non-delayed input sees the writer's staged
+value if the writer ran in this tag, otherwise the committed value. This is what
+makes a diamond consistent: `c = a + b` sees `a` and `b` from the same tag
+without any of it being externally visible yet.
+
+A tag ends with one commit:
+
+1. staged writes become committed values;
+2. observed ports that changed are appended to the observation history;
+3. effects requested during the tag enter the effect queue;
+4. `changed` becomes `prev_changed`, and the per-tag state is cleared.
+
+Steps 1–3 are atomic from the outside: an observer sees either all of a tag's
+effect or none of it, and effects are never performed during step 2's tag.
+§7's "commit the batch before exposing it" is exactly this.
+
+## 4. Update markers, absence, and no-change
+
+`Update<T> = Value(T) | NoChange` is what a consumer reads, not a bare value.
+Three states must stay distinct, and §5 is emphatic about all three:
+
+* **absent** — the port has never held a value (`Option<T>` with nothing in it).
+  Reading it with `value()`/`required()` yields `None`/`Absent`, and a pure
+  operator writes nothing rather than inventing a zero.
+* **no change this tag** — `Update::NoChange`: the consumer keeps what it had.
+* **value** — `Update::Value(v)`, including when `v` equals the previous value.
+
+Locally `NoChange` is derived from `staged_dirty`; over a remote edge it is the
+marker the sender puts on the wire. That is why the marker type lives in
+`fugue-ir` rather than in the executor: a remote consumer has to be able to
+receive "no change" as an explicit message, never as silence.
+
+`Value::equals` is the equality contract `changes()` is defined against (§5):
+IEEE semantics for `F64` (so `NaN` is unequal to itself), variant-sensitive
+otherwise. A commit does **not** filter equal values — §5 calls a signal update
+a replacement, not an event history; suppressing equal values is `changes()`'s
+explicit job.
+
+## 5. Initial state and the first commit
+
+An operator declares its initial state through `initial_outputs()`, and a
+host-driven input through its `initial` parameter. Ports left out are absent,
+not zero.
+
+`start()` seeds those values as the first tag's staged writes and then runs one
+commit at `(epoch 0, 0 ns, microstep 0)`. That tag evaluates every operator
+**except** clock-triggered ones, which report their declared initial outputs and
+wait for a tick a clock actually declared. Consequence: logical zero is not a
+phantom tick, and a counter triggered on a 1 s clock reports `0, 1, 2, 3` over
+three seconds of virtual time rather than `1, 2, 3, 4`.
+
+Seeding is not a special case in the executor: the initial values are just the
+first tag's staged writes, so they are published by the same commit path as
+everything else.
+
+## 6. Execution classes and triggers
+
+`Pure`, `Stateful { trigger }`, `Effect`, with `Trigger = OnDirty | OnClock(id)`.
+
+* `Pure` and `Stateful { OnDirty }` run when at least one non-delayed input
+  changed. A pure lift is pointwise: no input update, no output update.
+* `Stateful { OnClock(id) }` runs once per tick of `id`, whether or not an input
+  changed — §5's rule that a smoothing operator evaluated only on input changes
+  does not keep evolving.
+* `Effect` runs like a dirty-triggered operator but may request effects.
+
+Dirty propagation is conservative: an operator's non-delayed consumers are
+marked dirty even if it ends up writing nothing. Pruning on `NoChange` is a
+later optimisation; the markers are already there for it. `Pure` is a trusted
+contract, not a proof (§10), so nothing verifies it statically.
+
+**Unresolved:** how a registry-provided clock-triggered operator names its
+clock. Today the graph author names the clock in the descriptor
+(`Trigger::OnClock(ClockId::new("beat"))`), which works for a hand-written
+descriptor but not for a module shipping a clocked operator to an unknown graph.
+A clock-binding step at elaboration (with `$default`-style placeholders) is the
+obvious answer and is deliberately not invented yet.
+
+## 7. Delayed edges and feedback
+
+`delay: Some(d)` on an edge does two things:
+
+1. **Topologically**, it removes the edge from the instantaneous order, which is
+   what makes a feedback cycle legal (§5). Cycles are still found and reported
+   over the remaining edges.
+2. **Operationally**, the consumer reads the producer's last committed value and
+   the previous tag's change marker, and is *not* triggered by that edge.
+
+Locally that is exactly a one-tag delay. It matches the declared `d` when `d` is
+at least the consumer's trigger interval, and is longer than declared when it is
+not — which the validator reports as `W_DELAY_SHORTER_THAN_TRIGGER` rather than
+letting a 1 ms delay silently become a 1 s one.
+
+Two authoring mistakes have their own diagnostics because both produce a graph
+that runs and does nothing:
+
+* a delayed edge into a dirty-triggered consumer —
+  `W_DELAYED_INTO_DIRTY_TRIGGER` (the consumer may never run at all);
+* an `OnClock` trigger on a clock with no period — `E_CLOCK_NOT_PERIODIC`.
+
+**Unresolved:** delivering a delayed value by *presentation* time (a 500 ms delay
+on a 1 kHz automation stream) belongs with interpolation and late-update policy
+(§6, §9). The edge's `delay` is recorded in the IR and ignored beyond the
+one-tag rule until then.
+
+## 8. Effects
+
+`ControlOperator::evaluate` takes a fourth argument, `&mut EffectBatch`, which
+§6's three-argument sketch does not have. Reasons:
+
+* §7 requires effects to be queued after commit and executed later, so the queue
+  has to be reachable from `evaluate`;
+* putting it in `EvalContext` would hide a side channel inside a struct that
+  otherwise describes only the occurrence being evaluated;
+* keeping it explicit means a pure operator's signature shows that it cannot
+  perform an effect.
+
+Effects carry the tag whose commit made them legitimate, the operator id and a
+label. Slice 1 queues them; a host drains them (`take_effects`) or a later
+milestone's async loop does. Failed *execution* of an effect produces a
+diagnostic and no rollback (§7) — that machinery arrives with the host layer.
+
+## 9. Faults
+
+An operator fault discards the whole tag: staged writes are dropped, nothing
+commits, no effect is queued, and the diagnostic is recorded with the operator
+id and tag (§11). The executor stays usable — per-tag state is cleared — which
+is tested, because a fault path that leaves the executor mid-tag is worse than
+the original fault.
+
+Region-level faulting (a fault inside a distributed consistent region, with a
+timeout policy from §7) needs regions, and regions arrive with placement.
+
+## 10. Slice-1 shape and deliberate limits
+
+* **Scalar slots only.** `Value` covers `Unit`, `Bool`, `I64`, `F64`, `String`,
+  `Duration`. Ports must be `Signal<scalar>`; anything else is
+  `E_UNSUPPORTED_PORT` at validation. Streams, assets and handles need a
+  different container, and guessing at one now would be worse than refusing.
+* **Input snapshots are copied per operator evaluation.** Input reads must not
+  alias the operator's own output writes, and copying a handful of scalars is
+  the cheapest way to be sure. A slot-region/split-borrow design is the
+  follow-up if profiling asks for it.
+* **One producer per input.** The validator enforces it; explicit merge
+  operators are how you get more.
+* **`Consistency::Latest` is carried but not yet differentiated** locally: the
+  difference only appears when there is a remote admission to coalesce or a
+  deadline to miss. What the compiler-side rule (no `latest` edge into a
+  consistent region without a resampling boundary) needs is region analysis.
+* No transport, no assets, no audio, no clock mapping, no sequences, no scenes.
+* Storage is `Vec<Option<Value>>` with `Option<usize>` producer links;
+  `petgraph` and friends are still unnecessary.
+
+## 11. Findings for the specification documents
+
+While implementing the above, these inconsistencies in the drafts got in the
+way. None blocked the work; all will bite the text grammar.
+
+1. **`<-` precedence is undefined.** §3 lists `|>` as the lowest-precedence
+   *binary* operator and `<-` as a *statement*, so
+   `output("main") <- p.audio |> gain(level)` has no defined parse. It reads as
+   `output("main") <- (p.audio |> gain(level))`.
+2. **`connection = [placement] expr "<-" expr`** puts the sink on the left while
+   every other rule puts the producer first. Fine for humans, awkward for an
+   LALR grammar.
+3. **`->` versus `<-`.** §3 uses `<-` for connections; the deployment example in
+   §7 writes `edge tracking.position -> wash.position`. Pick one.
+4. **Dotted call syntax.** §6 writes `music.play()`, but §3's `path` is
+   `ident { "::" ident }` with no `.` — a method-call form needs either a
+   receiver rule or a desugaring to `play(music)`.
+5. **Units in expressions.** `energy.clamp(0.0, 1.0)` in §9 passes bare floats
+   where §4 gives `Decibels` and unit suffixes. Either units are a schema-level
+   annotation on a scalar payload (in which case §4 should say so) or the unit
+   algebra is real and `clamp` needs a unit-polymorphic signature.
+6. **No priority declaration.** §5 orders simultaneous events by "declared
+   priority" but §3 declares none. The executor has a documented default until
+   there is syntax.
+7. **`initial` is unnamed as a concept.** §5 requires "a signal has an initial
+   value or an explicit `Option<T>` absence" without saying where the value
+   comes from. This build uses a descriptor-declared `initial_outputs()` plus an
+   `initial` parameter on host-driven sources.
