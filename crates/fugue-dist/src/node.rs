@@ -4,7 +4,9 @@
 //! provisional values for its outgoing consistent edges, feeds incoming markers
 //! into the executor, reports Ready when it has all of them, and commits or
 //! aborts on the coordinator's decision. Latest edges are cached and sampled at
-//! the next Begin, never awaited by the consistent barrier.
+//! the next Begin, never awaited by the consistent barrier. A marker that
+//! arrives before its Begin is buffered; duplicate Begin/Commit and repeated
+//! markers are idempotent.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,6 +17,8 @@ use fugue_sdk::Registry;
 use crate::error::DistError;
 use crate::plan::{NodePlan, OutgoingEdge};
 use crate::protocol::{Envelope, Frame, PeerId};
+
+const MAX_EARLY_MARKERS: usize = 1024;
 
 /// A value held by a latest edge's depth-1 cache.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +60,12 @@ pub struct NodeRuntime {
     /// tag sample the same value again.
     pending_samples: Vec<(EdgeId, LatestEntry, Tag)>,
     latest_status: BTreeMap<EdgeId, LatestStatus>,
+    last_committed: Option<Tag>,
+    /// Provisional markers that arrived before their Begin. A reordered or
+    /// reconnecting transport can deliver a peer's value first; dropping it
+    /// would stall the consistent barrier.
+    early_provisional: BTreeMap<Tag, Vec<(EdgeId, RemoteUpdate)>>,
+    early_count: usize,
     faulted: Option<String>,
 }
 
@@ -101,6 +111,9 @@ impl NodeRuntime {
             latest_sampled: BTreeMap::new(),
             pending_samples: Vec::new(),
             latest_status: BTreeMap::new(),
+            last_committed: None,
+            early_provisional: BTreeMap::new(),
+            early_count: 0,
             faulted: None,
         })
     }
@@ -199,8 +212,14 @@ impl NodeRuntime {
         if epoch != self.epoch {
             return Vec::new();
         }
-        if self.pending.is_some() {
-            return self.fail(format!("Begin({tag}) while another tag is pending"));
+        if let Some(pending) = self.pending {
+            if tag == pending {
+                return Vec::new();
+            }
+            return self.fail(format!("Begin({tag}) while {pending} is pending"));
+        }
+        if self.last_committed.is_some_and(|last| tag <= last) {
+            return Vec::new();
         }
         if initial && tag != Tag::start(epoch) {
             return self.fail(format!(
@@ -237,6 +256,18 @@ impl NodeRuntime {
         self.sent_provisional.clear();
         self.ready_sent = false;
         self.pending_samples = samples;
+
+        if let Some(early) = self.early_provisional.remove(&tag) {
+            self.early_count = self.early_count.saturating_sub(early.len());
+            for (edge, update) in early {
+                let Some(local) = self.incoming_consistent.get(&edge).cloned() else {
+                    return self.fail(format!("early provisional for unknown edge `{edge}`"));
+                };
+                if let Err(error) = self.executor.apply_remote(&local, update) {
+                    return self.fail(format!("remote `{edge}`: {error}"));
+                }
+            }
+        }
         self.pump()
     }
 
@@ -250,11 +281,18 @@ impl NodeRuntime {
         if epoch != self.epoch {
             return Vec::new();
         }
-        let Some(pending) = self.pending else {
-            return Vec::new();
-        };
-        if tag != pending {
-            return Vec::new();
+        if let Some(pending) = self.pending {
+            if tag < pending {
+                return Vec::new();
+            }
+            if tag > pending {
+                return self.buffer_early(tag, edge, update);
+            }
+        } else {
+            if self.last_committed.is_some_and(|last| tag <= last) {
+                return Vec::new();
+            }
+            return self.buffer_early(tag, edge, update);
         }
         let Some(local) = self.incoming_consistent.get(&edge).cloned() else {
             return self.fail(format!("provisional for unknown edge `{edge}`"));
@@ -263,6 +301,18 @@ impl NodeRuntime {
             return self.fail(format!("remote `{edge}`: {error}"));
         }
         self.pump()
+    }
+
+    fn buffer_early(&mut self, tag: Tag, edge: EdgeId, update: RemoteUpdate) -> Vec<Envelope> {
+        if self.early_count >= MAX_EARLY_MARKERS {
+            return self.fail("early provisional buffer overflow".to_owned());
+        }
+        self.early_provisional
+            .entry(tag)
+            .or_default()
+            .push((edge, update));
+        self.early_count += 1;
+        Vec::new()
     }
 
     fn on_commit(&mut self, epoch: Epoch, tag: Tag) -> Vec<Envelope> {
@@ -313,6 +363,10 @@ impl NodeRuntime {
         self.pending = None;
         self.sent_provisional.clear();
         self.ready_sent = false;
+        self.last_committed = Some(tag);
+        self.early_provisional
+            .retain(|early_tag, _| *early_tag > tag);
+        self.early_count = self.early_provisional.values().map(Vec::len).sum();
 
         let mut out = vec![Envelope::new(
             self.peer(),
@@ -344,6 +398,8 @@ impl NodeRuntime {
             let _ = self.executor.abort();
         }
         self.pending_samples.clear();
+        self.early_provisional.clear();
+        self.early_count = 0;
         self.faulted = Some(reason);
         Vec::new()
     }
@@ -462,6 +518,8 @@ impl NodeRuntime {
             let _ = self.executor.abort();
         }
         self.pending_samples.clear();
+        self.early_provisional.clear();
+        self.early_count = 0;
         self.faulted = Some(reason.clone());
         vec![Envelope::new(
             self.peer(),

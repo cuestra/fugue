@@ -1,6 +1,6 @@
 # Milestone 3 — Distributed control
 
-**Status:** 3.1–3.4 implemented; 3.5–3.7 planned. **Target:** DESIGN.md §18.3 —
+**Status:** 3.1–3.5 implemented; 3.6–3.7 planned. **Target:** DESIGN.md §18.3 —
 "Two-process transport, explicit placement, latest edges and sequenced
 consistent transactions. Demonstrate failure injection." **Decisions taken:**
 QUIC for the two-process carrier, peer-to-peer values with explicit progress,
@@ -206,9 +206,10 @@ wire and is why the remote marker type is not just `Option<Value>`.
 ### Deadlines and faults
 
 Each consistent cross-node edge declares a timeout. The coordinator arms the
-tag deadline to the largest required edge timeout, and may fail fast if a node
-reports `Blocked(edge)` and the producer is already known to have faulted.
-Expiry broadcasts `Fault { epoch, tag, reason }`; every node stops.
+tag deadline to the largest required edge timeout (with a deployment default
+when there is none); expiry broadcasts `Abort { epoch, tag, reason }` and every
+node stops. An explicit `Blocked(edge)` early-failure report is a later
+refinement; the 3.5 slice relies on the deadline.
 
 Whole-epoch faulting is the chosen M3 granularity. It is a conservative
 superset of §8's "fault the affected region": no downstream operator can
@@ -282,26 +283,29 @@ scripted delay/duplicate/drop/reorder and partition/heal. This is where the
 failure matrix is exercised; QUIC is exercised for the real process boundary,
 handshake, disconnect/reconnect and the happy-path diamond.
 
-**Reconnect.** A *link* drop and a *process* restart are different. A reconnect
-after a link drop exchanges `Hello { epoch, revision, node }`, the last
-committed tag and the pending tag. Because at most one tag is in flight,
-recovery is a bounded resend of that tag's markers, not a replay log; latest
-edges exchange their cache snapshot (value + tag + sequence). If the pending tag
-is older than the deadline, the epoch faults. A restarted process has lost its
-staged tag and operator state, so it cannot rejoin the running epoch; it either
-starts a new epoch or is rejected. Expired commands are not replayed either way.
+**Reconnect.** A *link* drop and a *process* restart are different. In the
+3.5 memory carrier a partition holds frames for the blocked peer and a heal
+releases them, provided the tag deadline has not expired; duplicates are
+idempotent. The QUIC carrier in 3.6 will add `Hello`, revision/epoch checks,
+the last committed tag and latest cache snapshot. A restarted process has lost
+its staged tag and operator state, so it cannot rejoin the running epoch; it
+either starts a new epoch or is rejected. Expired commands are not replayed.
 
 ## 7. Resource bounds
 
 * One pending tag per node; one marker per outgoing consistent edge per tag.
-* Per-edge inbox bounded by `QueuePolicy.depth`; overflow follows the declared
-  policy (`Fault` or `Backpressure` for consistent, any policy for latest).
+* The 3.5 bounded transport inbox stands in for per-edge queues:
+  `MemoryNetwork::set_capacity` and `Overflow::{Fault, DropNewest, DropOldest,
+  Backpressure}` are exercised by the failure tests. Lowering the IR's
+  `QueuePolicy` onto the real carrier is part of the 3.6 work.
 * Latest cache depth 1 per edge.
-* Deduplication by `(epoch, edge, tag, sequence)` with a bounded retention
-  window.
+* Early provisional markers that arrive before their Begin are buffered to a
+  fixed bound (1024); exceeding it faults the node.
+* Deduplication by `(epoch, edge, tag, sequence)`; duplicate Ready/Commit and
+  provisional markers are idempotent.
 * Frame size bound, graph/node/edge counts bounded by the plan.
-* A saturated consistent queue faults the epoch; backpressure stops reading
-  rather than growing memory. Tests must demonstrate both.
+* A saturated queue with `Fault` faults the epoch; `Backpressure` rejects the
+  send; the drop policies keep memory bounded. The tests exercise all four.
 
 ## 8. Work breakdown
 
@@ -314,7 +318,7 @@ one is green.
 | 3.2 Resumable executor **done** | `begin`/`begin_initial`, transactional writes, `apply_remote`, `run_ready`, `is_ready`, `is_settled`, `staged`, `commit`, `abort`; transitive blocking of unresolved remote sources; local path still uses the same machinery | A fake remote input blocks a tag, is delivered, then commits; a downstream operator never runs early or queues an effect twice; abort discards staged values and queues no effects; all existing tests unchanged |
 | 3.3 Wire + memory link + coordinator **done** | Frame codec, `Link`, deterministic FIFO `MemoryLink`, `Coordinator` and `NodeRuntime`; tag 0 two-phase commit | In-process A/B diamond yields `31`/`61`, never `51`; bidirectional edges do not deadlock; one node's fault aborts the other; duplicate/old markers are ignored |
 | 3.4 Latest path **done** | Latest cache, sequence ordering, sampling at Begin, staleness, resample boundary | 100 updates coalesce to the last; old/duplicate dropped; a consistent consumer sees one sampled version; a late update waits for the next tag |
-| 3.5 Deadlines and failure matrix | Deadline timer, Abort/Fault, queue saturation, drop/duplicate/delay/partition/reconnect, malformed/oversized/wrong-epoch frames | Missing provisional faults the epoch and publishes no join value; reconnect within the deadline completes the pending tag; saturation honours each policy; bad frames close the link |
+| 3.5 Deadlines and failure matrix **done** | Virtual clock, tag deadlines, Fault/Abort, transport queue bounds and all four overflow policies, delay/duplicate/reorder/drop, partition/heal reconnect, early-provisional buffering, malformed/oversized wire rejection, wrong-epoch handling | Missing progress faults the epoch and publishes no join value; a partition healed before the deadline completes the tag; each overflow policy is exercised; a marker that arrives before Begin is applied when Begin arrives |
 | 3.6 QUIC and two processes | `quinn` carrier, mTLS, `fugue-node-slice` test binary, loopback handshake and link reconnect | Parent (coordinator + A) and child (B) run the diamond over QUIC; a link drop heals within the deadline, a process restart is rejected or starts a new epoch, and an unauthorized peer is rejected |
 | 3.7 Docs and integration | `docs/DISTRIBUTED.md`, README, SEMANTICS update; optional distributed trace replay | A reader can reproduce the profile and knows every deferred item; the trace of a two-node run replayed over the memory link reproduces both histories |
 

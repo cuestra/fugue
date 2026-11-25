@@ -1,16 +1,19 @@
 //! The coordinator's half of the control transaction protocol.
 //!
 //! It assigns tags, sends Begin to every node, collects Ready and then
-//! Committed, and turns any node fault into an Abort for the whole epoch. It
-//! carries no signal values. The node runtimes exchange those with each other.
+//! Committed, and turns any node fault or missed deadline into an Abort for the
+//! whole epoch. It carries no signal values. The node runtimes exchange those
+//! with each other.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use fugue_ir::{Duration, Endpoint, Epoch, NodeName, Tag, Value};
+use fugue_ir::{Consistency, Duration, Endpoint, Epoch, NodeName, Tag, Value};
 
 use crate::error::DistError;
 use crate::plan::DeploymentPlan;
 use crate::protocol::{Envelope, Frame, PeerId};
+
+const DEFAULT_TAG_TIMEOUT_NS: i64 = 1_000_000_000;
 
 /// The coordinator state machine.
 #[derive(Clone, Debug)]
@@ -24,6 +27,8 @@ pub struct Coordinator {
     last_microstep: u32,
     started: bool,
     faulted: Option<String>,
+    timeout_ns: i64,
+    now_ns: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -32,6 +37,7 @@ struct PendingTag {
     ready: BTreeSet<NodeName>,
     committed: BTreeSet<NodeName>,
     commit_sent: bool,
+    deadline_ns: Option<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -44,9 +50,22 @@ impl Coordinator {
     pub fn new(plan: &DeploymentPlan) -> Self {
         let nodes: Vec<NodeName> = plan.nodes.iter().map(|node| node.node.clone()).collect();
         let mut input_node = BTreeMap::new();
+        let mut timeout_ns = DEFAULT_TAG_TIMEOUT_NS;
         for node_plan in &plan.nodes {
             for endpoint in &node_plan.graph.inputs {
                 input_node.insert(endpoint.clone(), node_plan.node.clone());
+            }
+            for edge in node_plan
+                .incoming
+                .iter()
+                .map(|edge| &edge.remote)
+                .chain(node_plan.outgoing.iter().map(|edge| &edge.remote))
+            {
+                if edge.consistency == Consistency::Consistent
+                    && let Some(timeout) = edge.timeout
+                {
+                    timeout_ns = timeout_ns.max(timeout.as_nanos().max(1));
+                }
             }
         }
         Self {
@@ -59,7 +78,32 @@ impl Coordinator {
             last_microstep: 0,
             started: false,
             faulted: None,
+            timeout_ns,
+            now_ns: 0,
         }
+    }
+
+    pub fn set_now(&mut self, now_ns: i64) {
+        self.now_ns = self.now_ns.max(now_ns);
+    }
+
+    pub fn now_ns(&self) -> i64 {
+        self.now_ns
+    }
+
+    pub fn timeout_ns(&self) -> i64 {
+        self.timeout_ns
+    }
+
+    pub fn set_timeout(&mut self, timeout: Duration) {
+        self.timeout_ns = timeout.as_nanos().max(1);
+    }
+
+    /// The pending tag's deadline, if it has one.
+    pub fn deadline_ns(&self) -> Option<i64> {
+        self.pending
+            .as_ref()
+            .and_then(|pending| pending.deadline_ns)
     }
 
     pub fn epoch(&self) -> Epoch {
@@ -80,6 +124,51 @@ impl Coordinator {
 
     pub fn faulted(&self) -> Option<&str> {
         self.faulted.as_deref()
+    }
+
+    /// Expire the pending tag if the virtual clock has reached its deadline.
+    /// The whole epoch stops; this is the conservative M3 fault granularity.
+    pub fn expire(&mut self, now_ns: i64) -> Vec<Envelope> {
+        let Some(pending) = &self.pending else {
+            return Vec::new();
+        };
+        let Some(deadline) = pending.deadline_ns else {
+            return Vec::new();
+        };
+        if now_ns < deadline || self.faulted.is_some() {
+            return Vec::new();
+        }
+        let tag = pending.tag;
+        let reason = format!("tag {tag} missed its {deadline}ns deadline");
+        self.faulted = Some(reason.clone());
+        self.pending = None;
+        self.queue.clear();
+        self.broadcast(Frame::Abort {
+            epoch: self.epoch,
+            tag,
+            reason,
+        })
+    }
+
+    /// Stop the epoch for a reason discovered outside the frame state machine
+    /// (for example a saturated transport queue).
+    pub fn force_fault(&mut self, reason: String) -> Vec<Envelope> {
+        if self.faulted.is_some() {
+            return Vec::new();
+        }
+        let tag = self
+            .pending
+            .as_ref()
+            .map(|pending| pending.tag)
+            .unwrap_or(Tag::start(self.epoch));
+        self.faulted = Some(reason.clone());
+        self.pending = None;
+        self.queue.clear();
+        self.broadcast(Frame::Abort {
+            epoch: self.epoch,
+            tag,
+            reason,
+        })
     }
 
     /// Begin tag zero. Every node seeds its declared initial state and
@@ -263,6 +352,7 @@ impl Coordinator {
             ready: BTreeSet::new(),
             committed: BTreeSet::new(),
             commit_sent: false,
+            deadline_ns: Some(self.now_ns.saturating_add(self.timeout_ns)),
         });
         self.nodes
             .iter()
