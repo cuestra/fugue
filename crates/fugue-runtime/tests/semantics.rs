@@ -166,6 +166,63 @@ fn a_tick_and_a_host_write_on_one_instant_are_separate_microsteps() {
 }
 
 #[test]
+fn a_declared_source_priority_beats_arrival_order() {
+    // §5 orders simultaneous occurrences by declared priority first, then by
+    // stable origin, then by sequence. Two host writes carry the same origin,
+    // so without a declaration they would run in arrival order; the declaration
+    // is what makes `urgent` run first even though it was scheduled second.
+    let registry = arithmetic_registry();
+    let mut builder = GraphBuilder::new("priorities", &registry);
+    let urgent = builder.declare_input::<f64>("urgent", None::<f64>).unwrap();
+    builder.set_source_priority(&urgent, 10).unwrap();
+    let background = builder
+        .declare_input::<f64>("background", None::<f64>)
+        .unwrap();
+    builder.export(&urgent).unwrap();
+    builder.export(&background).unwrap();
+    let graph = builder.build().unwrap();
+
+    let mut exec = Executor::new(graph, &registry).unwrap();
+    exec.start().unwrap();
+    exec.schedule_input(background.endpoint(), 1.0, Duration::from_secs(1))
+        .unwrap();
+    exec.schedule_input(urgent.endpoint(), 2.0, Duration::from_secs(1))
+        .unwrap();
+    exec.advance_by(Duration::from_secs(1)).unwrap();
+
+    let urgent_tag = exec.history(urgent.endpoint())[0].0;
+    let background_tag = exec.history(background.endpoint())[0].0;
+    assert_eq!(urgent_tag.logical_ns, background_tag.logical_ns);
+    assert_eq!(
+        urgent_tag.microstep, 0,
+        "the declared priority wins, not the arrival order"
+    );
+    assert_eq!(background_tag.microstep, 1);
+}
+
+#[test]
+fn writes_without_a_declared_priority_keep_arrival_order() {
+    let registry = arithmetic_registry();
+    let mut builder = GraphBuilder::new("priorities", &registry);
+    let first = builder.declare_input::<f64>("first", None::<f64>).unwrap();
+    let second = builder.declare_input::<f64>("second", None::<f64>).unwrap();
+    builder.export(&first).unwrap();
+    builder.export(&second).unwrap();
+    let graph = builder.build().unwrap();
+
+    let mut exec = Executor::new(graph, &registry).unwrap();
+    exec.start().unwrap();
+    exec.schedule_input(first.endpoint(), 1.0, Duration::from_secs(1))
+        .unwrap();
+    exec.schedule_input(second.endpoint(), 2.0, Duration::from_secs(1))
+        .unwrap();
+    exec.advance_by(Duration::from_secs(1)).unwrap();
+
+    assert_eq!(exec.history(first.endpoint())[0].0.microstep, 0);
+    assert_eq!(exec.history(second.endpoint())[0].0.microstep, 1);
+}
+
+#[test]
 fn a_past_instant_is_rejected_rather_than_applied_late() {
     let registry = arithmetic_registry();
     let mut builder = GraphBuilder::new("late", &registry);

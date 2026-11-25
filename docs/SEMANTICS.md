@@ -38,14 +38,25 @@ slice-1 defaults:
 
 | Cause | Priority | Origin | Sequence |
 |---|---|---|---|
-| Initial commit | `i32::MIN` | `runtime` | 0 |
+| Initial commit | `i32::MAX` | `runtime` | 0 |
 | Clock tick | 0 | `clock:<id>` | 0 |
-| Host input | 0 | `host` | monotonic counter |
+| Host input | declared, default 0 | `host` | monotonic counter |
+
+A **higher** priority runs first — the direction LANGUAGE_SPEC §5 now states, and
+the reason the initial commit sits at `i32::MAX`: logical zero seeds the graph
+before any other cause on that instant. Equal priorities fall through to origin
+and then sequence.
 
 So a tick and a host write on the same instant run in that order, in separate
-microsteps. This is a *default*, not a principle: §3 has no syntax to declare an
-edge's or a source's priority yet, and when it does, declared priority replaces
-the origin-based tie-break.
+microsteps.
+
+These origins and priorities are the *defaults* for causes the runtime produces
+on its own. The language now declares priority explicitly — a `priority` named
+argument on an event source, defaulting to 0 (LANGUAGE_SPEC §5) — and a declared
+priority takes precedence over the origin tie-break; origin and sequence remain
+the tie-break *within* one priority. An executor that cannot see a declaration's
+priority (because it arrived as IR that omits it) falls back to the table above,
+which is why the defaults are written down here rather than left to the code.
 
 Microsteps are numbered per instant, from zero, continuing if another cause
 arrives at an instant already in progress. `max_microsteps_per_instant`
@@ -216,29 +227,55 @@ timeout policy from §7) needs regions, and regions arrive with placement.
 
 ## 11. Findings for the specification documents
 
-While implementing the above, these inconsistencies in the drafts got in the
-way. None blocked the work; all will bite the text grammar.
+Implementation turned up seven contradictions in the 0.2 drafts. All seven are
+**resolved in LANGUAGE_SPEC 0.3**, each in the section that now carries the rule:
 
-1. **`<-` precedence is undefined.** §3 lists `|>` as the lowest-precedence
-   *binary* operator and `<-` as a *statement*, so
-   `output("main") <- p.audio |> gain(level)` has no defined parse. It reads as
-   `output("main") <- (p.audio |> gain(level))`.
-2. **`connection = [placement] expr "<-" expr`** puts the sink on the left while
-   every other rule puts the producer first. Fine for humans, awkward for an
-   LALR grammar.
-3. **`->` versus `<-`.** §3 uses `<-` for connections; the deployment example in
-   §7 writes `edge tracking.position -> wash.position`. Pick one.
-4. **Dotted call syntax.** §6 writes `music.play()`, but §3's `path` is
-   `ident { "::" ident }` with no `.` — a method-call form needs either a
-   receiver rule or a desugaring to `play(music)`.
-5. **Units in expressions.** `energy.clamp(0.0, 1.0)` in §9 passes bare floats
-   where §4 gives `Decibels` and unit suffixes. Either units are a schema-level
-   annotation on a scalar payload (in which case §4 should say so) or the unit
-   algebra is real and `clamp` needs a unit-polymorphic signature.
-6. **No priority declaration.** §5 orders simultaneous events by "declared
-   priority" but §3 declares none. The executor has a documented default until
-   there is syntax.
-7. **`initial` is unnamed as a concept.** §5 requires "a signal has an initial
-   value or an explicit `Option<T>` absence" without saying where the value
-   comes from. This build uses a descriptor-declared `initial_outputs()` plus an
-   `initial` parameter on host-driven sources.
+| Finding | Resolution | Where |
+|---|---|---|
+| `<-` precedence undefined against `|>` | binds looser than every operator; a connection is never a subexpression | §3.3 |
+| `connection = expr "<-" expr` puts the sink first | deliberate, and kept: the consumer is always on the left | §3.3 |
+| `->` in §7's edge declaration versus `<-` in §3 | one arrow, target first, in statements and edge declarations alike | §3.3, §3.4 |
+| `music.play()`, `audio.rms()` in the examples with no rule for `.` | one parse rule; name resolution decides module versus value, and a method call inserts its receiver as the first argument | §3.2 |
+| `energy.clamp(0.0, 1.0)` passing unitless floats | units are part of the type, and dimensionless is itself a dimension, so the example is right once `Signal<F64>` is written out | §4.1, §9 |
+| ordering by "declared priority" with no declaration site | a `priority` named argument on the event source, defaulting to 0 | §5 |
+| "a signal has an initial value" without saying from where | the binding's `=` expression, or the operator's registered initial state; otherwise the signal is absent, and a value that may be absent is typed `Signal<Option<T>>` | §5 |
+
+Resolving the priority finding needed one thing the 0.2 text had not stated: the
+*direction*. "Ordered by declared priority" does not say whether 10 runs before
+0. The language now says a higher value runs first, and the implementation
+follows it — which also moved the initial commit to the top of the range, since
+logical zero seeds the graph before any other cause on that instant. That is the
+kind of gap that only surfaces when a resolution has to be executed: the sentence
+was not wrong, it was incomplete.
+
+Three smaller corrections came with them: `deploy` was missing from the
+declaration list, which made §7's own example ungrammatical; a stray top-level
+`object` was in it; and the EBNF had no productions at all for the operators §3.1
+only described in prose. DESIGN.md §4's IR fragment also used `policy` where the
+spec says `consistency` — it now matches, and names `delay_ns` and `queue`.
+
+**How this was checked.** A throwaway parser for the 0.3 grammar
+(`~/.hermes/cache/scratch/fugue-grammar-spike/`, 46 checks) extracts every example
+from LANGUAGE_SPEC.md, parses it, and asserts the resolutions: the precedence of
+`<-` against `|>`, the receiver rule for each of the four kinds of `.` receiver,
+pipeline left-associativity, the precedence table's operator set equalling the
+EBNF productions' operator set, and the §4.1 dimension rules accepting the
+document's own examples while rejecting `3dB * 2dB`, `15deg + 2m`, `3kg` and a
+dimensionless value in a level position. All 46 pass: the six DSL blocks parse and
+§12.5's `test` block is rejected for the reason the document itself gives.
+
+**Still open, and now recorded in the spec's §13:**
+
+* an *unguarded command* — an action outside a handler or a sequence clause — has
+  no production at all, so "do this once when armed" cannot be written;
+* the deployment grammar is explicit but provisional (§3.4): the planner-facing
+  fields are named, not enumerated;
+* the `test` harness form of §12.5 is outside the core grammar and has no grammar
+  of its own;
+* the dimension algebra has rules but no closed unit set (§4.1).
+
+**Two obligations the grammar leaves to later stages**, found while parsing the
+examples and worth writing down before the parser exists: postfix call chaining
+is grammatical (`f(g(x))(y)` parses), so *calling a non-operator is a
+name-resolution error, not a syntax error*; and `.` cannot be classified by the
+parser, so name resolution has to run with the module table in scope.

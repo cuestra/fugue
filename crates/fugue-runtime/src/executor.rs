@@ -89,8 +89,9 @@ pub struct EffectRecord {
 
 #[derive(Clone, Debug)]
 struct Cause {
-    /// Lower runs first when causes share an instant (LANGUAGE_SPEC.md §5:
-    /// simultaneous events are ordered by declared priority first).
+    /// Higher runs first when causes share an instant (LANGUAGE_SPEC §5:
+    /// simultaneous events are ordered by declared priority first, and a bigger
+    /// number means more urgent).
     priority: i32,
     /// Stable origin, the second tie-break.
     origin: fugue_ir::OriginId,
@@ -112,16 +113,18 @@ enum CauseKind {
 impl Cause {
     fn initial() -> Self {
         Self {
-            priority: i32::MIN,
+            // Above any declared priority: the graph takes its initial state
+            // before anything else on logical zero.
+            priority: i32::MAX,
             origin: fugue_ir::OriginId::new("runtime"),
             sequence: 0,
             kind: CauseKind::Initial,
         }
     }
 
-    fn external(slot: usize, value: Value, sequence: u64) -> Self {
+    fn external(slot: usize, value: Value, sequence: u64, priority: i32) -> Self {
         Self {
-            priority: 0,
+            priority,
             origin: fugue_ir::OriginId::new("host"),
             sequence,
             kind: CauseKind::External { slot, value },
@@ -203,6 +206,8 @@ pub struct Executor {
     endpoint_of_slot: Vec<Endpoint>,
     /// Declared element schema per slot, for injection checks.
     schema_of_slot: Vec<TypeSchema>,
+    /// Priority a host write into each slot takes, from the owning instance.
+    priority_of_slot: Vec<i32>,
     /// Non-delayed consumers of a slot, by operator index.
     consumer_ops_of_slot: BTreeMap<usize, Vec<usize>>,
     /// Non-delayed consumers of an operator, by operator index.
@@ -213,8 +218,9 @@ pub struct Executor {
     input_values: Vec<Option<Value>>,
     input_changed: Vec<bool>,
     pending_effects: Vec<(usize, PendingEffect)>,
-    /// Timestamped host writes waiting for their instant.
-    pending_inputs: Vec<(i64, u64, usize, Value)>,
+    /// Timestamped host writes waiting for their instant:
+    /// (instant, sequence, slot, value, priority).
+    pending_inputs: Vec<(i64, u64, usize, Value, i32)>,
     dirty_queue: Vec<usize>,
     // observable state
     epoch: Epoch,
@@ -261,9 +267,18 @@ impl Executor {
         let mut ops = Vec::with_capacity(graph.operators.len());
         let mut endpoint_of_slot = Vec::new();
         let mut schema_of_slot = Vec::new();
+        let mut priority_of_slot = Vec::new();
 
         for (instance_index, instance) in graph.operators.iter().enumerate() {
             let output_base = endpoint_of_slot.len();
+            // A host write into this instance's port carries the priority the
+            // source declared (LANGUAGE_SPEC §5: a named argument on the source).
+            let host_priority = instance
+                .params
+                .i64("priority")
+                .unwrap_or(0)
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                as i32;
 
             let mut outputs = Vec::new();
             for port in instance.outputs() {
@@ -281,6 +296,7 @@ impl Executor {
                 });
                 endpoint_of_slot.push(Endpoint::new(instance.id.clone(), port.name.clone()));
                 schema_of_slot.push(element.clone());
+                priority_of_slot.push(host_priority);
             }
 
             let mut inputs = Vec::new();
@@ -474,6 +490,7 @@ impl Executor {
             slot_of_endpoint,
             endpoint_of_slot,
             schema_of_slot,
+            priority_of_slot,
             consumer_ops_of_slot,
             consumer_ops_of_op,
             dirty: vec![false; op_count],
@@ -595,8 +612,12 @@ impl Executor {
         let (slot, value) = self.prepare_input(endpoint, value.to_value())?;
         self.host_sequence += 1;
         let sequence = self.host_sequence;
+        let priority = self.priority_of_slot[slot];
         let instant = self.current_instant();
-        self.run_causes(instant, vec![Cause::external(slot, value, sequence)])
+        self.run_causes(
+            instant,
+            vec![Cause::external(slot, value, sequence, priority)],
+        )
     }
 
     /// Declare an input value for a future logical instant, the way a real
@@ -626,8 +647,13 @@ impl Executor {
         }
         let (slot, value) = self.prepare_input(endpoint, value.to_value())?;
         self.host_sequence += 1;
-        self.pending_inputs
-            .push((at.as_nanos(), self.host_sequence, slot, value));
+        self.pending_inputs.push((
+            at.as_nanos(),
+            self.host_sequence,
+            slot,
+            value,
+            self.priority_of_slot[slot],
+        ));
         Ok(())
     }
 
@@ -702,14 +728,15 @@ impl Executor {
         }
 
         let pending = std::mem::take(&mut self.pending_inputs);
-        for (at_ns, sequence, slot, value) in pending {
+        for (at_ns, sequence, slot, value, priority) in pending {
             if at_ns <= target {
                 causes_at
                     .entry(at_ns)
                     .or_default()
-                    .push(Cause::external(slot, value, sequence));
+                    .push(Cause::external(slot, value, sequence, priority));
             } else {
-                self.pending_inputs.push((at_ns, sequence, slot, value));
+                self.pending_inputs
+                    .push((at_ns, sequence, slot, value, priority));
             }
         }
 
@@ -743,11 +770,13 @@ impl Executor {
         self.last_instant = Some(logical_ns);
 
         causes.sort_by(|left, right| {
-            (left.priority, left.origin.as_str(), left.sequence).cmp(&(
-                right.priority,
-                right.origin.as_str(),
-                right.sequence,
-            ))
+            // Descending priority (bigger is more urgent), then the stable
+            // origin, then the sequence within that origin.
+            right
+                .priority
+                .cmp(&left.priority)
+                .then_with(|| left.origin.as_str().cmp(right.origin.as_str()))
+                .then_with(|| left.sequence.cmp(&right.sequence))
         });
 
         for cause in &causes {

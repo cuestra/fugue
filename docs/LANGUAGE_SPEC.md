@@ -1,6 +1,8 @@
 # Fugue — Language Specification
 
-**Version:** 0.2 draft · **Status:** proposed semantics, not an implemented standard
+**Version:** 0.3 draft · **Status:** proposed semantics, not an implemented standard
+
+**Resolved in 0.3.** Seven contradictions that implementing the core profile turned up in 0.2, each now answered in the section named: `<-` precedence and orientation (§3.3); the sink-first connection form (§3.3); `->` replaced by `<-` in edge declarations (§3.4); member access, dotted calls and clocks (`p.play()`, `audio.rms()`, `show.now()`) (§3.2); units and dimensions, which §9 was quietly contradicting (§4.1); where simultaneous-event priority is declared (§5); and where a signal's initial value comes from (§5). `deploy` and a stray top-level `object` were corrected in the declaration list, the operator table gained the tokens §3 only described in prose (§3.1), and the deployment grammar became explicit while staying provisional (§3.4). Findings and what is deliberately still open: docs/SEMANTICS.md §11.
 
 ## 1. Scope and conformance
 
@@ -33,34 +35,96 @@ The handler emits a timestamped command to the player, rather than executing a r
 
 Source is UTF-8. Identifiers initially use ASCII letters, digits and underscores, beginning with a letter or underscore. Keywords are reserved. `//` introduces a line comment. Strings use double quotes and conventional escaped quote, backslash and newline. Numeric literals are decimal integers or floating-point numbers; unit suffixes are lexical tokens attached to numbers. Whitespace is insignificant outside strings. Semicolons terminate declarations and statements.
 
-The following EBNF defines the core surface grammar; expression precedence is specified separately. `type` includes qualified names and generic arguments. Module paths use `::`; field access uses `.`.
+The following EBNF defines the core surface grammar. Expression precedence is specified in §3.1; `type` includes qualified names and generic arguments; module paths use `::` and member access uses `.`, which §3.2 defines in terms of what the receiver resolves to. Deployment statements appear only inside a `deploy` block (§3.4).
 
 ```ebnf
 program    = { declaration } ;
-declaration = import | asset | clock | node | binding | connection | handler | sequence | scene | object ;
+declaration = import | asset | clock | node | binding | connection | handler
+            | sequence | scene | deploy ;
 import     = "import" path [ "::" "{" ident { "," ident } "}" ] ";" ;
 asset      = "asset" ident ":" type "=" string ";" ;
 clock      = "clock" ident "=" expr ";" ;
 node       = "node" ident ";" ;
 placement  = "@" ident ;
 binding    = [ placement ] ("let" | "signal" | "event") ident [ ":" type ] "=" expr ";" ;
-connection = [ placement ] expr "<-" expr ";" ;
+connection = [ placement ] target "<-" source ";" ;
 handler    = "on" expr "{" { action } "}" ;
 action     = call ";" ;
-sequence   = "sequence" ident "{" { "at" duration "{" { action } "}" } "}" ;
+sequence   = "sequence" ident "{" { at_clause } "}" ;
+at_clause  = "at" expr "{" { action } "}" ;
 expr       = tuple | literal | path | call | field | unary | binary | "(" expr ")" ;
+literal    = number [ unit ] | string | boolean ;
+number     = integer | float ;
+boolean    = "true" | "false" ;
 call       = expr "(" [ argument { "," argument } ] ")" ;
 argument   = [ ident ":" ] expr ;
 field      = expr "." ident ;
 path       = ident { "::" ident } ;
 type       = path [ "<" type { "," type } ">" ] ;
+unary      = ( "-" | "!" ) expr ;
+binary     = expr ( "*" | "/" | "+" | "-" | "<" | "<=" | ">" | ">="
+                  | "==" | "!=" | "&&" | "||" | "|>" ) expr ;
 scene      = "scene" ident "{" { object } "}" ;
 object     = "object" ident ":" type "{" { property | object } "}" ;
 property   = ident ":" expr ";" ;
 tuple      = "(" expr "," expr { "," expr } ")" ;
 ```
 
-This is an abstract grammar, not a parser-ready unambiguous grammar. Postfix call/field bind tightest, then unary, multiplication/division, addition/subtraction, comparisons, equality, boolean AND, OR, and finally pipeline `|>`. Binary arithmetic is left associative; comparisons do not chain. `x |> f(y)` elaborates to `f(x,y)`. `<-` is a connection statement, not assignment. Named arguments must follow positional arguments. A connection target must resolve to a writable input port or sink; each input has one producer unless an explicit merge operator is used. Placement on a binding applies to newly instantiated operators, not upstream references. Unannotated placement is resolved by deployment or a single-node default.
+`target`, `source` and `unit` are resolved rather than parsed: `target` is an expression that MUST resolve to a writable input port or sink, `source` an expression that resolves to a producer, and `unit` an identifier that MUST name a declared unit (§4.1) with no whitespace between it and the number (`200ms` is one literal; `200 ms` is a number followed by an identifier, which is not an expression).
+
+Named arguments MUST follow positional arguments, and an argument name MUST be one the operator declares. Comparisons do not chain. Placement on a binding applies to newly instantiated operators, not upstream references; unannotated placement is resolved by deployment or a single-node default.
+
+### 3.1 Expressions and precedence
+
+| Level (tightest first) | Operators | Associativity |
+|---|---|---|
+| postfix | call `f(…)`, member `.name` | left |
+| unary | `-`, `!` | right |
+| multiplicative | `*`, `/` | left |
+| additive | `+`, `-` | left |
+| comparison | `<`, `<=`, `>`, `>=` | non-chaining |
+| equality | `==`, `!=` | non-chaining |
+| conjunction | `&&` | left |
+| disjunction | `||` | left |
+| pipeline | `|>` | left |
+
+`and`, `or` and `not` are not operators and are not reserved words. `x |> f(y)` elaborates to `f(x, y)`, and because the pipeline is left associative `a |> f |> g` is `g(f(a))`. Parentheses group as usual. The unit suffix on a literal is not an operator: `-12dB` is unary minus applied to the level literal `12dB`.
+
+### 3.2 Member access, calls and pipelines
+
+`.` is one parse rule — member access on an expression — and name resolution decides what it denotes, from what the receiver is:
+
+- **module** (`audio.rms`, `osc.trigger`): the member names an operator of that module. The receiver contributes no argument of its own, so the arguments are exactly those written and the pipeline rule above supplies the piped value: `mix |> audio.rms(window: 20ms)` elaborates to `audio.rms(mix, window: 20ms)`.
+- **operator instance or signal binding** (`p.audio`, `p.play(…)`): the member names a port or an operator on that instance. A *call* on it inserts the receiver as the first positional argument, so `p.play(at: t)` is `play(p, at: t)` and `music.play()` is `play(music)`.
+- **clock** (`show.now()`): an explicit clock read (§6) and thus an effect, not a pure computation. `show.now()` is `now(show)`; §2's `p.play(at: show.now() + 200ms)` is one such read.
+- **scene object** (`auditorium.actor.position`): a property port of that object (§12.1). Member access chains left to right — scene, then object, then property.
+
+Because the distinction is resolved after parsing, a qualified call has a single syntactic form whether or not the receiver turns out to be a module, and a pipeline can feed a module-qualified operator without special syntax.
+
+### 3.3 Connections
+
+A connection is written target first: `target <- source`. The left side is always the consumer, wherever `<-` appears — a statement here, an edge declaration in §3.4 — so orientation is one rule rather than one per context.
+
+`<-` is a statement form, not an expression operator. It binds looser than every operator in §3.1, including `|>`, and a connection may not be nested or used as a subexpression. `output("main") <- p.audio |> gain(level)` therefore parses as `output("main") <- (p.audio |> gain(level))`, never as `(output("main") <- p.audio) |> gain(level)`.
+
+The target MUST resolve to a writable input port or sink, and each input MUST have exactly one producer unless an explicit merge operator supplies it.
+
+### 3.4 Deployment statements
+
+`deploy` binds logical endpoints to physical resources. It is a top-level declaration whose statements also appear in §12.3.
+
+```ebnf
+deploy         = "deploy" "{" { place_stmt | edge_stmt | bind_stmt | observe_stmt } "}" ;
+place_stmt     = "place" path "on" ident ";" ;
+edge_stmt      = "edge" target "<-" source "{" { edge_property } "}" ;
+edge_property  = ( "consistency" | "timeout" | "fallback" | "clock" ) ":" expr ";" ;
+bind_stmt      = "bind" path "using" expr "on" ident ";" ;
+observe_stmt   = "observe" path "using" expr "on" ident ";" ;
+```
+
+`place` names an operator instance or a binding, not a bare signal expression. `edge` refines a connection the graph already contains, using the §3.3 orientation (target first); it MUST NOT introduce an edge between ports the graph does not connect. `bind` and `observe` attach a physical or observational adapter to a logical object or resource and take an operator expression, which is how a fixture profile or a visualizer is configured.
+
+This grammar stays provisional. The fields a planner needs — cost hints, transport constraints, capability requirements, per-edge queue and fallback policy — are named in §7 and DESIGN.md §5 but not enumerated here, and §13 keeps that open.
 
 ## 4. Types and values
 
@@ -75,13 +139,34 @@ This is an abstract grammar, not a parser-ready unambiguous grammar. Postfix cal
 | `Instant<C>`, `Duration` | Clock-specific timestamp and elapsed interval |
 | `Source<T>`, `Sink<T>` | Typed endpoint capabilities |
 
-Types are static; no implicit narrowing, signal-to-event conversion or clock conversion. Record and enum types are supplied by registered modules in the core profile. Units include ms, s, Hz, kHz, dB, m and deg. Unit conversions are explicit except scale conversions within a dimension. Decibels are logarithmic: conversion to linear gain is explicit, and multiplication of two dB values is invalid. Instants from different clocks cannot be compared without a mapping. Wire types require stable schemas; local handles, GPU textures and native pointers cannot cross nodes as ordinary values.
+Types are static; no implicit narrowing, signal-to-event conversion or clock conversion. Record and enum types are supplied by registered modules in the core profile. Units are part of the type: §4.1 states the dimensions, the arithmetic rules and how a literal's unit suffix is checked. Instants from different clocks cannot be compared without a mapping. Wire types require stable schemas; local handles, GPU textures and native pointers cannot cross nodes as ordinary values.
+
+Media kinds are registered asset types, not new categories of value: `Audio`, `Video` and `Model3D` (§8, §12.1) are module-provided aliases for `Asset<…>` carrying a media kind. That is why `asset thunder: Audio = "assets/thunder.wav";` names a type rather than a variable, and why an asset always crosses an edge as a content reference rather than as content.
+
+### 4.1 Units and dimensions
+
+A numeric literal's unit suffix names its dimension, and the dimension is part of the value's type. The core profile's units are the ones §4 lists, grouped by dimension:
+
+| Dimension | Units |
+|---|---|
+| time | `ms`, `s` |
+| frequency | `Hz`, `kHz` |
+| level | `dB` |
+| length | `m` |
+| angle | `deg` |
+| dimensionless | a bare number, e.g. `0.0` |
+
+* **Dimensions do not mix implicitly.** `Signal<Decibels>` and `Signal<F64>` are distinct types, so a dimensionless value is never silently a level, a length or an angle; the only implicit conversion is between units *of the same dimension*, which §4 already allows (`500ms` and `0.5s` denote one value).
+* **Arithmetic is dimension-checked.** `+`, `-`, `==` and the comparisons require identical dimensions, and an error names both sides. `*` and `/` combine dimensions: a `Duration` times a frequency is dimensionless, and a length divided by a duration is a velocity, which the core profile has no unit for and which therefore cannot be stored in a `Signal` until a module registers it.
+* **Levels are logarithmic.** A `dB` value supports addition and comparison within its dimension and nothing else: multiplication or division of two `dB` values is invalid, and so is dividing a `dB` value by a number. Conversion to a linear ratio is explicit, and `audio.gain` (§2 imports it) *is* that conversion — which is why a `Signal<Decibels>` can drive an audio chain while `dmx.intensity`, a ratio, needs the explicit conversion first.
+* **Time is not a duration.** `Instant<C> + Duration` yields `Instant<C>`, `Instant<C> - Instant<C>` and `Duration - Duration` yield `Duration`, and `Duration * F64` yields `Duration`. An `at` clause and a playback offset take a constant of dimension time; an instant in their place is a type error rather than an implicit "now".
+* **Constants where the grammar says so.** A parameter (`beam_angle: 15deg`), a sequence's `at` clause and an asset path are elaborated before execution, so a signal in those positions is a type error. Reactive positions take signals, as the examples in §2 and §9 show.
 
 ## 5. Reactive semantics
 
-A signal has an initial value or an explicit `Option<T>` absence. A signal update is a replacement, not an event history. Pure functions lift pointwise over signals; constants may be promoted to constant signals. Events never lift implicitly. `map`, `filter`, `merge`, `hold(initial)` and `changes()` provide explicit conversions. `changes()` emits only on unequal committed values according to the type's equality contract. Stateful operators declare their initial state and evaluation trigger. A smoothing operator evaluated only on input changes does not continue evolving without a clock trigger.
+A signal has an initial value or an explicit `Option<T>` absence. The initial value comes from the binding's `=` expression (§3), which MUST be constant or a producer expression that is instantiated into the graph; an operator's own initial state is part of its registered contract (DESIGN.md §6), not something a deployment infers. A signal whose producer declares no initial value is **absent** until it is first written, and its consumers observe absence — never a zero, never the last value of some other tag. A value that is legitimately absent from time to time SHOULD be typed `Signal<Option<T>>` so that absence is in the type rather than in a convention. A signal update is a replacement, not an event history. Pure functions lift pointwise over signals; constants may be promoted to constant signals. Events never lift implicitly. `map`, `filter`, `merge`, `hold(initial)` and `changes()` provide explicit conversions. `changes()` emits only on unequal committed values according to the type's equality contract. Stateful operators declare their initial state and evaluation trigger. A smoothing operator evaluated only on input changes does not continue evolving without a clock trigger.
 
-Each logical occurrence has a tag `(epoch, logical_time, microstep)` and a stable origin/sequence identity. Epochs identify deployments or explicit restarts. Within a tag, a consistent graph evaluates in dependency order and commits outputs only after all required inputs are resolved. An unchanged dependency retains its prior value; absence of an update must be established by progress information, not guessed from silence. Simultaneous events are ordered by declared priority, then stable origin and sequence identity. Independent effects may run concurrently; no global physical ordering is implied.
+Each logical occurrence has a tag `(epoch, logical_time, microstep)` and a stable origin/sequence identity. Epochs identify deployments or explicit restarts. Within a tag, a consistent graph evaluates in dependency order and commits outputs only after all required inputs are resolved. An unchanged dependency retains its prior value; absence of an update must be established by progress information, not guessed from silence. Simultaneous events are ordered by declared priority, then stable origin and sequence identity. Priority is declared where the occurrence is produced — a named argument on the event source, e.g. `event go: Event<Unit> = osc.trigger("/go", priority: 10);` — and defaults to 0. A **higher** value runs first; equal priorities fall through to origin and sequence, so declaring priority is only necessary when arrival order is not the order you want. Occurrences the runtime produces on its own (clock ticks, scheduled inputs) follow the same rule; the defaults in use are recorded in docs/SEMANTICS.md §2. Independent effects may run concurrently; no global physical ordering is implied.
 
 Cycles of instantaneous dependencies are rejected. Feedback requires an explicit delay or state operator that reads a previous committed value. Zero-duration event feedback is rejected unless statically bounded. A pure operator MUST not access external time, random state or I/O except through explicit inputs. Determinism applies to the same graph, initial state, ordered input trace and operator versions; bitwise cross-platform floating-point equality is not guaranteed.
 
@@ -103,16 +188,17 @@ Late commands require a declared policy: reject, execute immediately, or catch u
 
 ## 7. Distribution and consistency
 
-A deployment may place operators explicitly or bind them via a planner. Remote edges preserve type and declared semantics. The core supports two policies: `consistent` for tag-aligned control dependencies and `latest` for telemetry-like signals. A consistent join waits for required input versions or progress watermarks. A deadline expiry faults the join; it MUST NOT combine mismatched versions while claiming consistency. Latest joins may observe mixed versions and MUST be explicitly selected. The compiler rejects a latest edge entering a consistent region unless an explicit resampling boundary is present.
+A deployment may place operators explicitly or bind them via a planner. Remote edges preserve type and declared semantics. The core supports two consistency policies: `consistent` for tag-aligned control dependencies and `latest` for telemetry-like signals. The field that carries the choice is `consistency`, in the spec (§3.4) and in the IR alike. A consistent join waits for required input versions or progress watermarks. A deadline expiry faults the join; it MUST NOT combine mismatched versions while claiming consistency. Latest joins may observe mixed versions and MUST be explicitly selected. The compiler rejects a latest edge entering a consistent region unless an explicit resampling boundary is present.
 
 Events use reliable delivery within a live session, stable IDs and bounded deduplication. Reconnection does not imply replay of expired commands. Exactly-once external effects across crashes are not guaranteed. Signals may coalesce intermediate updates only on latest edges. Disconnect policies are explicit: fault, hold with staleness metadata, or a declared fallback after a timeout. Default is fault. A fallback is not a safety interlock.
 
 ```rust
-// Proposed deployment policy syntax (extension)
+// Deployment statements (§3.4). Note the orientation: the target is on the
+// left, as it is for every connection.
 deploy {
     place tracking on stage;
     place wash on foh;
-    edge tracking.position -> wash.position {
+    edge wash.position <- tracking.position {
         consistency: latest;
         timeout: 500ms;
         fallback: hold_last;
@@ -131,10 +217,12 @@ An audio stream describes sample format, sample rate, channel layout and clock. 
 ```rust
 @foh let music = audio.player(track);
 @foh let mix = audio.mix(music.audio, audio.input("mic"));
-@foh signal energy = mix |> audio.rms(window: 20ms);
+@foh signal energy: Signal<F64> = mix |> audio.rms(window: 20ms);
 @foh audio.output("main") <- mix;
 @stage dmx.intensity <- energy.clamp(0.0, 1.0);
 ```
+
+Here `energy` is declared dimensionless (`Signal<F64>`), which is what makes `clamp(0.0, 1.0)` type-check and what makes it a valid intensity: an rms published as `Signal<Decibels>` would need the explicit level-to-ratio conversion of §4.1 before it could drive a ratio-typed property.
 
 Media operators run in specialised clocked domains. Signals entering audio processing are sampled or delivered as timestamped automation; interpolation and late-update policy are declared. Stream analysis emits signals/events at declared rates and timestamps. Cross-clock media edges require resampling, retiming or explicit synchronisation. Queues are bounded: audio underrun produces declared silence/fault, video may drop late frames, and offline processing may backpressure. Live capture cannot assume unlimited backpressure. Remote media transport is chosen from compatible capabilities, e.g. RTP/AES67 or ST 2110; these are optional profiles, not core protocol implementations.
 
@@ -183,7 +271,7 @@ A transform query at a logical tag uses a consistent snapshot or explicit latest
 
 ### 12.3 Bindings and physical effects
 
-Logical objects may have multiple observers but each physical output requires an authorized, exclusive binding or explicit arbitration. Deployment syntax below extends the provisional deployment grammar in section 7:
+Logical objects may have multiple observers but each physical output requires an authorized, exclusive binding or explicit arbitration. Deployment syntax below extends the deployment grammar of §3.4 with the statements a spatial binding needs:
 
 ```rust
 deploy {
@@ -221,8 +309,8 @@ Registered Rust object schemas describe stable type/version, properties and unit
 
 ## 13. Conformance examples and open issues
 
-A conformance suite should verify diamond propagation (no intermediate inconsistent result), delayed feedback, stable simultaneous event order, explicit latest joins, missing assets, duplicate commands, clock mismatch, bounded queue overflow and deterministic trace replay. For example, x changing 10→20 with a=2*x and b=x+1 must yield c=a+b changing 31→61 without publishing 51 in a consistent region.
+A conformance suite should verify diamond propagation (no intermediate inconsistent result), delayed feedback, stable simultaneous event order, explicit latest joins, missing assets, duplicate commands, clock mismatch, bounded queue overflow, unit-dimension errors (multiplying two `dB` values, adding a length to a duration, passing a dimensionless value where a level is required, rejecting a constant-only position), and deterministic trace replay. For example, x changing 10→20 with a=2*x and b=x+1 must yield c=a+b changing 31→61 without publishing 51 in a consistent region.
 
 Spatial conformance additionally covers transform composition, frame mismatch, duplicate producers, stale poses, snapshot consistency, simulated device isolation and headless execution.
 
-Open issues: spatial schema evolution, interpolation contracts, device calibration and simulation fidelity; precise distributed progress algorithm; formal grammar for deployment and user-defined graph templates; state migration and live edits; numeric reproducibility profiles; full media format algebra; distributed cancellation and readiness protocols. These are deliberately not claimed as solved. The core profile should be implemented and tested before freezing a version 1 grammar.
+Open issues: whether an unguarded command statement — an action outside a handler or a sequence clause, for "do this once when armed" — belongs in the core profile (the grammar of §3 currently has no production for one); spatial schema evolution, interpolation contracts, device calibration and simulation fidelity; precise distributed progress algorithm; the planner-facing fields of the deployment grammar (§3.4 is explicit but provisional) and the grammar for user-defined graph templates and modules; state migration and live edits; numeric reproducibility profiles; full media format algebra; distributed cancellation and readiness protocols; the dimension algebra beyond the core units (§4.1 gives the rules, not the closed unit set). These are deliberately not claimed as solved. The core profile should be implemented and tested before freezing a version 1 grammar.

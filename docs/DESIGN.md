@@ -1,6 +1,6 @@
 # Fugue — Technical Design
 
-**Version:** 0.2 draft · **Companion:** LANGUAGE_SPEC.md
+**Version:** 0.3 draft · **Companion:** LANGUAGE_SPEC.md · **Implementation notes:** SEMANTICS.md
 
 ## 1. Objectives and decisions
 
@@ -49,13 +49,14 @@ Use a versioned, serializable graph with stable IDs, independent of Rust memory 
      "placement":"stage"}
   ],
   "edges": [
-    {"from":"rms.energy", "to":"wash.level",
-     "policy":"latest", "timeout_ns":500000000}
+    {"id":"e1", "from":"rms.energy", "to":"wash.level",
+     "consistency":"latest", "timeout_ns":500000000, "delay_ns":null,
+     "queue":{"depth":64, "overflow":"fault"}}
   ]
 }
 ```
 
-This is an illustrative fragment, not a complete valid graph. Use JSON for inspection and authoring initially; choose a canonical binary encoding only after profiling. Compute revision digests over a documented canonical representation, excluding editor metadata. Stable IDs must survive unrelated edits; do not derive them solely from topological order. Version schemas independently from operator implementations. Reject unknown required features.
+This is an illustrative fragment, not a complete valid graph. Edge records use the language spec's vocabulary rather than a parallel one: `consistency` (never `policy`) carries the choice of §7, an absent or null `delay_ns` means the edge is instantaneous and therefore may not participate in a cycle, a present `delay_ns` makes it explicitly delayed, and `queue` declares the bound and the overflow policy. Endpoints are `operator.port` pairs, matching the source syntax of the language spec §3.4. Use JSON for inspection and authoring initially; choose a canonical binary encoding only after profiling. Compute revision digests over a documented canonical representation, excluding editor metadata. Stable IDs must survive unrelated edits; do not derive them solely from topological order. Version schemas independently from operator implementations. Reject unknown required features.
 
 ## 5. Compilation and deployment planning
 
@@ -230,7 +231,7 @@ Each milestone is a testable vertical slice, not a calendar commitment. Prefer t
 | IR freezes too early | Versioned experimental schemas and conformance fixtures |
 | Distributed start partially succeeds | Readiness checks, explicit failure reporting and output policies |
 
-Open design work: scene schema evolution, calibration, pose interpolation, browser renderer selection and spatial simulation fidelity; formal progress protocol under multiple sources, schema canonicalization, operator state snapshots, transport security provisioning, media format negotiation, plugin ABI and deployment grammar. No implementation or benchmark has been performed for this draft.
+Open design work: scene schema evolution, calibration, pose interpolation, browser renderer selection and spatial simulation fidelity; formal progress protocol under multiple sources, schema canonicalization, operator state snapshots, transport security provisioning, media format negotiation, plugin ABI and the planner-facing fields of the deployment grammar (the language spec's §3.4 is explicit but provisional). No implementation or benchmark has been performed for this draft.
 
 ## 20. Prior art and reading
 

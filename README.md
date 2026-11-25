@@ -27,7 +27,7 @@ SDK code at all; operators are resolved by `(kind, version)` at deployment.
 ## Try it
 
 ```sh
-cargo test          # 21 tests: conformance, validation, semantics, effects
+cargo test          # 23 tests: conformance, validation, semantics, effects
 cargo run -p ...    # nothing to run yet: no CLI until milestone 6
 ```
 
@@ -40,5 +40,7 @@ and never the mixed-version `51` that a naive evaluator would publish.
 
 `docs/SEMANTICS.md` §10 lists the slice-1 limits and the reasons for them —
 scalar-only slots, one producer per input, delays that mean one tag locally, no
-consistency regions. `docs/SEMANTICS.md` §11 lists the contradictions and gaps
-found in the specification drafts while implementing.
+consistency regions. §11 is the record of the seven contradictions implementing
+the drafts turned up, how LANGUAGE_SPEC 0.3 resolved each, and how that was
+checked; the spec's own §13 lists what stays open.
+

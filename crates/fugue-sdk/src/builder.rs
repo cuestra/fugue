@@ -540,6 +540,35 @@ impl<'r> GraphBuilder<'r> {
         Ok(instance)
     }
 
+    /// Declare the priority an occurrence produced by this source takes when it
+    /// lands on the same logical instant as another cause (LANGUAGE_SPEC §5):
+    /// higher runs first, and ties break on stable origin then sequence.
+    /// Recorded as the source instance's `priority` parameter, which is how the
+    /// textual form's named argument reaches the IR.
+    pub fn set_source_priority<T: Wire>(
+        &mut self,
+        signal: &Signal<T>,
+        priority: i64,
+    ) -> Result<(), BuildError> {
+        let endpoint = signal.endpoint().clone();
+        match self
+            .graph
+            .operators
+            .iter_mut()
+            .find(|op| op.id == endpoint.operator)
+        {
+            Some(operator) => {
+                operator.params.insert("priority", priority);
+                Ok(())
+            }
+            None => Err(BuildError::UnknownPort {
+                operator: endpoint.operator.clone(),
+                kind: "<unknown>".to_owned(),
+                port: endpoint.port.clone(),
+            }),
+        }
+    }
+
     /// Mark a port as readable by the host. Observers see committed values
     /// only, and only for tags that actually changed them.
     pub fn export<T: Wire>(&mut self, signal: &Signal<T>) -> Result<(), BuildError> {
