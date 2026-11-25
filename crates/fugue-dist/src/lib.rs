@@ -1,14 +1,27 @@
 //! Distributed control for Fugue.
 //!
-//! Today this crate holds the placement planner from milestone 3.1: a
-//! validated graph is split into a [`NodePlan`] per declared node, with every
-//! cross-node edge recorded on both sides and replaced by a synthetic local
-//! source on the destination. Transport, the coordinator and the node runtime
-//! arrive in later steps of the same milestone.
+//! Today this crate holds the planner (3.1), the resumable-tag executor
+//! primitives (3.2), and the wire/link/coordinator/node simulation of the
+//! two-phase control transaction (3.3). The QUIC carrier and two-process
+//! harness arrive in 3.6; the state machines are transport-independent.
 
+pub mod coordinator;
+pub mod error;
+pub mod link;
+pub mod node;
 pub mod plan;
+pub mod protocol;
+pub mod sim;
+pub mod wire;
 
+pub use coordinator::Coordinator;
+pub use error::DistError;
+pub use link::{Link, LinkError, MemoryLink, MemoryNetwork};
+pub use node::NodeRuntime;
 pub use plan::{
     DEFAULT_NODE, DeploymentPlan, IncomingEdge, NodePlan, OutgoingEdge, PlanError,
     REMOTE_SOURCE_KIND, REMOTE_SOURCE_PREFIX, RemoteEdge, plan,
 };
+pub use protocol::{Envelope, Frame, PeerId};
+pub use sim::Sim;
+pub use wire::{MAGIC, MAX_FRAME, PROTOCOL_VERSION, WireError, decode, encode};

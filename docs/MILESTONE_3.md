@@ -1,6 +1,6 @@
 # Milestone 3 — Distributed control
 
-**Status:** 3.1–3.2 implemented; 3.3–3.7 planned. **Target:** DESIGN.md §18.3 —
+**Status:** 3.1–3.3 implemented; 3.4–3.7 planned. **Target:** DESIGN.md §18.3 —
 "Two-process transport, explicit placement, latest edges and sequenced
 consistent transactions. Demonstrate failure injection." **Decisions taken:**
 QUIC for the two-process carrier, peer-to-peer values with explicit progress,
@@ -312,7 +312,7 @@ one is green.
 |---|---|---|
 | 3.1 IR and planner **done** | `Edge.timeout`; `plan` module in a new `fugue-dist` crate; synthetic remote sources; placement/queue/clock/cross-node-delay diagnostics | Split the diamond into A/B plans; every operator on exactly one node; each cross-node edge becomes one incoming + one outgoing record; bad plans rejected with stable codes |
 | 3.2 Resumable executor **done** | `begin`/`begin_initial`, transactional writes, `apply_remote`, `run_ready`, `is_ready`, `is_settled`, `staged`, `commit`, `abort`; transitive blocking of unresolved remote sources; local path still uses the same machinery | A fake remote input blocks a tag, is delivered, then commits; a downstream operator never runs early or queues an effect twice; abort discards staged values and queues no effects; all existing tests unchanged |
-| 3.3 Wire + memory link + coordinator | Frame codec, `Link`, `MemoryLink` fault script, `Coordinator` and `NodeRuntime`; tag 0 two-phase commit | In-process A/B diamond yields `31`/`61`, never `51`; bidirectional edges do not deadlock; one node's fault aborts the other; duplicate/old markers are ignored |
+| 3.3 Wire + memory link + coordinator **done** | Frame codec, `Link`, deterministic FIFO `MemoryLink`, `Coordinator` and `NodeRuntime`; tag 0 two-phase commit | In-process A/B diamond yields `31`/`61`, never `51`; bidirectional edges do not deadlock; one node's fault aborts the other; duplicate/old markers are ignored |
 | 3.4 Latest path | Latest cache, sequence ordering, sampling at Begin, staleness, resample boundary | 100 updates coalesce to the last; old/duplicate dropped; a consistent consumer sees one sampled version; a late update waits for the next tag |
 | 3.5 Deadlines and failure matrix | Deadline timer, Abort/Fault, queue saturation, drop/duplicate/delay/partition/reconnect, malformed/oversized/wrong-epoch frames | Missing provisional faults the epoch and publishes no join value; reconnect within the deadline completes the pending tag; saturation honours each policy; bad frames close the link |
 | 3.6 QUIC and two processes | `quinn` carrier, mTLS, `fugue-node-slice` test binary, loopback handshake and link reconnect | Parent (coordinator + A) and child (B) run the diamond over QUIC; a link drop heals within the deadline, a process restart is rejected or starts a new epoch, and an unauthorized peer is rejected |
@@ -322,6 +322,9 @@ Steps 3.1–3.3 are the critical path. Step 3.2 is the highest-risk change
 because it turns `execute_tag` from a single pass into a resumable state
 machine; keep the local `emit`/`advance_by` path on the same primitives so
 there is one semantics, not two.
+
+The 3.3 memory link is a deterministic FIFO. Scripted delay/duplicate/drop,
+queue saturation, deadlines and reconnect belong to the 3.5 failure matrix.
 
 ## 9. Acceptance mapping
 
