@@ -156,6 +156,12 @@ pub enum ExecError {
     NotSettled {
         endpoint: Endpoint,
     },
+    /// A begin transaction named a port that is not an externally driven
+    /// source. Host inputs and synthetic resampling sources qualify; a regular
+    /// operator's output does not.
+    NotLocalSource {
+        endpoint: Endpoint,
+    },
     /// Lifecycle misuse.
     AlreadyStarted,
     NotStarted,
@@ -299,6 +305,11 @@ impl fmt::Display for ExecError {
             ExecError::NotSettled { endpoint } => write!(
                 f,
                 "`{endpoint}` cannot be read for this tag yet; its producer has not run"
+            ),
+            ExecError::NotLocalSource { endpoint } => write!(
+                f,
+                "`{endpoint}` is not an externally driven source and cannot be written by a \
+                 transaction"
             ),
             ExecError::AlreadyStarted => f.write_str("the executor has already started"),
             ExecError::NotStarted => f.write_str("the executor has not started yet"),

@@ -329,8 +329,9 @@ lifecycle as a small state machine, while keeping one tag in flight:
 
 * `begin_initial()` seeds the declared initial state of tag zero and evaluates
   whatever is runnable, but does not commit.
-* `begin(tag, writes)` validates a whole batch of host writes, applies them
-  together, marks dependants dirty and evaluates runnable operators.
+* `begin(tag, writes)` validates a whole batch of local writes — host inputs
+  and synthetic resampling sources — applies them together, marks dependants
+  dirty and evaluates runnable operators.
 * `mark_remote_input(endpoint)` declares an externally driven source as fed by
   the network. A host transaction cannot write that source.
 * `apply_remote(endpoint, update)` delivers `Value`, `NoChange` or `Absent` from

@@ -14,9 +14,10 @@ commits, effects and diagnostics.
 Milestone 3.1 adds `fugue-dist`: a validated graph is split by explicit
 placement into one plan per node, every cross-node edge is recorded on both
 sides, and the destination gets a synthetic local source. Milestone 3.2 adds
-resumable tags to the executor. Milestone 3.3 adds the bounded frame codec,
-deterministic memory link, and the coordinator/node two-phase transaction. The
-QUIC carrier and the real two-process harness are still to come.
+resumable tags to the executor. Milestones 3.3–3.4 add the bounded frame codec,
+deterministic memory link, coordinator/node two-phase transaction, and the
+latest-edge cache with tag-boundary resampling. The QUIC carrier and the real
+two-process harness are still to come.
 
 ## Layout
 
@@ -24,11 +25,11 @@ QUIC carrier and the real two-process harness are still to come.
 crates/fugue-ir        canonical graph IR, tags, wire values, validation
 crates/fugue-sdk       operator contracts, registry, typed graph builder
 crates/fugue-runtime   local executor: tags, staging, clocks, effects, replay, resumable tags
-crates/fugue-dist      planner, wire codec, memory link, coordinator/node simulation
+crates/fugue-dist      planner, wire codec, memory link, coordinator/node simulation, latest cache
 docs/LANGUAGE_SPEC.md  language draft (0.3)
 docs/DESIGN.md         technical design draft (0.3)
 docs/SEMANTICS.md      executor semantics: the decisions the drafts leave open
-docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.3 boundary
+docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.4 boundary
 ```
 
 Dependency direction is one way: `fugue-ir` ← `fugue-sdk` ← `fugue-runtime`,
@@ -39,9 +40,9 @@ shipped to a node that has no SDK code at all; operators are resolved by
 ## Try it
 
 ```sh
-cargo test          # 50 integration tests and 2 doctests: conformance, validation,
+cargo test          # 54 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
-                    # distributed control
+                    # distributed control, latest edges
 cargo run -p ...    # nothing to run yet: no CLI until milestone 6
 ```
 
@@ -66,7 +67,8 @@ deliver a value or no-change marker, then commit or abort.
 
 `crates/fugue-dist/tests/distributed.rs` runs the A/B diamond through the
 in-process coordinator and memory link, including a node fault and stale
-markers.
+markers. `crates/fugue-dist/tests/latest.rs` shows latest coalescing, the
+tag-boundary sample and staleness.
 
 ## What is deliberately absent
 

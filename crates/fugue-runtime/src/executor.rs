@@ -661,9 +661,11 @@ impl Executor {
         Ok(())
     }
 
-    /// Begin a non-initial tag with a batch of host writes. Nothing is applied
-    /// until the whole batch validates; then the writes are staged together,
-    /// dependants are marked dirty, and every runnable operator is evaluated.
+    /// Begin a non-initial tag with a batch of local writes. Host inputs and
+    /// synthetic resampling sources are both allowed; a remote consistent
+    /// source is not. Nothing is applied until the whole batch validates; then
+    /// the writes are staged together, dependants are marked dirty, and every
+    /// runnable operator is evaluated.
     ///
     /// The tag is not committed. Call [`Executor::apply_remote`] for missing
     /// incoming edges, then [`Executor::commit`] once [`Executor::is_ready`].
@@ -678,7 +680,7 @@ impl Executor {
         let mut prepared = Vec::with_capacity(writes.len());
         let mut seen = BTreeSet::new();
         for (endpoint, value) in writes {
-            let (slot, value) = self.prepare_input(&endpoint, value)?;
+            let (slot, value) = self.prepare_local_source(&endpoint, value)?;
             if self.remote_slots.contains(&slot) {
                 return Err(ExecError::CannotWriteRemote { endpoint });
             }
@@ -1175,6 +1177,41 @@ impl Executor {
         value: Value,
     ) -> Result<(usize, Value), ExecError> {
         let slot = self.input_slot(endpoint)?;
+        let declared = &self.schema_of_slot[slot];
+        if !declared.is_compatible_with(&value.schema()) {
+            return Err(ExecError::SchemaMismatch {
+                endpoint: endpoint.clone(),
+                expected: Box::new(declared.clone()),
+                found: Box::new(value.schema()),
+            });
+        }
+        Ok((slot, value))
+    }
+
+    /// Prepare a write for [`Executor::begin`]. A transaction may write a host
+    /// input or a synthetic externally driven source (the latest resampling
+    /// boundary); it may not write a regular operator's output. Remote
+    /// consistent sources are rejected separately by `begin`.
+    fn prepare_local_source(
+        &self,
+        endpoint: &Endpoint,
+        value: Value,
+    ) -> Result<(usize, Value), ExecError> {
+        let Some(&slot) = self.slot_of_endpoint.get(endpoint) else {
+            return Err(ExecError::UnknownEndpoint {
+                endpoint: endpoint.clone(),
+            });
+        };
+        let Some(producer) = self.producer_op_of_slot[slot] else {
+            return Err(ExecError::NotLocalSource {
+                endpoint: endpoint.clone(),
+            });
+        };
+        if !self.ops[producer].externally_driven {
+            return Err(ExecError::NotLocalSource {
+                endpoint: endpoint.clone(),
+            });
+        }
         let declared = &self.schema_of_slot[slot];
         if !declared.is_compatible_with(&value.schema()) {
             return Err(ExecError::SchemaMismatch {

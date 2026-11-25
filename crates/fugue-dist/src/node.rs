@@ -3,7 +3,8 @@
 //! A node owns an [`Executor`], begins the tag the coordinator sends, streams
 //! provisional values for its outgoing consistent edges, feeds incoming markers
 //! into the executor, reports Ready when it has all of them, and commits or
-//! aborts on the coordinator's decision.
+//! aborts on the coordinator's decision. Latest edges are cached and sampled at
+//! the next Begin, never awaited by the consistent barrier.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,17 +16,46 @@ use crate::error::DistError;
 use crate::plan::{NodePlan, OutgoingEdge};
 use crate::protocol::{Envelope, Frame, PeerId};
 
+/// A value held by a latest edge's depth-1 cache.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LatestEntry {
+    pub value: Value,
+    pub tag: Tag,
+    pub sequence: u64,
+}
+
+/// The last time a latest edge was sampled into the local graph.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LatestStatus {
+    pub value: Value,
+    pub tag: Tag,
+    pub sequence: u64,
+    pub sampled_at: Tag,
+    /// `sampled_at.logical_ns - tag.logical_ns` at the sample.
+    pub staleness_ns: i64,
+}
+
 /// The runtime for one node plan.
 pub struct NodeRuntime {
     node: NodeName,
     epoch: Epoch,
     executor: Executor,
     incoming_consistent: BTreeMap<EdgeId, Endpoint>,
+    incoming_latest: BTreeMap<EdgeId, Endpoint>,
     outgoing_consistent: Vec<OutgoingEdge>,
+    outgoing_latest: Vec<OutgoingEdge>,
     pending: Option<Tag>,
     sent_provisional: BTreeSet<EdgeId>,
     ready_sent: bool,
     provisional_seq: BTreeMap<EdgeId, u64>,
+    latest_seq: BTreeMap<EdgeId, u64>,
+    latest_cache: BTreeMap<EdgeId, LatestEntry>,
+    latest_sampled: BTreeMap<EdgeId, (Tag, u64)>,
+    /// Latest entries sampled by the pending tag. They become the last
+    /// committed sample only if the tag commits; an abort must let the next
+    /// tag sample the same value again.
+    pending_samples: Vec<(EdgeId, LatestEntry, Tag)>,
+    latest_status: BTreeMap<EdgeId, LatestStatus>,
     faulted: Option<String>,
 }
 
@@ -34,6 +64,7 @@ impl NodeRuntime {
         let node = plan.node.clone();
         let mut executor = Executor::new(plan.graph.clone(), registry)?;
         let mut incoming_consistent = BTreeMap::new();
+        let mut incoming_latest = BTreeMap::new();
         for edge in &plan.incoming {
             match edge.remote.consistency {
                 Consistency::Consistent => {
@@ -41,21 +72,16 @@ impl NodeRuntime {
                     incoming_consistent.insert(edge.remote.id.clone(), edge.local.clone());
                 }
                 Consistency::Latest => {
-                    return Err(DistError::Protocol(
-                        "latest edges require milestone 3.4".to_owned(),
-                    ));
+                    incoming_latest.insert(edge.remote.id.clone(), edge.local.clone());
                 }
             }
         }
         let mut outgoing_consistent = Vec::new();
+        let mut outgoing_latest = Vec::new();
         for edge in plan.outgoing {
             match edge.remote.consistency {
                 Consistency::Consistent => outgoing_consistent.push(edge),
-                Consistency::Latest => {
-                    return Err(DistError::Protocol(
-                        "latest edges require milestone 3.4".to_owned(),
-                    ));
-                }
+                Consistency::Latest => outgoing_latest.push(edge),
             }
         }
         Ok(Self {
@@ -63,11 +89,18 @@ impl NodeRuntime {
             epoch: Epoch(0),
             executor,
             incoming_consistent,
+            incoming_latest,
             outgoing_consistent,
+            outgoing_latest,
             pending: None,
             sent_provisional: BTreeSet::new(),
             ready_sent: false,
             provisional_seq: BTreeMap::new(),
+            latest_seq: BTreeMap::new(),
+            latest_cache: BTreeMap::new(),
+            latest_sampled: BTreeMap::new(),
+            pending_samples: Vec::new(),
+            latest_status: BTreeMap::new(),
             faulted: None,
         })
     }
@@ -94,6 +127,17 @@ impl NodeRuntime {
 
     pub fn fault(&self) -> Option<&str> {
         self.faulted.as_deref()
+    }
+
+    /// The newest value received on a latest edge, whether or not it has been
+    /// sampled into the graph yet.
+    pub fn latest_cached(&self, edge: &EdgeId) -> Option<&LatestEntry> {
+        self.latest_cache.get(edge)
+    }
+
+    /// The last latest sample, its tag and the staleness at that sample.
+    pub fn latest_status(&self, edge: &EdgeId) -> Option<&LatestStatus> {
+        self.latest_status.get(edge)
     }
 
     pub fn handle(&mut self, envelope: Envelope) -> Result<Vec<Envelope>, DistError> {
@@ -133,12 +177,12 @@ impl NodeRuntime {
                 reason,
             } => Ok(self.on_abort(epoch, reason)),
             Frame::Latest {
-                epoch: _,
-                tag: _,
-                edge: _,
-                sequence: _,
-                value: _,
-            } => Ok(self.fail("latest edges require milestone 3.4".to_owned())),
+                epoch,
+                tag,
+                edge,
+                sequence,
+                value,
+            } => Ok(self.on_latest(epoch, tag, edge, sequence, value)),
             Frame::Ready { .. } | Frame::Committed { .. } => {
                 Ok(self.fail("a node received a coordinator-only frame".to_owned()))
             }
@@ -167,10 +211,23 @@ impl NodeRuntime {
             return self.fail("the initial tag carries host writes".to_owned());
         }
 
+        let mut local_writes = writes;
+        let mut samples: Vec<(EdgeId, LatestEntry, Tag)> = Vec::new();
+        if !initial {
+            for (edge, local) in &self.incoming_latest {
+                if let Some(entry) = self.latest_cache.get(edge) {
+                    if self.latest_sampled.get(edge) != Some(&(entry.tag, entry.sequence)) {
+                        local_writes.push((local.clone(), entry.value.clone()));
+                    }
+                    samples.push((edge.clone(), entry.clone(), tag));
+                }
+            }
+        }
+
         let result = if initial {
             self.executor.begin_initial()
         } else {
-            self.executor.begin(tag, writes)
+            self.executor.begin(tag, local_writes)
         };
         if let Err(error) = result {
             return self.fail(format!("begin {tag}: {error}"));
@@ -179,6 +236,7 @@ impl NodeRuntime {
         self.pending = Some(tag);
         self.sent_provisional.clear();
         self.ready_sent = false;
+        self.pending_samples = samples;
         self.pump()
     }
 
@@ -221,18 +279,61 @@ impl NodeRuntime {
             return self.fail(format!("Commit({tag}) before the node was ready"));
         }
 
+        let mut latest = Vec::new();
+        for edge in self.outgoing_latest.clone() {
+            match self.executor.staged(&edge.remote.from) {
+                Ok(RemoteUpdate::Value(value)) => latest.push((edge, value)),
+                Ok(RemoteUpdate::NoChange | RemoteUpdate::Absent) => {}
+                Err(error) => {
+                    return self.fail(format!(
+                        "latest producer `{}` is not settled: {error}",
+                        edge.remote.from
+                    ));
+                }
+            }
+        }
+
         if let Err(error) = self.executor.commit() {
             return self.fail(format!("commit {tag}: {error}"));
+        }
+        for (edge, entry, sampled_at) in std::mem::take(&mut self.pending_samples) {
+            self.latest_sampled
+                .insert(edge.clone(), (entry.tag, entry.sequence));
+            self.latest_status.insert(
+                edge,
+                LatestStatus {
+                    value: entry.value,
+                    tag: entry.tag,
+                    sequence: entry.sequence,
+                    sampled_at,
+                    staleness_ns: sampled_at.logical_ns - entry.tag.logical_ns,
+                },
+            );
         }
         self.pending = None;
         self.sent_provisional.clear();
         self.ready_sent = false;
 
-        vec![Envelope::new(
+        let mut out = vec![Envelope::new(
             self.peer(),
             PeerId::Coordinator,
             Frame::Committed { epoch, tag },
-        )]
+        )];
+        for (edge, value) in latest {
+            let sequence = bump(&mut self.latest_seq, &edge.remote.id);
+            out.push(Envelope::new(
+                self.peer(),
+                PeerId::Node(edge.target_node),
+                Frame::Latest {
+                    epoch,
+                    tag,
+                    edge: edge.remote.id,
+                    sequence,
+                    value,
+                },
+            ));
+        }
+        out
     }
 
     fn on_abort(&mut self, epoch: Epoch, reason: String) -> Vec<Envelope> {
@@ -242,7 +343,54 @@ impl NodeRuntime {
         if self.pending.take().is_some() {
             let _ = self.executor.abort();
         }
+        self.pending_samples.clear();
         self.faulted = Some(reason);
+        Vec::new()
+    }
+
+    fn on_latest(
+        &mut self,
+        epoch: Epoch,
+        tag: Tag,
+        edge: EdgeId,
+        sequence: u64,
+        value: Value,
+    ) -> Vec<Envelope> {
+        if epoch != self.epoch {
+            return Vec::new();
+        }
+        if !self.incoming_latest.contains_key(&edge) {
+            return self.fail(format!("latest update for unknown edge `{edge}`"));
+        }
+        let local = self
+            .incoming_latest
+            .get(&edge)
+            .expect("just checked")
+            .clone();
+        let Some(port) = self.executor.graph().port(&local) else {
+            return self.fail(format!("latest edge `{edge}` has no local source port"));
+        };
+        if !fugue_ir::element_schema(&port.schema).is_compatible_with(&value.schema()) {
+            return self.fail(format!(
+                "latest edge `{edge}` carries `{}`, expected `{}`",
+                value.schema(),
+                fugue_ir::element_schema(&port.schema)
+            ));
+        }
+        let newer = match self.latest_cache.get(&edge) {
+            None => true,
+            Some(previous) => (tag, sequence) > (previous.tag, previous.sequence),
+        };
+        if newer {
+            self.latest_cache.insert(
+                edge,
+                LatestEntry {
+                    value,
+                    tag,
+                    sequence,
+                },
+            );
+        }
         Vec::new()
     }
 
@@ -313,6 +461,7 @@ impl NodeRuntime {
         if tag.is_some() {
             let _ = self.executor.abort();
         }
+        self.pending_samples.clear();
         self.faulted = Some(reason.clone());
         vec![Envelope::new(
             self.peer(),
