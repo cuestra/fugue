@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-use fugue_ir::{Endpoint, OperatorId, Severity, Tag, TypeSchema, ValidationReport};
+use fugue_ir::{Endpoint, Epoch, OperatorId, Severity, Tag, TypeSchema, ValidationReport};
 use fugue_sdk::OperatorError;
 
 #[derive(Clone, Debug)]
@@ -104,6 +104,58 @@ pub enum ExecError {
     TraceMismatch {
         detail: String,
     },
+    /// A tag is already in flight. Begin and commit are paired; a host cannot
+    /// start a second tag before finishing the first.
+    PendingTag {
+        tag: Tag,
+    },
+    /// No tag is in flight.
+    NotPending,
+    /// The pending tag is not ready to commit: remote progress is still
+    /// missing, or a dirty operator is blocked behind it.
+    NotReady {
+        awaiting: Vec<Endpoint>,
+    },
+    /// The endpoint is not an externally driven source marked for remote
+    /// delivery.
+    NotRemoteInput {
+        endpoint: Endpoint,
+    },
+    /// A host transaction tried to write a source that is fed by the network.
+    CannotWriteRemote {
+        endpoint: Endpoint,
+    },
+    /// A remote `NoChange` arrived before the source had any committed value.
+    RemoteNoChangeWithoutValue {
+        endpoint: Endpoint,
+    },
+    /// A remote `Absent` arrived after the source had committed a value.
+    RemoteAbsentAfterValue {
+        endpoint: Endpoint,
+    },
+    /// The same remote edge delivered two different markers for one tag.
+    RemoteConflict {
+        endpoint: Endpoint,
+    },
+    /// Tags must increase within an epoch. This one would go backwards.
+    TagOutOfOrder {
+        tag: Tag,
+        after: Tag,
+    },
+    /// A tag named an epoch this executor is not running.
+    WrongEpoch {
+        expected: Epoch,
+        found: Epoch,
+    },
+    /// A transaction wrote the same input twice.
+    DuplicateWrite {
+        endpoint: Endpoint,
+    },
+    /// An outgoing value was inspected before its producer had run for the
+    /// pending tag.
+    NotSettled {
+        endpoint: Endpoint,
+    },
     /// Lifecycle misuse.
     AlreadyStarted,
     NotStarted,
@@ -193,6 +245,61 @@ impl fmt::Display for ExecError {
             ExecError::TraceMismatch { detail } => {
                 write!(f, "trace cannot be replayed against this graph: {detail}")
             }
+            ExecError::PendingTag { tag } => {
+                write!(
+                    f,
+                    "tag {tag} is already in flight; finish it before beginning another"
+                )
+            }
+            ExecError::NotPending => f.write_str("no tag is in flight"),
+            ExecError::NotReady { awaiting } => {
+                if awaiting.is_empty() {
+                    return f.write_str("the tag is not ready; a dirty operator is still blocked");
+                }
+                write!(f, "the tag is not ready; still awaiting ")?;
+                for (index, endpoint) in awaiting.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{endpoint}")?;
+                }
+                Ok(())
+            }
+            ExecError::NotRemoteInput { endpoint } => write!(
+                f,
+                "`{endpoint}` is not a remote source; mark it with `mark_remote_input` first"
+            ),
+            ExecError::CannotWriteRemote { endpoint } => write!(
+                f,
+                "`{endpoint}` is fed by the network and cannot be written by a host transaction"
+            ),
+            ExecError::RemoteNoChangeWithoutValue { endpoint } => write!(
+                f,
+                "`{endpoint}` reported no change before it had ever committed a value"
+            ),
+            ExecError::RemoteAbsentAfterValue { endpoint } => write!(
+                f,
+                "`{endpoint}` reported absence after it had committed a value"
+            ),
+            ExecError::RemoteConflict { endpoint } => write!(
+                f,
+                "`{endpoint}` delivered two different markers for the same tag"
+            ),
+            ExecError::TagOutOfOrder { tag, after } => write!(
+                f,
+                "tag {tag} is not after the previous tag {after}; logical time and microsteps \
+                 must increase"
+            ),
+            ExecError::WrongEpoch { expected, found } => {
+                write!(f, "tag is in {found}, but this executor is in {expected}")
+            }
+            ExecError::DuplicateWrite { endpoint } => {
+                write!(f, "the transaction writes `{endpoint}` more than once")
+            }
+            ExecError::NotSettled { endpoint } => write!(
+                f,
+                "`{endpoint}` cannot be read for this tag yet; its producer has not run"
+            ),
             ExecError::AlreadyStarted => f.write_str("the executor has already started"),
             ExecError::NotStarted => f.write_str("the executor has not started yet"),
         }

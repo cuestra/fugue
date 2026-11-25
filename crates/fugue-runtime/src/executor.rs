@@ -31,6 +31,17 @@
 //!   marked dirty even if it ends up writing nothing. Pruning on explicit
 //!   no-change markers is a later optimisation, and the markers are already
 //!   in place for it.
+//!
+//! ## Resumable tags
+//!
+//! The five steps above are also exposed as [`Executor::begin`],
+//! [`Executor::apply_remote`], [`Executor::is_ready`] and
+//! [`Executor::commit`] (or [`Executor::abort`]). A node marks its incoming
+//! consistent edges with [`Executor::mark_remote_input`]; operators downstream
+//! of an unresolved edge are blocked, including transitively, so a later
+//! remote value cannot invalidate an output or effect that was already staged.
+//! The local `emit` and `advance_by` paths use the same begin/commit machinery
+//! and never leave a tag pending.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -88,6 +99,35 @@ pub struct EffectRecord {
     pub severity: Severity,
 }
 
+/// What one remote edge delivers for a tag, and what [`Executor::staged`]
+/// reports for an outgoing edge before commit.
+///
+/// `Absent` is not `NoChange`: the producer has never held a value, so the
+/// consumer reads absence rather than keeping a previous one (SEMANTICS §4).
+#[derive(Clone, Debug, PartialEq)]
+pub enum RemoteUpdate {
+    Absent,
+    NoChange,
+    Value(Value),
+}
+
+fn same_remote_update(left: &RemoteUpdate, right: &RemoteUpdate) -> bool {
+    match (left, right) {
+        (RemoteUpdate::Absent, RemoteUpdate::Absent) => true,
+        (RemoteUpdate::NoChange, RemoteUpdate::NoChange) => true,
+        (RemoteUpdate::Value(left), RemoteUpdate::Value(right)) => left.equals(right),
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PendingTag {
+    tag: Tag,
+    /// Operator evaluations charged to this tag, across every `run_ready`
+    /// call, so a resumable tag cannot evade the per-tag budget.
+    evaluations: u32,
+}
+
 #[derive(Clone, Debug)]
 struct Cause {
     /// Higher runs first when causes share an instant (LANGUAGE_SPEC §5:
@@ -103,8 +143,6 @@ struct Cause {
 
 #[derive(Clone, Debug)]
 enum CauseKind {
-    /// The commit that happens once when the graph starts.
-    Initial,
     /// A value written by the host into a declared input.
     External { slot: usize, value: Value },
     /// A tick of a periodic control clock.
@@ -112,17 +150,6 @@ enum CauseKind {
 }
 
 impl Cause {
-    fn initial() -> Self {
-        Self {
-            // Above any declared priority: the graph takes its initial state
-            // before anything else on logical zero.
-            priority: i32::MAX,
-            origin: fugue_ir::OriginId::new("runtime"),
-            sequence: 0,
-            kind: CauseKind::Initial,
-        }
-    }
-
     fn external(slot: usize, value: Value, sequence: u64, priority: i32) -> Self {
         Self {
             priority,
@@ -205,6 +232,21 @@ pub struct Executor {
     slot_of_endpoint: BTreeMap<Endpoint, usize>,
     /// Slot index -> the endpoint it belongs to (every slot is an output).
     endpoint_of_slot: Vec<Endpoint>,
+    /// Slot index -> the operator that produces it.
+    producer_op_of_slot: Vec<Option<usize>>,
+    /// Slots fed by remote consistent edges, configured by
+    /// [`Executor::mark_remote_input`].
+    remote_slots: BTreeSet<usize>,
+    /// Remote slots that have delivered their marker for the pending tag.
+    remote_resolved: BTreeSet<usize>,
+    /// The marker delivered per remote slot, for duplicate detection.
+    remote_updates: BTreeMap<usize, RemoteUpdate>,
+    /// Operators downstream of an unresolved remote slot. They must not run
+    /// yet even if they are not dirty: a later remote value would change their
+    /// inputs after they had already published a provisional value.
+    remote_blocks: Vec<bool>,
+    /// The tag currently being assembled, if the resumable API is in use.
+    pending: Option<PendingTag>,
     /// Declared element schema per slot, for injection checks.
     schema_of_slot: Vec<TypeSchema>,
     /// Priority a host write into each slot takes, from the owning instance.
@@ -392,6 +434,13 @@ impl Executor {
 
         let slot_count = endpoint_of_slot.len();
 
+        let mut producer_op_of_slot = vec![None; slot_count];
+        for (index, op) in ops.iter().enumerate() {
+            for position in 0..op.outputs.len() {
+                producer_op_of_slot[op.output_base + position] = Some(index);
+            }
+        }
+
         let mut slot_of_endpoint: BTreeMap<Endpoint, usize> = BTreeMap::new();
         for op in &ops {
             for (position, port) in op.outputs.iter().enumerate() {
@@ -498,6 +547,12 @@ impl Executor {
             slots: Slots::new(slot_count),
             slot_of_endpoint,
             endpoint_of_slot,
+            producer_op_of_slot,
+            remote_slots: BTreeSet::new(),
+            remote_resolved: BTreeSet::new(),
+            remote_updates: BTreeMap::new(),
+            remote_blocks: vec![false; op_count],
+            pending: None,
             schema_of_slot,
             priority_of_slot,
             consumer_ops_of_slot,
@@ -537,7 +592,20 @@ impl Executor {
     /// Start the epoch: seed declared initial state and commit the graph once
     /// at logical zero, first microstep. This is the "the graph has a value"
     /// half of §5 — a signal with no initial value stays absent.
+    ///
+    /// This is [`Executor::begin_initial`] followed by [`Executor::commit`].
+    /// A distributed node with remote inputs calls those two separately and
+    /// resolves the remote markers in between.
     pub fn start(&mut self) -> Result<(), ExecError> {
+        self.begin_initial()?;
+        self.commit()
+    }
+
+    /// Begin the initial tag without committing it. Seeds declared initial
+    /// outputs, marks every non-clock operator dirty and evaluates whatever is
+    /// already runnable. Clock-triggered operators wait for a tick, so logical
+    /// zero is not a phantom tick.
+    pub fn begin_initial(&mut self) -> Result<(), ExecError> {
         if self.started {
             return Err(ExecError::AlreadyStarted);
         }
@@ -545,16 +613,445 @@ impl Executor {
         self.epoch = Epoch(0);
         self.last_instant = None;
         self.microsteps_used = 0;
-        debug_assert!(
-            self.slots.staged_dirty.iter().all(|dirty| !dirty)
-                && self.slots.changed.iter().all(|changed| !changed),
-            "per-tag state must be clear before the epoch starts"
-        );
+        self.start_pending(Tag::start(self.epoch))?;
+
         // Seeding is not a separate step: the declared initial values are this
         // tag's staged writes, so the first commit publishes them exactly like
         // any other tag's writes.
-        self.seed_initial_outputs()?;
-        self.run_causes(0, vec![Cause::initial()])
+        if let Err(error) = self.seed_initial_outputs() {
+            self.discard_pending();
+            return Err(error);
+        }
+        self.mark_initial_dirty();
+        self.run_runnable()
+    }
+
+    fn mark_initial_dirty(&mut self) {
+        for (index, op) in self.ops.iter().enumerate() {
+            self.dirty[index] = op.clock.is_none();
+        }
+    }
+
+    /// Declare an externally driven source as fed by a remote consistent edge.
+    ///
+    /// A marked source is never written by a host transaction; it is resolved
+    /// by [`Executor::apply_remote`]. The node runtime marks every incoming
+    /// consistent edge before the epoch starts. Latest edges are not marked:
+    /// they are sampled into an ordinary local write at the start of a tag.
+    pub fn mark_remote_input(&mut self, endpoint: &Endpoint) -> Result<(), ExecError> {
+        if let Some(pending) = self.pending {
+            return Err(ExecError::PendingTag { tag: pending.tag });
+        }
+        let Some(&slot) = self.slot_of_endpoint.get(endpoint) else {
+            return Err(ExecError::UnknownEndpoint {
+                endpoint: endpoint.clone(),
+            });
+        };
+        let Some(producer) = self.producer_op_of_slot[slot] else {
+            return Err(ExecError::NotRemoteInput {
+                endpoint: endpoint.clone(),
+            });
+        };
+        if !self.ops[producer].externally_driven {
+            return Err(ExecError::NotRemoteInput {
+                endpoint: endpoint.clone(),
+            });
+        }
+        self.remote_slots.insert(slot);
+        Ok(())
+    }
+
+    /// Begin a non-initial tag with a batch of host writes. Nothing is applied
+    /// until the whole batch validates; then the writes are staged together,
+    /// dependants are marked dirty, and every runnable operator is evaluated.
+    ///
+    /// The tag is not committed. Call [`Executor::apply_remote`] for missing
+    /// incoming edges, then [`Executor::commit`] once [`Executor::is_ready`].
+    pub fn begin(&mut self, tag: Tag, writes: Vec<(Endpoint, Value)>) -> Result<(), ExecError> {
+        if !self.started {
+            return Err(ExecError::NotStarted);
+        }
+        if let Some(pending) = self.pending {
+            return Err(ExecError::PendingTag { tag: pending.tag });
+        }
+
+        let mut prepared = Vec::with_capacity(writes.len());
+        let mut seen = BTreeSet::new();
+        for (endpoint, value) in writes {
+            let (slot, value) = self.prepare_input(&endpoint, value)?;
+            if self.remote_slots.contains(&slot) {
+                return Err(ExecError::CannotWriteRemote { endpoint });
+            }
+            if !seen.insert(slot) {
+                return Err(ExecError::DuplicateWrite { endpoint });
+            }
+            prepared.push((slot, value));
+        }
+
+        self.start_pending(tag)?;
+        let slots: Vec<usize> = prepared.iter().map(|(slot, _)| *slot).collect();
+        for (slot, value) in prepared {
+            self.slots.staged[slot] = Some(value);
+            self.slots.staged_dirty[slot] = true;
+        }
+        self.mark_dirty_from_slots(&slots);
+        self.run_runnable()
+    }
+
+    /// Deliver one remote consistent-edge marker for the pending tag.
+    ///
+    /// Duplicate markers are idempotent; a different marker for the same edge
+    /// and tag is a protocol fault. A value or no-change/absence marker must
+    /// agree with the source's committed history.
+    pub fn apply_remote(
+        &mut self,
+        endpoint: &Endpoint,
+        update: RemoteUpdate,
+    ) -> Result<(), ExecError> {
+        if self.pending.is_none() {
+            return Err(ExecError::NotPending);
+        }
+        let Some(&slot) = self.slot_of_endpoint.get(endpoint) else {
+            return Err(ExecError::UnknownEndpoint {
+                endpoint: endpoint.clone(),
+            });
+        };
+        if !self.remote_slots.contains(&slot) {
+            return Err(ExecError::NotRemoteInput {
+                endpoint: endpoint.clone(),
+            });
+        }
+        if let Some(previous) = self.remote_updates.get(&slot) {
+            return if same_remote_update(previous, &update) {
+                Ok(())
+            } else {
+                Err(ExecError::RemoteConflict {
+                    endpoint: endpoint.clone(),
+                })
+            };
+        }
+
+        match &update {
+            RemoteUpdate::Value(value) => {
+                let declared = &self.schema_of_slot[slot];
+                if !declared.is_compatible_with(&value.schema()) {
+                    return Err(ExecError::SchemaMismatch {
+                        endpoint: endpoint.clone(),
+                        expected: Box::new(declared.clone()),
+                        found: Box::new(value.schema()),
+                    });
+                }
+                self.slots.staged[slot] = Some(value.clone());
+                self.slots.staged_dirty[slot] = true;
+            }
+            RemoteUpdate::NoChange => {
+                if self.slots.committed[slot].is_none() {
+                    return Err(ExecError::RemoteNoChangeWithoutValue {
+                        endpoint: endpoint.clone(),
+                    });
+                }
+            }
+            RemoteUpdate::Absent => {
+                if self.slots.committed[slot].is_some() {
+                    return Err(ExecError::RemoteAbsentAfterValue {
+                        endpoint: endpoint.clone(),
+                    });
+                }
+            }
+        }
+
+        let is_value = matches!(update, RemoteUpdate::Value(_));
+        self.remote_updates.insert(slot, update);
+        self.remote_resolved.insert(slot);
+        self.recompute_remote_blocks();
+        if is_value {
+            self.mark_dirty_from_slots(&[slot]);
+        }
+        self.run_runnable()
+    }
+
+    /// Continue evaluating runnable operators for the pending tag. `begin` and
+    /// `apply_remote` already do this; it is public for a caller that wants to
+    /// drive the loop explicitly.
+    pub fn run_ready(&mut self) -> Result<(), ExecError> {
+        if self.pending.is_none() {
+            return Err(ExecError::NotPending);
+        }
+        self.run_runnable()
+    }
+
+    /// Every dirty operator has run and every marked remote edge has delivered
+    /// its marker for the pending tag.
+    pub fn is_ready(&self) -> bool {
+        self.pending.is_some()
+            && self.remote_resolved.len() == self.remote_slots.len()
+            && !self.remote_blocks.iter().any(|blocked| *blocked)
+            && !self.dirty.iter().any(|dirty| *dirty)
+    }
+
+    /// Incoming remote endpoints still missing a marker for the pending tag.
+    pub fn awaiting(&self) -> Vec<Endpoint> {
+        if self.pending.is_none() {
+            return Vec::new();
+        }
+        self.remote_slots
+            .iter()
+            .filter(|slot| !self.remote_resolved.contains(slot))
+            .map(|slot| self.endpoint_of_slot[*slot].clone())
+            .collect()
+    }
+
+    pub fn pending_tag(&self) -> Option<Tag> {
+        self.pending.map(|pending| pending.tag)
+    }
+
+    /// Whether the producer of `endpoint` has finished for the pending tag.
+    /// An outgoing edge may only be read once this is true; a blocked producer
+    /// has no marker yet, and reporting `NoChange` would be a lie.
+    pub fn is_settled(&self, endpoint: &Endpoint) -> Result<bool, ExecError> {
+        let Some(&slot) = self.slot_of_endpoint.get(endpoint) else {
+            return Err(ExecError::UnknownEndpoint {
+                endpoint: endpoint.clone(),
+            });
+        };
+        let Some(producer) = self.producer_op_of_slot[slot] else {
+            return Ok(false);
+        };
+        Ok(!self.dirty[producer] && !self.remote_blocks[producer])
+    }
+
+    /// What an outgoing edge would send for the pending tag: a committed value
+    /// is `NoChange` until this tag stages a replacement, and a source that
+    /// has never held a value is `Absent`.
+    ///
+    /// Errors with [`ExecError::NotSettled`] if the producer has not run yet.
+    /// Read this before [`Executor::commit`]: commit clears the staged markers,
+    /// so a latest edge that sends after commit should capture the marker
+    /// first.
+    pub fn staged(&self, endpoint: &Endpoint) -> Result<RemoteUpdate, ExecError> {
+        let Some(&slot) = self.slot_of_endpoint.get(endpoint) else {
+            return Err(ExecError::UnknownEndpoint {
+                endpoint: endpoint.clone(),
+            });
+        };
+        if let Some(producer) = self.producer_op_of_slot[slot]
+            && (self.dirty[producer] || self.remote_blocks[producer])
+        {
+            return Err(ExecError::NotSettled {
+                endpoint: endpoint.clone(),
+            });
+        }
+        Ok(if self.slots.staged_dirty[slot] {
+            self.slots.staged[slot]
+                .clone()
+                .map(RemoteUpdate::Value)
+                .unwrap_or(RemoteUpdate::Absent)
+        } else if self.slots.committed[slot].is_some() {
+            RemoteUpdate::NoChange
+        } else {
+            RemoteUpdate::Absent
+        })
+    }
+
+    /// Commit the pending tag. Refuses to commit until every marked remote
+    /// edge is resolved and every dirty operator has run.
+    pub fn commit(&mut self) -> Result<(), ExecError> {
+        let Some(pending) = self.pending else {
+            return Err(ExecError::NotPending);
+        };
+        if !self.is_ready() {
+            return Err(ExecError::NotReady {
+                awaiting: self.awaiting(),
+            });
+        }
+        self.commit_tag(pending.tag);
+        self.pending = None;
+        self.remote_resolved.clear();
+        self.remote_updates.clear();
+        self.remote_blocks.fill(false);
+        Ok(())
+    }
+
+    /// Discard the pending tag. Staged writes, queued effects and dirty marks
+    /// are dropped; committed state is untouched.
+    pub fn abort(&mut self) -> Result<(), ExecError> {
+        if self.pending.is_none() {
+            return Err(ExecError::NotPending);
+        }
+        self.discard_pending();
+        Ok(())
+    }
+
+    fn start_pending(&mut self, tag: Tag) -> Result<(), ExecError> {
+        if let Some(pending) = self.pending {
+            return Err(ExecError::PendingTag { tag: pending.tag });
+        }
+        if tag.epoch != self.epoch {
+            return Err(ExecError::WrongEpoch {
+                expected: self.epoch,
+                found: tag.epoch,
+            });
+        }
+        if let Some(last) = self.last_instant {
+            if tag.logical_ns < last {
+                return Err(ExecError::ClockRegression {
+                    from: last,
+                    to: tag.logical_ns,
+                });
+            }
+            if tag.logical_ns == last && tag.microstep < self.microsteps_used {
+                return Err(ExecError::TagOutOfOrder {
+                    tag,
+                    after: Tag::new(self.epoch, last, self.microsteps_used.saturating_sub(1)),
+                });
+            }
+            if tag.logical_ns > last {
+                self.microsteps_used = 0;
+            }
+        }
+
+        self.reset_tag_scratch();
+        self.last_instant = Some(tag.logical_ns);
+        self.microsteps_used = tag.microstep.saturating_add(1);
+        self.tag = tag;
+        self.pending = Some(PendingTag {
+            tag,
+            evaluations: 0,
+        });
+        self.remote_resolved.clear();
+        self.remote_updates.clear();
+        self.recompute_remote_blocks();
+        Ok(())
+    }
+
+    fn reset_tag_scratch(&mut self) {
+        self.slots.staged_dirty.fill(false);
+        self.slots.changed.fill(false);
+        self.dirty.fill(false);
+        self.pending_effects.clear();
+        self.input_values.clear();
+        self.input_changed.clear();
+        self.remote_resolved.clear();
+        self.remote_updates.clear();
+        self.remote_blocks.fill(false);
+    }
+
+    fn discard_pending(&mut self) {
+        self.discard_tag();
+        self.pending = None;
+        self.remote_resolved.clear();
+        self.remote_updates.clear();
+        self.remote_blocks.fill(false);
+    }
+
+    fn run_runnable(&mut self) -> Result<(), ExecError> {
+        let Some(pending) = self.pending else {
+            return Err(ExecError::NotPending);
+        };
+        let tag = pending.tag;
+
+        loop {
+            let mut progressed = false;
+            for position in 0..self.eval_order.len() {
+                let index = self.eval_order[position];
+                if !self.dirty[index] || !self.input_ready(index) {
+                    continue;
+                }
+
+                let evaluations = self
+                    .pending
+                    .as_ref()
+                    .expect("pending tag exists")
+                    .evaluations
+                    .saturating_add(1);
+                if evaluations > self.limits.max_operator_evaluations_per_tag {
+                    self.discard_pending();
+                    return Err(ExecError::TagBudgetExceeded {
+                        tag,
+                        limit: self.limits.max_operator_evaluations_per_tag,
+                    });
+                }
+                self.pending
+                    .as_mut()
+                    .expect("pending tag exists")
+                    .evaluations = evaluations;
+
+                if let Err(error) = self.evaluate_op(index, tag) {
+                    // A fault discards the whole transaction: staged writes are
+                    // dropped, nothing commits and no effect is queued.
+                    self.push_diagnostic(RuntimeDiagnostic {
+                        severity: Severity::Error,
+                        code: "E_OPERATOR_FAULT",
+                        message: format!(
+                            "operator `{}` (kind `{}` version `{}`): {error}",
+                            self.ops[index].id, self.ops[index].kind, self.ops[index].version
+                        ),
+                        operator: Some(self.ops[index].id.clone()),
+                        tag: Some(tag),
+                    });
+                    self.discard_pending();
+                    return Err(error);
+                }
+                self.dirty[index] = false;
+                progressed = true;
+            }
+            if !progressed {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// An operator is runnable when every marked remote input has delivered its
+    /// marker and every instantaneous producer that is still dirty has already
+    /// run. Delayed inputs read the previous commit, so they never wait.
+    fn input_ready(&self, index: usize) -> bool {
+        if self.remote_blocks[index] {
+            return false;
+        }
+        let op = &self.ops[index];
+        for (position, port) in op.inputs.iter().enumerate() {
+            let Some(slot) = op.input_slots[position] else {
+                continue;
+            };
+            if self.remote_slots.contains(&slot) && !self.remote_resolved.contains(&slot) {
+                return false;
+            }
+            if !port.delayed
+                && let Some(producer) = self.producer_op_of_slot[slot]
+                && self.dirty[producer]
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Recompute the downstream closure of every unresolved remote slot. A
+    /// consumer of a blocked operator is blocked too, even before it becomes
+    /// dirty: a remote value discovered later would otherwise change its input
+    /// after it had already staged a provisional output or queued an effect.
+    fn recompute_remote_blocks(&mut self) {
+        let mut blocks = vec![false; self.ops.len()];
+        let mut queue: Vec<usize> = Vec::new();
+        for slot in &self.remote_slots {
+            if self.remote_resolved.contains(slot) {
+                continue;
+            }
+            if let Some(consumers) = self.consumer_ops_of_slot.get(slot) {
+                queue.extend(consumers.iter().copied());
+            }
+        }
+        while let Some(index) = queue.pop() {
+            if blocks[index] {
+                continue;
+            }
+            blocks[index] = true;
+            if let Some(consumers) = self.consumer_ops_of_op.get(&index) {
+                queue.extend(consumers.iter().copied());
+            }
+        }
+        self.remote_blocks = blocks;
     }
 
     fn seed_initial_outputs(&mut self) -> Result<(), ExecError> {
@@ -620,6 +1117,9 @@ impl Executor {
     ) -> Result<(), ExecError> {
         if !self.started {
             return Err(ExecError::NotStarted);
+        }
+        if let Some(pending) = self.pending {
+            return Err(ExecError::PendingTag { tag: pending.tag });
         }
         let (slot, value) = self.prepare_input(endpoint, value.to_value())?;
         self.host_sequence += 1;
@@ -706,6 +1206,9 @@ impl Executor {
     pub fn advance_by(&mut self, delta: Duration) -> Result<(), ExecError> {
         if !self.started {
             return Err(ExecError::NotStarted);
+        }
+        if let Some(pending) = self.pending {
+            return Err(ExecError::PendingTag { tag: pending.tag });
         }
         let start = self.current_instant();
         if delta.as_nanos() < 0 {
@@ -799,7 +1302,6 @@ impl Executor {
                 });
             }
             let microstep = self.microsteps_used;
-            self.microsteps_used += 1;
             let tag = Tag::new(self.epoch, logical_ns, microstep);
             if self.recording {
                 if let Some(event) = self.trace_event(tag, cause) {
@@ -821,19 +1323,14 @@ impl Executor {
         cause: &Cause,
     ) -> Result<(), ExecError> {
         let tag = Tag::new(self.epoch, logical_ns, microstep);
-        self.tag = tag;
+        self.begin_cause(tag, cause)?;
+        self.commit()
+    }
+
+    fn begin_cause(&mut self, tag: Tag, cause: &Cause) -> Result<(), ExecError> {
+        self.start_pending(tag)?;
 
         match &cause.kind {
-            CauseKind::Initial => {
-                // The initial commit gives every operator that derives its
-                // value from the graph a chance to compute one. Clock-triggered
-                // operators are excluded: they report their declared initial
-                // outputs and wait for a tick that a clock actually declared,
-                // so logical zero is not a phantom tick.
-                for (index, op) in self.ops.iter().enumerate() {
-                    self.dirty[index] = op.clock.is_none();
-                }
-            }
             CauseKind::External { slot, value } => {
                 // The host wrote a source port directly; the source instance
                 // itself has no operator to evaluate.
@@ -855,41 +1352,7 @@ impl Executor {
             }
         }
 
-        let mut evaluations = 0u32;
-        for position in 0..self.eval_order.len() {
-            let index = self.eval_order[position];
-            if !self.dirty[index] {
-                continue;
-            }
-            evaluations += 1;
-            if evaluations > self.limits.max_operator_evaluations_per_tag {
-                return Err(ExecError::TagBudgetExceeded {
-                    tag,
-                    limit: self.limits.max_operator_evaluations_per_tag,
-                });
-            }
-            if let Err(error) = self.evaluate_op(index, tag) {
-                // A fault discards the whole transaction: staged writes are
-                // dropped, nothing commits and no effect is queued. Rollback
-                // of *performed* effects is impossible, which is why none are
-                // performed before commit (§7).
-                self.push_diagnostic(RuntimeDiagnostic {
-                    severity: Severity::Error,
-                    code: "E_OPERATOR_FAULT",
-                    message: format!(
-                        "operator `{}` (kind `{}` version `{}`): {error}",
-                        self.ops[index].id, self.ops[index].kind, self.ops[index].version
-                    ),
-                    operator: Some(self.ops[index].id.clone()),
-                    tag: Some(tag),
-                });
-                self.discard_tag();
-                return Err(error);
-            }
-        }
-
-        self.commit(tag);
-        Ok(())
+        self.run_runnable()
     }
 
     fn evaluate_op(&mut self, index: usize, tag: Tag) -> Result<(), ExecError> {
@@ -973,7 +1436,7 @@ impl Executor {
         self.input_changed.clear();
     }
 
-    fn commit(&mut self, tag: Tag) {
+    fn commit_tag(&mut self, tag: Tag) {
         for slot in 0..self.slots.len() {
             if self.slots.staged_dirty[slot] {
                 self.slots.committed[slot] = self.slots.staged[slot].clone();
@@ -1088,9 +1551,6 @@ impl Executor {
 
     fn trace_event(&self, tag: Tag, cause: &Cause) -> Option<TraceEvent> {
         let cause = match &cause.kind {
-            // Replay starts a fresh executor, which performs the initial commit
-            // itself; recording it would duplicate that tag.
-            CauseKind::Initial => return None,
             CauseKind::External { slot, value } => TraceCause::External {
                 endpoint: self.endpoint_of_slot.get(*slot)?.clone(),
                 value: value.clone(),
@@ -1134,12 +1594,6 @@ impl Executor {
                     });
                 }
             }
-
-            if tag.logical_ns > self.current_instant() {
-                self.microsteps_used = 0;
-            }
-            self.last_instant = Some(tag.logical_ns);
-            self.microsteps_used = tag.microstep + 1;
 
             let cause = match &event.cause {
                 TraceCause::External { endpoint, value } => {

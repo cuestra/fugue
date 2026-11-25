@@ -320,3 +320,53 @@ and its tag are reproduced.
 retention policy yet; those arrive with the host and transport layers, where the
 graph digest and operator-version record DESIGN §14 asks for can be pinned
 against a deployed artifact rather than this process's in-memory copy.
+
+## 13. Resumable tags
+
+A distributed node cannot run a tag to completion in one call: a consistent
+input may still be crossing the wire. The executor therefore exposes the tag
+lifecycle as a small state machine, while keeping one tag in flight:
+
+* `begin_initial()` seeds the declared initial state of tag zero and evaluates
+  whatever is runnable, but does not commit.
+* `begin(tag, writes)` validates a whole batch of host writes, applies them
+  together, marks dependants dirty and evaluates runnable operators.
+* `mark_remote_input(endpoint)` declares an externally driven source as fed by
+  the network. A host transaction cannot write that source.
+* `apply_remote(endpoint, update)` delivers `Value`, `NoChange` or `Absent` from
+  one incoming consistent edge. Duplicates are idempotent; two different
+  markers for the same edge and tag are a protocol fault. `NoChange` without a
+  committed value, and `Absent` after one, are rejected.
+* `is_ready()` means every marked edge has delivered a marker, no operator is
+  blocked, and the per-tag evaluation budget has not been exceeded.
+* `commit()` publishes the staged tag and queues its effects; `abort()` discards
+  the staged writes and effects and leaves committed state untouched.
+
+**Readiness is transitive, not just dirty.** An operator downstream of an
+unresolved remote edge is blocked even if it is not dirty yet. Otherwise a local
+write could make it run with the producer's old value, stage a provisional
+output or effect, and then run again when the remote marker arrives. The
+executor computes the downstream closure of every unresolved marked source and
+refuses to evaluate anything in it. A dirty operator also waits for every
+instantaneous producer that is still dirty; delayed inputs read the previous
+commit and never wait.
+
+**Staged inspection.** `staged(endpoint)` is what an outgoing edge would send:
+`Value(v)` when this tag staged a replacement, otherwise `NoChange` if the
+source has a committed value, otherwise `Absent`. It errors with `NotSettled`
+when the producer is still dirty or blocked; sending `NoChange` for a producer
+that has not run would be a lie. `is_settled(endpoint)` is the predicate form.
+
+**Ordering and budgets.** A pending tag must increase in `(logical_ns,
+microstep)` and stay in the executor's epoch. The per-tag evaluation budget is
+carried across every `run_ready` call, so a resumable tag cannot evade it by
+arriving in several remote updates. An operator fault, a budget overrun or an
+explicit abort discards the whole staged tag; no effect is published before
+commit. An abort does not rewind logical time or the microstep counter: the
+discarded tag's place is consumed, and any retry must use a later tag.
+
+**Still local in this slice.** The resumable host writes and remote markers are
+not yet part of `Trace`; distributed trace recording and replay arrive with the
+transport work (milestone 3.7). The planner rejects cross-node delayed edges and
+clock-triggered operators in multi-node graphs, so a resumable tag has no
+distributed clock cause.

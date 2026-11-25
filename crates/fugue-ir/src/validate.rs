@@ -66,7 +66,7 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    fn error(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn error(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             severity: Severity::Error,
             code,
@@ -76,7 +76,7 @@ impl Diagnostic {
         }
     }
 
-    fn warning(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn warning(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             severity: Severity::Warning,
             code,
@@ -86,12 +86,12 @@ impl Diagnostic {
         }
     }
 
-    fn at_operator(mut self, operator: &OperatorId) -> Self {
+    pub fn at_operator(mut self, operator: &OperatorId) -> Self {
         self.operator = Some(operator.clone());
         self
     }
 
-    fn at_edge(mut self, edge: &EdgeId) -> Self {
+    pub fn at_edge(mut self, edge: &EdgeId) -> Self {
         self.edge = Some(edge.clone());
         self
     }

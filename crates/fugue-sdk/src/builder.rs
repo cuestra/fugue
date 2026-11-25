@@ -157,6 +157,12 @@ pub enum BuildError {
     UnknownNode {
         node: NodeName,
     },
+    UnknownEdge {
+        id: EdgeId,
+    },
+    UnknownOperator {
+        id: OperatorId,
+    },
     UnknownPort {
         operator: OperatorId,
         kind: String,
@@ -188,6 +194,12 @@ impl fmt::Display for BuildError {
             BuildError::DuplicateNode { node } => write!(f, "node `{node}` is already declared"),
             BuildError::UnknownNode { node } => {
                 write!(f, "node `{node}` has not been declared in this graph")
+            }
+            BuildError::UnknownEdge { id } => {
+                write!(f, "edge `{id}` does not exist in this graph")
+            }
+            BuildError::UnknownOperator { id } => {
+                write!(f, "operator `{id}` does not exist in this graph")
             }
             BuildError::UnknownPort {
                 operator,
@@ -457,11 +469,46 @@ impl<'r> GraphBuilder<'r> {
             to: to.endpoint.clone(),
             consistency,
             clock: None,
+            timeout: None,
             queue: QueuePolicy::default(),
             delay,
             label: None,
         });
         Ok(id)
+    }
+
+    /// Set the consistent-join deadline on an existing edge. A remote
+    /// consistent edge needs one; the planner rejects it otherwise.
+    pub fn set_edge_timeout(&mut self, id: &EdgeId, timeout: Duration) -> Result<(), BuildError> {
+        match self.graph.edges.iter_mut().find(|edge| &edge.id == id) {
+            Some(edge) => {
+                edge.timeout = Some(timeout);
+                Ok(())
+            }
+            None => Err(BuildError::UnknownEdge { id: id.clone() }),
+        }
+    }
+
+    /// Replace the bounded-queue policy on an existing edge.
+    pub fn set_edge_queue(&mut self, id: &EdgeId, queue: QueuePolicy) -> Result<(), BuildError> {
+        match self.graph.edges.iter_mut().find(|edge| &edge.id == id) {
+            Some(edge) => {
+                edge.queue = queue;
+                Ok(())
+            }
+            None => Err(BuildError::UnknownEdge { id: id.clone() }),
+        }
+    }
+
+    /// Attach a clock domain to an existing edge.
+    pub fn set_edge_clock(&mut self, id: &EdgeId, clock: ClockId) -> Result<(), BuildError> {
+        match self.graph.edges.iter_mut().find(|edge| &edge.id == id) {
+            Some(edge) => {
+                edge.clock = Some(clock);
+                Ok(())
+            }
+            None => Err(BuildError::UnknownEdge { id: id.clone() }),
+        }
     }
 
     /// Pure unary operator: instantiate `kind`, wire `input` into its `x` port
@@ -588,19 +635,33 @@ impl<'r> GraphBuilder<'r> {
 
     /// Place an instance explicitly on a declared node.
     pub fn place(&mut self, instance: &Instance, node: &str) -> Result<(), BuildError> {
+        self.place_operator(&instance.id, node)
+    }
+
+    /// Place a declared input (or any producer handle) explicitly on a
+    /// declared node.
+    pub fn place_signal<T: Wire>(
+        &mut self,
+        signal: &Signal<T>,
+        node: &str,
+    ) -> Result<(), BuildError> {
+        self.place_operator(&signal.endpoint.operator, node)
+    }
+
+    /// Place an operator id explicitly on a declared node. `place` and
+    /// `place_signal` are typed wrappers around this.
+    pub fn place_operator(&mut self, id: &OperatorId, node: &str) -> Result<(), BuildError> {
         let node = NodeName::new(node);
         if !self.graph.nodes.contains(&node) {
             return Err(BuildError::UnknownNode { node });
         }
-        if let Some(op) = self
-            .graph
-            .operators
-            .iter_mut()
-            .find(|op| op.id == instance.id)
-        {
-            op.placement = Some(node);
+        match self.graph.operators.iter_mut().find(|op| &op.id == id) {
+            Some(op) => {
+                op.placement = Some(node);
+                Ok(())
+            }
+            None => Err(BuildError::UnknownOperator { id: id.clone() }),
         }
-        Ok(())
     }
 
     /// Validate without consuming the builder.

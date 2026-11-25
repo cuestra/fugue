@@ -12,3 +12,4 @@ license = "MIT OR Apache-2.0"
 fugue-ir = { path = "crates/fugue-ir" }
 fugue-sdk = { path = "crates/fugue-sdk" }
 fugue-runtime = { path = "crates/fugue-runtime" }
+fugue-dist = { path = "crates/fugue-dist" }

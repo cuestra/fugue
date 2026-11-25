@@ -352,7 +352,9 @@ impl Default for QueuePolicy {
 }
 
 /// A producer-to-consumer edge. `delay` non-`None` marks an explicitly
-/// delayed edge: it is what makes a feedback cycle legal (§5).
+/// delayed edge: it is what makes a feedback cycle legal (§5). `timeout` is the
+/// consistent-join deadline for a remote hop (§7); it is ignored for an edge
+/// whose endpoints are on the same node.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Edge {
     pub id: EdgeId,
@@ -360,6 +362,9 @@ pub struct Edge {
     pub to: Endpoint,
     pub consistency: Consistency,
     pub clock: Option<ClockId>,
+    /// Declared deadline for a consistent remote edge. `None` means the
+    /// deployment must supply one or reject the edge.
+    pub timeout: Option<Duration>,
     pub queue: QueuePolicy,
     /// Explicit delay. `None` means the edge is instantaneous and may not
     /// participate in a cycle.

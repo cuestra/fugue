@@ -28,6 +28,7 @@ fn back_edge(id: &str, from: Endpoint, to: Endpoint, delay: Option<Duration>) ->
         to,
         consistency: Consistency::Consistent,
         clock: None,
+        timeout: None,
         queue: QueuePolicy::default(),
         delay,
         label: None,

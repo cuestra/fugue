@@ -1,0 +1,13 @@
+[package]
+name = "fugue-dist"
+description = "Placement planning for distributed Fugue graphs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+fugue-ir = { workspace = true }
+
+[dev-dependencies]
+fugue-sdk = { workspace = true }

@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "fugue-dist"
+version = "0.1.0"
+dependencies = [
+ "fugue-ir",
+ "fugue-sdk",
+]
+
+[[package]]
 name = "fugue-ir"
 version = "0.1.0"
 

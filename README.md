@@ -4,32 +4,43 @@ A Rust-native runtime for distributed, time-aware, heterogeneous dataflow:
 show control, installations, audio, video, device orchestration. The design and
 the language are drafted in `docs/`.
 
-This repository is at **milestone 2 of `docs/DESIGN.md` §18**: graph IR,
-validation, a typed Rust builder, a manual operator registry, a local
-logical-time executor, and recorded-cause replay. It demonstrates the diamond
-consistency case, delayed feedback, scheduled actions under virtual time, and a
-run replayed to the same tags, commits, effects and diagnostics. No transport,
-no media, no GPU.
+This repository is at **milestone 2 of `docs/DESIGN.md` §18**, with milestone 3
+in progress. The local layer is complete: graph IR, validation, a typed Rust
+builder, a manual operator registry, a logical-time executor, and recorded-cause
+replay. It demonstrates the diamond consistency case, delayed feedback,
+scheduled actions under virtual time, and a run replayed to the same tags,
+commits, effects and diagnostics.
+
+Milestone 3.1 adds `fugue-dist`: a validated graph is split by explicit
+placement into one plan per node, every cross-node edge is recorded on both
+sides, and the destination gets a synthetic local source. Milestone 3.2 adds
+resumable tags to the executor: `begin`, `apply_remote`, `is_ready`, `commit`
+and `abort`, with transitive blocking of unresolved remote inputs. Transport and
+the coordinator are not implemented yet.
 
 ## Layout
 
 ```
 crates/fugue-ir        canonical graph IR, tags, wire values, validation
 crates/fugue-sdk       operator contracts, registry, typed graph builder
-crates/fugue-runtime   local executor: tags, staging, clocks, effects, trace replay
+crates/fugue-runtime   local executor: tags, staging, clocks, effects, replay, resumable tags
+crates/fugue-dist      placement planner (milestone 3, in progress)
 docs/LANGUAGE_SPEC.md  language draft (0.3)
 docs/DESIGN.md         technical design draft (0.3)
 docs/SEMANTICS.md      executor semantics: the decisions the drafts leave open
+docs/MILESTONE_3.md    distributed-control plan and the 3.1 boundary
 ```
 
-Dependency direction is one way: `fugue-ir` ← `fugue-sdk` ← `fugue-runtime`.
-The IR is data, so a graph authored here can be shipped to a node that has no
-SDK code at all; operators are resolved by `(kind, version)` at deployment.
+Dependency direction is one way: `fugue-ir` ← `fugue-sdk` ← `fugue-runtime`,
+and `fugue-ir` ← `fugue-dist`. The IR is data, so a graph authored here can be
+shipped to a node that has no SDK code at all; operators are resolved by
+`(kind, version)` at deployment.
 
 ## Try it
 
 ```sh
-cargo test          # 26 integration tests and 2 doctests: conformance, validation, semantics, effects, replay
+cargo test          # 44 integration tests and 2 doctests: conformance, validation,
+                    # semantics, effects, replay, placement, resumable tags
 cargo run -p ...    # nothing to run yet: no CLI until milestone 6
 ```
 
@@ -43,6 +54,14 @@ recording, drive the executor, keep the `Trace`, and replay it into a fresh
 executor. Replay compares tags, commits, effects and diagnostics, including a
 write that arrives after its instant has already committed and a tag whose
 operator faulted.
+
+`crates/fugue-dist/tests/plan.rs` shows the placement split: the diamond becomes
+an A plan (`x`, `a`, `c`) and a B plan (`b`), with `x` and `b` recorded as the
+two cross-node edges and a synthetic local source on each receiving side.
+
+`crates/fugue-runtime/tests/resumable.rs` shows the distributed tag lifecycle:
+mark a source as remote, begin a tag, watch a downstream operator stay blocked,
+deliver a value or no-change marker, then commit or abort.
 
 ## What is deliberately absent
 
