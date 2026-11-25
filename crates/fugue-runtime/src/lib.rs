@@ -2,8 +2,8 @@
 //!
 //! Today this is the single-node, virtual-time executor from DESIGN.md §7 and
 //! milestones 1–2 of §18: logical tags, staged writes, commit-then-publish,
-//! explicit no-change markers, delayed edges for feedback, queued effects and
-//! a bounded schedule.
+//! explicit no-change markers, delayed edges for feedback, queued effects, a
+//! bounded schedule, and recorded-cause replay.
 //!
 //! Not here yet, on purpose: transport (milestone 3), assets and audio
 //! (milestone 4), clock mapping and the readiness protocol (milestone 5),
@@ -16,8 +16,10 @@ pub mod core_ops;
 pub mod error;
 pub mod executor;
 pub mod scheduler;
+pub mod trace;
 
 pub use core_ops::{CAPTURE_KIND, Capture, SOURCE_KIND};
 pub use error::{ExecError, RuntimeDiagnostic};
 pub use executor::{CommitRecord, EffectRecord, Executor, ExecutorLimits};
 pub use scheduler::Scheduler;
+pub use trace::{Trace, TraceCause, TraceEvent};

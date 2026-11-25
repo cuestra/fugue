@@ -279,3 +279,44 @@ examples and worth writing down before the parser exists: postfix call chaining
 is grammatical (`f(g(x))(y)` parses), so *calling a non-operator is a
 name-resolution error, not a syntax error*; and `.` cannot be classified by the
 parser, so name resolution has to run with the module table in scope.
+
+## 12. Trace recording and replay
+
+A **trace** is the ordered list of causes a run applied, each stamped with the
+tag it ran at, plus the graph artifact and the logical instant the run had
+reached. Recording is opt-in (`start_recording`) and must begin before the
+first host input; the initial commit is not stored because replay performs it by
+calling `start` on the same graph. `ended_at` is stored even when time passed
+without a cause, so a replay ends at the same instant and a later host write
+cannot be admitted against an earlier one.
+
+**Why replay applied causes rather than re-scheduling inputs.** Scalar inputs
+alone are not enough to reproduce a run. A write emitted after `advance_by`
+reached an instant arrives too late to be sorted behind or ahead of a cause that
+already committed, even if its declared priority is higher. Re-scheduling that
+write with the other causes at the same instant would let priority reorder it
+and change every subsequent microstep. The trace therefore stores the tag
+`(epoch, logical_ns, microstep)` that actually ran. Replay executes causes in
+recorded order at those exact tags; `advance_by` is not used, because the trace,
+not the graph's clock declarations, is the source of time.
+
+**What makes replay valid.** Replay compares the supplied graph with the
+recorded artifact and refuses a difference in topology, parameters or operator
+versions. The registry still supplies the operator implementations, so the
+version strings must resolve to the same behaviour. A tag whose operator faulted
+is replayed too: its diagnostic is recorded, the tag is discarded as in the
+original run, and replay continues, because the executor remains usable after a
+fault (§9).
+
+**What a trace does not capture.** Clock reads, randomness, media, physical
+device state and external effect results are outside it. LANGUAGE_SPEC §5 and
+§12.5 make replay conditional on captured inputs and deterministic operator
+versions, which is the same boundary. Nothing here claims that an effect
+performed in the original run is re-performed or rolled back; only the request
+and its tag are reproduced.
+
+**Slice-2 limits.** A trace lives in memory as a Rust value tied to `Graph` and
+`fugue-ir::Value`. There is no wire encoding, file format, compression or
+retention policy yet; those arrive with the host and transport layers, where the
+graph digest and operator-version record DESIGN §14 asks for can be pinned
+against a deployed artifact rather than this process's in-memory copy.

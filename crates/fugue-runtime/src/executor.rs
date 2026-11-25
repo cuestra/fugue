@@ -45,6 +45,7 @@ use fugue_sdk::{
 
 use crate::core_ops;
 use crate::error::{ExecError, RuntimeDiagnostic};
+use crate::trace::{Trace, TraceCause, TraceEvent};
 
 /// Bounds the executor enforces so a bad graph cannot hang a show
 /// (DESIGN.md §7: "guard against unbounded microsteps and excessive operator
@@ -229,6 +230,14 @@ pub struct Executor {
     microsteps_used: u32,
     host_sequence: u64,
     started: bool,
+    /// A trace of the causes this executor has applied, when recording.
+    /// `Some` after [`Executor::start_recording`], even once recording stopped,
+    /// so the captured trace remains available.
+    recorded: Option<Vec<TraceEvent>>,
+    recording: bool,
+    /// The instant recording stopped, so a trace taken later still ends where
+    /// the recorded run ended rather than where the executor has since moved.
+    recorded_until: Option<Duration>,
     limits: ExecutorLimits,
     commits: Vec<Tag>,
     history: Vec<CommitRecord>,
@@ -506,6 +515,9 @@ impl Executor {
             microsteps_used: 0,
             host_sequence: 0,
             started: false,
+            recorded: None,
+            recording: false,
+            recorded_until: None,
             limits: ExecutorLimits::default(),
             commits: Vec::new(),
             history: Vec::new(),
@@ -788,6 +800,15 @@ impl Executor {
             }
             let microstep = self.microsteps_used;
             self.microsteps_used += 1;
+            let tag = Tag::new(self.epoch, logical_ns, microstep);
+            if self.recording {
+                if let Some(event) = self.trace_event(tag, cause) {
+                    self.recorded
+                        .as_mut()
+                        .expect("recording implies a trace buffer")
+                        .push(event);
+                }
+            }
             self.execute_tag(logical_ns, microstep, cause)?;
         }
         Ok(())
@@ -1023,6 +1044,157 @@ impl Executor {
                 }
             }
         }
+    }
+
+    /// Begin recording every cause this executor applies, so the run can be
+    /// replayed into a fresh executor (DESIGN.md §14, §17).
+    ///
+    /// Call this before [`Executor::start`], or at least before the first host
+    /// input: the initial commit is not part of the trace because replay
+    /// reproduces it by calling `start` on the same graph. Calling this again
+    /// discards any previously recorded causes.
+    pub fn start_recording(&mut self) {
+        self.recorded = Some(Vec::new());
+        self.recording = true;
+        self.recorded_until = None;
+    }
+
+    /// Stop appending causes. The trace recorded so far stays available from
+    /// [`Executor::trace`], ending at the instant recording stopped.
+    pub fn stop_recording(&mut self) {
+        if self.recording {
+            self.recorded_until = Some(self.now());
+        }
+        self.recording = false;
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.recording
+    }
+
+    /// The causes recorded so far, with the logical instant the recorded run
+    /// had reached. `None` if recording was never started.
+    pub fn trace(&self) -> Option<Trace> {
+        self.recorded.as_ref().map(|events| Trace {
+            graph: self.graph.clone(),
+            events: events.clone(),
+            ended_at: if self.recording {
+                self.now()
+            } else {
+                self.recorded_until.unwrap_or_else(|| self.now())
+            },
+        })
+    }
+
+    fn trace_event(&self, tag: Tag, cause: &Cause) -> Option<TraceEvent> {
+        let cause = match &cause.kind {
+            // Replay starts a fresh executor, which performs the initial commit
+            // itself; recording it would duplicate that tag.
+            CauseKind::Initial => return None,
+            CauseKind::External { slot, value } => TraceCause::External {
+                endpoint: self.endpoint_of_slot.get(*slot)?.clone(),
+                value: value.clone(),
+            },
+            CauseKind::Tick { clock } => TraceCause::Tick {
+                clock: clock.clone(),
+            },
+        };
+        Some(TraceEvent { tag, cause })
+    }
+
+    /// Replay recorded causes in their original order, at their original tags.
+    ///
+    /// Re-executing the exact tag, rather than re-deriving microsteps from the
+    /// cause ordering, is what makes replay faithful when a cause arrived after
+    /// an instant was already in progress: logical time cannot reorder past a
+    /// cause that has committed, even if the late cause has higher priority.
+    ///
+    /// A tag whose operator faulted is replayed too: the diagnostic is recorded,
+    /// the tag is discarded exactly as in the original run, and replay
+    /// continues, because the executor is usable after a fault (SEMANTICS §9).
+    pub(crate) fn replay_events(&mut self, events: &[TraceEvent]) -> Result<(), ExecError> {
+        let mut previous: Option<Tag> = None;
+        for event in events {
+            let tag = event.tag;
+            if tag.epoch != self.epoch {
+                return Err(ExecError::TraceMismatch {
+                    detail: format!(
+                        "cause {tag} is in epoch {:?}, but this executor is in {:?}",
+                        tag.epoch, self.epoch
+                    ),
+                });
+            }
+            if let Some(previous) = previous {
+                let ordered = tag.logical_ns > previous.logical_ns
+                    || (tag.logical_ns == previous.logical_ns
+                        && tag.microstep > previous.microstep);
+                if !ordered {
+                    return Err(ExecError::TraceMismatch {
+                        detail: format!("cause tags are not increasing: {previous} then {tag}"),
+                    });
+                }
+            }
+
+            if tag.logical_ns > self.current_instant() {
+                self.microsteps_used = 0;
+            }
+            self.last_instant = Some(tag.logical_ns);
+            self.microsteps_used = tag.microstep + 1;
+
+            let cause = match &event.cause {
+                TraceCause::External { endpoint, value } => {
+                    let (slot, value) = self.prepare_input(endpoint, value.clone())?;
+                    Cause {
+                        // Priority, origin and sequence only decide the order of
+                        // simultaneous causes; replay already has the tag.
+                        priority: 0,
+                        origin: fugue_ir::OriginId::new("replay"),
+                        sequence: u64::from(tag.microstep),
+                        kind: CauseKind::External { slot, value },
+                    }
+                }
+                TraceCause::Tick { clock } => {
+                    if self.graph.clock(clock).is_none() {
+                        return Err(ExecError::TraceMismatch {
+                            detail: format!(
+                                "a recorded tick names clock `{clock}`, which this graph does not declare"
+                            ),
+                        });
+                    }
+                    Cause::tick(clock.clone())
+                }
+            };
+
+            match self.execute_tag(tag.logical_ns, tag.microstep, &cause) {
+                Ok(()) => {}
+                Err(ExecError::OperatorFault { .. }) => {
+                    // The original run surfaced this error and stayed usable;
+                    // the trace says the run continued, so replay does too.
+                }
+                Err(error) => return Err(error),
+            }
+            previous = Some(tag);
+        }
+        Ok(())
+    }
+
+    /// Move the replayed executor to the instant the original run finished at.
+    /// No causes occur between the last trace entry and this point, so no ticks
+    /// are generated here: the recorded trace is the source of time.
+    pub(crate) fn seek_to(&mut self, at: Duration) -> Result<(), ExecError> {
+        let target = at.as_nanos();
+        let now = self.current_instant();
+        if target < now {
+            return Err(ExecError::ClockRegression {
+                from: now,
+                to: target,
+            });
+        }
+        if target > now {
+            self.last_instant = Some(target);
+            self.microsteps_used = 0;
+        }
+        Ok(())
     }
 
     /// Watch a port. Observers record committed changes; they cannot influence

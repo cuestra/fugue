@@ -98,6 +98,12 @@ pub enum ExecError {
         at_ns: i64,
         now_ns: i64,
     },
+    /// A trace is being replayed against a graph or cause sequence it was not
+    /// recorded from. Replay is only deterministic for the same artifact and
+    /// operator versions (LANGUAGE_SPEC.md §5, DESIGN.md §14).
+    TraceMismatch {
+        detail: String,
+    },
     /// Lifecycle misuse.
     AlreadyStarted,
     NotStarted,
@@ -184,6 +190,9 @@ impl fmt::Display for ExecError {
                 "input `{endpoint}` was scheduled for {at_ns}ns, which is before the current \
                  instant {now_ns}ns; late policies are declared, and the default is to reject"
             ),
+            ExecError::TraceMismatch { detail } => {
+                write!(f, "trace cannot be replayed against this graph: {detail}")
+            }
             ExecError::AlreadyStarted => f.write_str("the executor has already started"),
             ExecError::NotStarted => f.write_str("the executor has not started yet"),
         }
