@@ -10,3 +10,8 @@ license.workspace = true
 fugue-ir = { workspace = true }
 fugue-runtime = { workspace = true }
 fugue-sdk = { workspace = true }
+quinn = "0.11"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "process"] }
+
+[dev-dependencies]
+rcgen = "0.14"

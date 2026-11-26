@@ -328,9 +328,9 @@ impl Coordinator {
             Frame::Provisional { .. } | Frame::Latest { .. } | Frame::Begin { .. } => Err(
                 DistError::Protocol("a value-bearing frame arrived at the coordinator".to_owned()),
             ),
-            Frame::Abort { .. } | Frame::Commit { .. } => Err(DistError::Protocol(
-                "the coordinator received a coordinator-only frame".to_owned(),
-            )),
+            Frame::Abort { .. } | Frame::Commit { .. } | Frame::Hello { .. } => Err(
+                DistError::Protocol("the coordinator received a coordinator-only frame".to_owned()),
+            ),
         }
     }
 

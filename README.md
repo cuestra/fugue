@@ -17,9 +17,10 @@ sides, and the destination gets a synthetic local source. Milestone 3.2 adds
 resumable tags to the executor. Milestone 3.3 adds the bounded frame codec,
 deterministic memory link, and the coordinator/node two-phase transaction.
 Milestone 3.4 adds the latest-edge cache and tag-boundary resampling. Milestone
-3.5 adds the virtual clock, tag deadlines, duplicate/delay/drop/partition fault
-injection, reconnect-by-heal and bounded transport queues. The QUIC carrier and
-the real two-process harness are still to come.
+3.5 adds the virtual clock, tag deadlines, fault injection and bounded transport
+queues. Milestone 3.6 adds the authenticated QUIC carrier, mutual TLS, the
+plan-revision handshake and a real two-process diamond (parent coordinator +
+node A, child node B). Link-drop resend/resume is the remaining transport gap.
 
 ## Layout
 
@@ -27,11 +28,11 @@ the real two-process harness are still to come.
 crates/fugue-ir        canonical graph IR, tags, wire values, validation
 crates/fugue-sdk       operator contracts, registry, typed graph builder
 crates/fugue-runtime   local executor: tags, staging, clocks, effects, replay, resumable tags
-crates/fugue-dist      planner, wire, fault-injecting memory link, coordinator/node simulation, latest cache
+crates/fugue-dist      planner, wire, memory fault matrix, coordinator/node, QUIC/mTLS host
 docs/LANGUAGE_SPEC.md  language draft (0.3)
 docs/DESIGN.md         technical design draft (0.3)
 docs/SEMANTICS.md      executor semantics: the decisions the drafts leave open
-docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.5 boundary
+docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.6 boundary
 ```
 
 Dependency direction is one way: `fugue-ir` ← `fugue-sdk` ← `fugue-runtime`,
@@ -42,9 +43,9 @@ shipped to a node that has no SDK code at all; operators are resolved by
 ## Try it
 
 ```sh
-cargo test          # 61 integration tests and 2 doctests: conformance, validation,
+cargo test          # 65 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
-                    # distributed control, latest edges, failure injection
+                    # distributed control, latest edges, failure injection, QUIC
 cargo run -p ...    # nothing to run yet: no CLI until milestone 6
 ```
 
@@ -72,7 +73,9 @@ in-process coordinator and memory link, including a node fault and stale
 markers. `crates/fugue-dist/tests/latest.rs` shows latest coalescing and
 tag-boundary sampling. `crates/fugue-dist/tests/failure.rs` covers deadlines,
 duplication, delay, drop, partition/heal, early progress, queue bounds and
-wrong epochs.
+wrong epochs. `crates/fugue-dist/tests/two_process.rs` runs the same diamond
+across a parent coordinator + node A and a child node B over mutually
+authenticated QUIC.
 
 ## What is deliberately absent
 

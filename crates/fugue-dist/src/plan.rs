@@ -89,6 +89,71 @@ impl DeploymentPlan {
     pub fn node(&self, name: &str) -> Option<&NodePlan> {
         self.nodes.iter().find(|plan| plan.node.as_str() == name)
     }
+
+    /// A stable, non-cryptographic fingerprint of the semantic plan. Both
+    /// processes build the same fixture and compare this during the transport
+    /// handshake; BLAKE3 and a canonical graph encoding come with the
+    /// deployment artifact.
+    pub fn revision(&self) -> u64 {
+        let mut hash = Fnv::new();
+        for node in &self.nodes {
+            hash.str(node.node.as_str());
+            hash.str(&node.graph.name);
+            for operator in &node.graph.operators {
+                hash.str(operator.id.as_str());
+                hash.str(&operator.kind);
+                hash.str(&operator.version);
+                hash.str(operator.placement.as_ref().map_or("", |n| n.as_str()));
+            }
+            for edge in &node.graph.edges {
+                hash.str(edge.id.as_str());
+                hash.str(edge.from.operator.as_str());
+                hash.str(&edge.from.port);
+                hash.str(edge.to.operator.as_str());
+                hash.str(&edge.to.port);
+                hash.u8(edge.consistency as u8);
+                hash.i64(edge.timeout.map_or(-1, |timeout| timeout.as_nanos()));
+                hash.u32(edge.queue.depth);
+            }
+        }
+        hash.finish()
+    }
+}
+
+struct Fnv(u64);
+
+impl Fnv {
+    fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 ^= u64::from(*byte);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    fn u8(&mut self, value: u8) {
+        self.bytes(&[value]);
+    }
+
+    fn u32(&mut self, value: u32) {
+        self.bytes(&value.to_le_bytes());
+    }
+
+    fn i64(&mut self, value: i64) {
+        self.bytes(&value.to_le_bytes());
+    }
+
+    fn str(&mut self, value: &str) {
+        self.u32(value.len() as u32);
+        self.bytes(value.as_bytes());
+    }
+
+    fn finish(self) -> u64 {
+        self.0
+    }
 }
 
 /// Why a graph could not be planned. The report uses the same diagnostics and

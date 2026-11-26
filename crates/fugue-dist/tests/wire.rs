@@ -1,8 +1,8 @@
 //! Frame codec round-trips and rejects malformed bytes.
 
 use fugue_dist::wire::{MAX_FRAME, decode, encode};
-use fugue_dist::{Frame, WireError};
-use fugue_ir::{Duration, EdgeId, Endpoint, Epoch, Tag, Value};
+use fugue_dist::{Envelope, Frame, PeerId, WireError, decode_envelope, encode_envelope};
+use fugue_ir::{Duration, EdgeId, Endpoint, Epoch, NodeName, Tag, Value};
 use fugue_runtime::RemoteUpdate;
 
 fn epoch() -> Epoch {
@@ -93,6 +93,12 @@ fn every_frame_variant_round_trips() {
             sequence: 99,
             value: Value::I64(-12),
         },
+        Frame::Hello {
+            protocol: 1,
+            epoch: epoch(),
+            node: NodeName::new("A"),
+            revision: 0x1234_5678_9abc_def0,
+        },
     ];
 
     for frame in frames {
@@ -153,6 +159,48 @@ fn malformed_frames_are_rejected() {
         decode(&oversized),
         Err(WireError::Oversized { .. })
     ));
+}
+
+#[test]
+fn envelopes_round_trip() {
+    let frames = [
+        Frame::Begin {
+            epoch: epoch(),
+            tag: Tag::start(epoch()),
+            initial: true,
+            writes: Vec::new(),
+        },
+        Frame::Ready {
+            epoch: epoch(),
+            tag: tag(),
+        },
+        Frame::Fault {
+            epoch: epoch(),
+            tag: None,
+            reason: "gone".to_owned(),
+        },
+    ];
+    let envelopes = [
+        Envelope::new(
+            PeerId::Coordinator,
+            PeerId::Node(NodeName::new("B")),
+            frames[0].clone(),
+        ),
+        Envelope::new(
+            PeerId::Node(NodeName::new("B")),
+            PeerId::Coordinator,
+            frames[1].clone(),
+        ),
+        Envelope::new(
+            PeerId::Node(NodeName::new("A")),
+            PeerId::Node(NodeName::new("B")),
+            frames[2].clone(),
+        ),
+    ];
+    for envelope in envelopes {
+        let bytes = encode_envelope(&envelope).unwrap();
+        assert_eq!(decode_envelope(&bytes).unwrap(), envelope);
+    }
 }
 
 #[test]

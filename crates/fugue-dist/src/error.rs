@@ -6,6 +6,7 @@ use fugue_runtime::ExecError;
 
 use crate::link::LinkError;
 use crate::plan::PlanError;
+use crate::quic::QuicError;
 use crate::wire::WireError;
 
 #[derive(Clone, Debug)]
@@ -14,6 +15,7 @@ pub enum DistError {
     Exec(ExecError),
     Link(LinkError),
     Wire(WireError),
+    Quic(QuicError),
     Protocol(String),
     UnknownNode(String),
     TagRegression { at_ns: i64, last_ns: i64 },
@@ -28,6 +30,7 @@ impl fmt::Display for DistError {
             DistError::Exec(error) => write!(f, "{error}"),
             DistError::Link(error) => write!(f, "{error}"),
             DistError::Wire(error) => write!(f, "{error}"),
+            DistError::Quic(error) => write!(f, "{error}"),
             DistError::Protocol(message) => write!(f, "protocol error: {message}"),
             DistError::UnknownNode(node) => write!(f, "unknown node `{node}`"),
             DistError::TagRegression { at_ns, last_ns } => write!(

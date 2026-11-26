@@ -1,10 +1,11 @@
 # Milestone 3 — Distributed control
 
-**Status:** 3.1–3.5 implemented; 3.6–3.7 planned. **Target:** DESIGN.md §18.3 —
+**Status:** 3.1–3.6 implemented; 3.7 planned. **Target:** DESIGN.md §18.3 —
 "Two-process transport, explicit placement, latest edges and sequenced
 consistent transactions. Demonstrate failure injection." **Decisions taken:**
 QUIC for the two-process carrier, peer-to-peer values with explicit progress,
-and whole-epoch faulting on a missed consistent deadline.
+and whole-epoch faulting on a missed consistent deadline. QUIC link-drop
+resend/resume is the one deferred transport item (see §10).
 
 This document fixes the slice's semantics and ordering before code exists. It
 is deliberately narrower than DESIGN.md §8–§9: the point is to prove one
@@ -265,10 +266,11 @@ per-edge sequence. Unknown frame kinds, unknown epochs, a revision mismatch and
 a frame over the bound are rejected and close the connection.
 
 **QUIC carrier.** `quinn` + `tokio` + `rustls`, one bidirectional control
-stream per peer. The two-process test generates a CA and per-node certificates
-with `rcgen`, uses mutual TLS, and checks the node identity in `Hello` against
-the plan. A shared token is not the target; it is only a fallback if certificate
-plumbing blocks the milestone. Loopback only in this milestone.
+stream per peer. The two-process test generates a CA and per-process
+certificates with `rcgen`, uses mutual TLS, and exchanges `Hello { protocol,
+epoch, node, revision }` before control frames. A client certificate not signed
+by the configured CA is rejected during the handshake. Loopback only in this
+milestone.
 
 **Control channel.** The coordinator needs a link to every node for
 `Begin`/`Ready`/`Commit`/`Fault`, separate from the peer links that carry
@@ -283,13 +285,15 @@ scripted delay/duplicate/drop/reorder and partition/heal. This is where the
 failure matrix is exercised; QUIC is exercised for the real process boundary,
 handshake, disconnect/reconnect and the happy-path diamond.
 
-**Reconnect.** A *link* drop and a *process* restart are different. In the
-3.5 memory carrier a partition holds frames for the blocked peer and a heal
-releases them, provided the tag deadline has not expired; duplicates are
-idempotent. The QUIC carrier in 3.6 will add `Hello`, revision/epoch checks,
-the last committed tag and latest cache snapshot. A restarted process has lost
-its staged tag and operator state, so it cannot rejoin the running epoch; it
-either starts a new epoch or is rejected. Expired commands are not replayed.
+**Reconnect.** A *link* drop and a *process* restart are different. The 3.5
+memory carrier holds frames while a peer is partitioned and releases them on
+heal, provided the tag deadline has not expired; duplicates are idempotent. The
+3.6 QUIC carrier authenticates a new connection with `Hello` and the plan
+revision, but a dropped QUIC connection currently faults the epoch: no pending
+markers or latest snapshot are resent. Resuming a pending tag across a QUIC
+reconnect needs a sent-frame log and is deferred (§10). A restarted process has
+lost its staged tag and operator state, so it cannot rejoin the running epoch;
+it either starts a new epoch or is rejected.
 
 ## 7. Resource bounds
 
@@ -297,7 +301,7 @@ either starts a new epoch or is rejected. Expired commands are not replayed.
 * The 3.5 bounded transport inbox stands in for per-edge queues:
   `MemoryNetwork::set_capacity` and `Overflow::{Fault, DropNewest, DropOldest,
   Backpressure}` are exercised by the failure tests. Lowering the IR's
-  `QueuePolicy` onto the real carrier is part of the 3.6 work.
+  `QueuePolicy` onto the QUIC carrier is still open.
 * Latest cache depth 1 per edge.
 * Early provisional markers that arrive before their Begin are buffered to a
   fixed bound (1024); exceeding it faults the node.
@@ -319,7 +323,7 @@ one is green.
 | 3.3 Wire + memory link + coordinator **done** | Frame codec, `Link`, deterministic FIFO `MemoryLink`, `Coordinator` and `NodeRuntime`; tag 0 two-phase commit | In-process A/B diamond yields `31`/`61`, never `51`; bidirectional edges do not deadlock; one node's fault aborts the other; duplicate/old markers are ignored |
 | 3.4 Latest path **done** | Latest cache, sequence ordering, sampling at Begin, staleness, resample boundary | 100 updates coalesce to the last; old/duplicate dropped; a consistent consumer sees one sampled version; a late update waits for the next tag |
 | 3.5 Deadlines and failure matrix **done** | Virtual clock, tag deadlines, Fault/Abort, transport queue bounds and all four overflow policies, delay/duplicate/reorder/drop, partition/heal reconnect, early-provisional buffering, malformed/oversized wire rejection, wrong-epoch handling | Missing progress faults the epoch and publishes no join value; a partition healed before the deadline completes the tag; each overflow policy is exercised; a marker that arrives before Begin is applied when Begin arrives |
-| 3.6 QUIC and two processes | `quinn` carrier, mTLS, `fugue-node-slice` test binary, loopback handshake and link reconnect | Parent (coordinator + A) and child (B) run the diamond over QUIC; a link drop heals within the deadline, a process restart is rejected or starts a new epoch, and an unauthorized peer is rejected |
+| 3.6 QUIC and two processes **done** (link-drop resume deferred) | `quinn` carrier, mutual TLS with a test CA, Hello node/revision handshake, `fugue-node-slice` child binary, coordinator+A parent host | Parent (coordinator + A) and child (B) run the diamond over QUIC; an unauthorized client certificate is rejected; a dropped link faults rather than publishing. Resending pending markers across a reconnect remains |
 | 3.7 Docs and integration | `docs/DISTRIBUTED.md`, README, SEMANTICS update; optional distributed trace replay | A reader can reproduce the profile and knows every deferred item; the trace of a two-node run replayed over the memory link reproduces both histories |
 
 Steps 3.1–3.3 are the critical path. Step 3.2 is the highest-risk change
@@ -347,6 +351,12 @@ queue saturation, deadlines and reconnect belong to the 3.5 failure matrix.
   with the deployment lifecycle, not this slice.
 * **Coordinator failover.** A coordinator crash stops the epoch. No election or
   log replication.
+* **QUIC link-drop resend.** A dropped connection faults the epoch. Resuming a
+  pending tag needs a sent-frame log, coordinator Begin/Commit retransmission,
+  node provisional/Ready retransmission and a latest snapshot; the memory
+  carrier's hold/heal covers the semantics until then.
+* **Per-edge queue lowering.** The transport inbox is bounded, but the IR's
+  per-edge `QueuePolicy.depth` is not yet mapped onto the QUIC carrier.
 * **In-flight window > 1.** The protocol is sequential per tag. Pipelining needs
   out-of-order pending-tag state and is deliberately out of scope.
 * **Regional faulting.** Whole-epoch fault is the M3 contract. A later change

@@ -95,4 +95,12 @@ pub enum Frame {
         sequence: u64,
         value: Value,
     },
+    /// Transport handshake. Sent once after the QUIC/mTLS connection opens; it
+    /// identifies the process's node and the deployment revision.
+    Hello {
+        protocol: u8,
+        epoch: Epoch,
+        node: NodeName,
+        revision: u64,
+    },
 }

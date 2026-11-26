@@ -196,6 +196,9 @@ impl NodeRuntime {
                 sequence,
                 value,
             } => Ok(self.on_latest(epoch, tag, edge, sequence, value)),
+            Frame::Hello { .. } => {
+                Ok(self.fail("a Hello reached the node state machine".to_owned()))
+            }
             Frame::Ready { .. } | Frame::Committed { .. } => {
                 Ok(self.fail("a node received a coordinator-only frame".to_owned()))
             }

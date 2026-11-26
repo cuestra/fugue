@@ -8,14 +8,15 @@
 //! in-memory link carries decoded frames and the tests exercise the codec
 //! directly.
 
-use fugue_ir::{Duration, EdgeId, Endpoint, Epoch, Tag, Value};
+use fugue_ir::{Duration, EdgeId, Endpoint, Epoch, NodeName, Tag, Value};
 use fugue_runtime::RemoteUpdate;
 
-use crate::protocol::Frame;
+use crate::protocol::{Envelope, Frame, PeerId};
 
 pub const MAGIC: [u8; 4] = *b"FUGU";
 pub const PROTOCOL_VERSION: u8 = 1;
 pub const MAX_FRAME: usize = 64 * 1024;
+const MAX_ENVELOPE: usize = MAX_FRAME + 512;
 
 const HEADER_LEN: usize = 4 + MAGIC.len() + 1;
 
@@ -34,6 +35,7 @@ pub enum WireError {
     BadFrameKind(u8),
     BadUtf8,
     BadOptionTag(u8),
+    BadPeerTag(u8),
     TooManyItems(u32),
 }
 
@@ -61,6 +63,7 @@ impl std::fmt::Display for WireError {
             WireError::BadFrameKind(kind) => write!(f, "unknown frame kind {kind}"),
             WireError::BadUtf8 => f.write_str("string is not valid UTF-8"),
             WireError::BadOptionTag(tag) => write!(f, "invalid option tag {tag}"),
+            WireError::BadPeerTag(tag) => write!(f, "unknown peer tag {tag}"),
             WireError::TooManyItems(count) => write!(f, "implausible item count {count}"),
         }
     }
@@ -145,6 +148,18 @@ pub fn encode(frame: &Frame) -> Result<Vec<u8>, WireError> {
             payload.edge(edge);
             payload.u64(*sequence);
             payload.value(value);
+        }
+        Frame::Hello {
+            protocol,
+            epoch,
+            node,
+            revision,
+        } => {
+            payload.u8(8);
+            payload.u8(*protocol);
+            payload.epoch(*epoch);
+            payload.string(node.as_str());
+            payload.u64(*revision);
         }
     }
 
@@ -265,6 +280,12 @@ pub fn decode(bytes: &[u8]) -> Result<Frame, WireError> {
             sequence: decoder.u64()?,
             value: decoder.value()?,
         },
+        8 => Frame::Hello {
+            protocol: decoder.u8()?,
+            epoch: decoder.epoch()?,
+            node: NodeName::new(decoder.string()?),
+            revision: decoder.u64()?,
+        },
         other => return Err(WireError::BadFrameKind(other)),
     };
 
@@ -274,6 +295,75 @@ pub fn decode(bytes: &[u8]) -> Result<Frame, WireError> {
         });
     }
     Ok(frame)
+}
+
+/// Encode an envelope (routing plus frame) for a stream carrier.
+pub fn encode_envelope(envelope: &Envelope) -> Result<Vec<u8>, WireError> {
+    let frame = encode(&envelope.frame)?;
+    let mut body = Encoder::default();
+    body.peer(&envelope.from);
+    body.peer(&envelope.to);
+    body.bytes.extend_from_slice(&frame);
+
+    let total = HEADER_LEN
+        .checked_add(body.bytes.len())
+        .ok_or(WireError::Oversized {
+            len: usize::MAX,
+            max: MAX_ENVELOPE,
+        })?;
+    if total > MAX_ENVELOPE {
+        return Err(WireError::Oversized {
+            len: total,
+            max: MAX_ENVELOPE,
+        });
+    }
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(&(total as u32).to_le_bytes());
+    out.extend_from_slice(&MAGIC);
+    out.push(PROTOCOL_VERSION);
+    out.extend_from_slice(&body.bytes);
+    Ok(out)
+}
+
+/// Decode one complete envelope. Trailing bytes are rejected.
+pub fn decode_envelope(bytes: &[u8]) -> Result<Envelope, WireError> {
+    if bytes.is_empty() {
+        return Err(WireError::Empty);
+    }
+    if bytes.len() > MAX_ENVELOPE {
+        return Err(WireError::Oversized {
+            len: bytes.len(),
+            max: MAX_ENVELOPE,
+        });
+    }
+    if bytes.len() < HEADER_LEN {
+        return Err(WireError::Truncated);
+    }
+    let declared = u32::from_le_bytes(bytes[0..4].try_into().expect("four bytes")) as usize;
+    if declared != bytes.len() {
+        return Err(WireError::LengthMismatch {
+            declared,
+            actual: bytes.len(),
+        });
+    }
+    let magic: [u8; 4] = bytes[4..8].try_into().expect("four bytes");
+    if magic != MAGIC {
+        return Err(WireError::BadMagic(magic));
+    }
+    let version = bytes[8];
+    if version != PROTOCOL_VERSION {
+        return Err(WireError::BadVersion(version));
+    }
+
+    let mut decoder = Decoder::new(&bytes[HEADER_LEN..]);
+    let from = decoder.peer()?;
+    let to = decoder.peer()?;
+    let frame_start = HEADER_LEN + decoder.pos;
+    if frame_start >= bytes.len() {
+        return Err(WireError::Truncated);
+    }
+    let frame = decode(&bytes[frame_start..])?;
+    Ok(Envelope::new(from, to, frame))
 }
 
 #[derive(Default)]
@@ -324,6 +414,16 @@ impl Encoder {
 
     fn edge(&mut self, edge: &EdgeId) {
         self.string(edge.as_str());
+    }
+
+    fn peer(&mut self, peer: &PeerId) {
+        match peer {
+            PeerId::Coordinator => self.u8(0),
+            PeerId::Node(node) => {
+                self.u8(1);
+                self.string(node.as_str());
+            }
+        }
     }
 
     fn value(&mut self, value: &Value) {
@@ -442,6 +542,14 @@ impl<'a> Decoder<'a> {
 
     fn edge(&mut self) -> Result<EdgeId, WireError> {
         Ok(EdgeId::new(self.string()?))
+    }
+
+    fn peer(&mut self) -> Result<PeerId, WireError> {
+        Ok(match self.u8()? {
+            0 => PeerId::Coordinator,
+            1 => PeerId::Node(NodeName::new(self.string()?)),
+            other => return Err(WireError::BadPeerTag(other)),
+        })
     }
 
     fn value(&mut self) -> Result<Value, WireError> {
