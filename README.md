@@ -26,7 +26,9 @@ resend/resume and per-edge queue lowering remain the transport gaps.
 Milestone 4.1 adds the allocation-free audio-processor contract to `fugue-sdk`.
 Milestone 4.2 adds `fugue-media` with a BLAKE3 content-addressed asset store:
 atomic writes, verified reads, corruption eviction, pinning, quotas and JSON
-manifests. The decoder, DSP pipeline and control adapters follow.
+manifests. Milestone 4.3 adds Symphonia probing/decoding, planar audio buffers,
+a play/stop source, gain, a fixed-input mixer, an RMS window, a deterministic
+offline renderer and a 16-bit WAV writer. The control adapters follow.
 
 ## Layout
 
@@ -35,12 +37,12 @@ crates/fugue-ir        canonical graph IR, tags, wire values, validation
 crates/fugue-sdk       operator contracts, audio-processor contract, registry, typed graph builder
 crates/fugue-runtime   local executor: tags, staging, clocks, effects, replay, resumable tags
 crates/fugue-dist      planner, wire, memory fault matrix, coordinator/node, QUIC/mTLS host
-crates/fugue-media     BLAKE3 asset store and manifests; decoder, DSP and backends to follow
+crates/fugue-media     BLAKE3 asset store, Symphonia decoder, DSP and offline renderer; adapters to follow
 docs/LANGUAGE_SPEC.md  language draft (0.3)
 docs/DESIGN.md         technical design draft (0.3)
 docs/SEMANTICS.md      executor semantics: the decisions the drafts leave open
 docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.7 boundary
-docs/MILESTONE_4.md    asset, audio, OSC and sACN plan and 4.1–4.2 status
+docs/MILESTONE_4.md    asset, audio, OSC and sACN plan and 4.1–4.3 status
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 ```
 
@@ -52,10 +54,10 @@ at all; operators are resolved by `(kind, version)` at deployment.
 ## Try it
 
 ```sh
-cargo test          # 82 integration tests and 2 doctests: conformance, validation,
+cargo test          # 93 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
-                    # scenario replay, audio contracts and the asset store
+                    # scenario replay, audio contracts, assets, decoding and DSP
 cargo run -p ...    # nothing to run yet: no CLI until milestone 6
 ```
 
@@ -82,6 +84,9 @@ deliver a value or no-change marker, then commit or abort.
 prepared block and proves the audio-processor contract does not allocate.
 `crates/fugue-media/tests/assets.rs` covers content identity, atomic put/get,
 corruption eviction, pinning, quotas and manifest round-trips.
+`crates/fugue-media/tests/audio.rs` generates a WAV sine, decodes it through
+Symphonia, checks analytic gain/RMS/peak, exercises the mixer and RMS window,
+and round-trips the rendered WAV.
 
 `crates/fugue-dist/tests/distributed.rs` runs the A/B diamond through the
 in-process coordinator and memory link, including a node fault and stale

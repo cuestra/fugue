@@ -6,5 +6,11 @@
 //! provides verified bytes for a loader or an offline renderer.
 
 pub mod asset;
+pub mod audio;
 
 pub use asset::{AssetError, AssetId, AssetKind, AssetManifest, AssetStore, VerifiedAsset};
+pub use audio::{
+    AudioBuffer, AudioError, AudioFormat, BlockStats, DecodeLimits, DecodedAudio, DecodedSource,
+    Gain, MAX_GAIN, MixPolicy, Mixer, OfflineRender, OfflineRenderConfig, RmsMeter, RmsReading,
+    decode_asset, decode_bytes, decode_file, encode_wav, render_offline, write_wav,
+};

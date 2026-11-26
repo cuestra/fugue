@@ -1,9 +1,11 @@
 # Milestone 4 — Assets, audio and control adapters
 
-**Status:** in progress. Steps 4.1 (SDK audio contract) and 4.2 (asset store) are
-implemented; 4.3–4.8 are planned. The exit tests are
-`crates/fugue-sdk/tests/audio.rs`, `crates/fugue-sdk/tests/audio_no_alloc.rs`
-and `crates/fugue-media/tests/assets.rs`. **Target:** DESIGN.md §18.4 — "Asset
+**Status:** in progress. Steps 4.1 (SDK audio contract), 4.2 (asset store) and
+4.3 (Symphonia decoder and offline engine) are implemented; 4.4–4.8 are
+planned. The exit tests are `crates/fugue-sdk/tests/audio.rs`,
+`crates/fugue-sdk/tests/audio_no_alloc.rs`,
+`crates/fugue-media/tests/assets.rs` and
+`crates/fugue-media/tests/audio.rs`. **Target:** DESIGN.md §18.4 — "Asset
 cache, audio player, gain/mix/RMS and OSC/sACN adapters. Demonstrate local audio
 with remote lighting."
 
@@ -125,6 +127,11 @@ from another node is deferred; the two-process demo uses a shared local store.
 * File size, decoded duration and channel count are bounded. Parsers are treated
   as an attack surface.
 
+4.3 pins the Symphonia features to `wav`, `pcm`, `flac`, `mp3`, `ogg` and
+`vorbis`, bounds encoded bytes, decoded frames, channels and decoded memory, and
+exercises the WAV path with generated fixtures. The other compiled decoders are
+available but have no CI fixture yet.
+
 ### 4.2 Formats and blocks
 
 ```rust
@@ -153,7 +160,12 @@ decoded source → gain → mixer ─┬→ output sink
 * RMS: window over N frames (default 20 ms), emits `f64` in `[0, 1]` at a
   bounded control rate. The window latency is declared with the value.
 * A later step can expose these as `AudioProcessor` implementations and map an
-  audio graph from IR; M4 uses a fixed pipeline.
+  audio graph from IR; M4 uses a fixed pipeline. `Gain` already implements the
+  SDK `AudioProcessor` contract as well as the offline in-place operation.
+
+4.3 implements `DecodedSource`, `Gain`, `Mixer`, `RmsMeter`, `render_offline`
+and a 16-bit PCM WAV writer. `render_offline` reports overall peak/RMS, per-block
+statistics and completed RMS windows with their declared latency.
 
 ### 4.4 Backends
 
@@ -260,7 +272,7 @@ Each step is independently testable.
 |---|---|---|
 | 4.1 `fugue-sdk` audio traits | `AudioProcessor`, `AudioConfig`, `AudioContext`, borrowed views — **done** | A test processor compiles and processes a block without allocation |
 | 4.2 `fugue-media` asset store | BLAKE3 ids, atomic put/get, verify, pin, persisted quota, manifest — **done** | Identical bytes reuse one object; corruption is detected; pinned objects survive eviction |
-| 4.3 Decoder and offline engine | Symphonia probe/decode, decoded source, gain, mixer, RMS, WAV output | A generated sine decodes; gain and RMS match analytic values; output buffer is non-silent |
+| 4.3 Decoder and offline engine | Symphonia probe/decode, decoded source, gain, mixer, RMS, WAV output — **done** | A generated sine decodes; gain and RMS match analytic values; output buffer is non-silent |
 | 4.4 CPAL adapter | Feature-gated callback, preallocated buffers, counters | Manual device run reports sample position, callback max and underruns; no allocation in callback (source review) |
 | 4.5 OSC | Codec + UDP send/listen | Message/bundle round-trip; malformed/oversized dropped; `/play` and `/gain` reach the engine |
 | 4.6 sACN | Codec + UDP send/receive | Packet round-trip; universe/channel/priority/sequence validated; malformed rejected |
