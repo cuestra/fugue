@@ -16,6 +16,7 @@ pub mod plan;
 pub mod protocol;
 pub mod quic;
 pub mod sim;
+pub mod trace;
 pub mod wire;
 
 pub use coordinator::Coordinator;
@@ -30,6 +31,7 @@ pub use plan::{
 pub use protocol::{Envelope, Frame, PeerId};
 pub use quic::{QuicError, QuicPeer, TlsFiles, server_endpoint};
 pub use sim::Sim;
+pub use trace::{SimStep, SimTrace};
 pub use wire::{
     MAGIC, MAX_FRAME, PROTOCOL_VERSION, WireError, decode, decode_envelope, encode, encode_envelope,
 };

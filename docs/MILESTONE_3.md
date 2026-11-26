@@ -1,11 +1,12 @@
 # Milestone 3 — Distributed control
 
-**Status:** 3.1–3.6 implemented; 3.7 planned. **Target:** DESIGN.md §18.3 —
-"Two-process transport, explicit placement, latest edges and sequenced
-consistent transactions. Demonstrate failure injection." **Decisions taken:**
-QUIC for the two-process carrier, peer-to-peer values with explicit progress,
-and whole-epoch faulting on a missed consistent deadline. QUIC link-drop
-resend/resume is the one deferred transport item (see §10).
+**Status:** 3.1–3.7 implemented; milestones 1–3 are complete for the two-node
+control profile. **Target:** DESIGN.md §18.3 — "Two-process transport, explicit
+placement, latest edges and sequenced consistent transactions. Demonstrate
+failure injection." **Decisions taken:** QUIC for the two-process carrier,
+peer-to-peer values with explicit progress, and whole-epoch faulting on a missed
+consistent deadline. QUIC link-drop resend/resume is the one deferred transport
+item (see §10).
 
 This document fixes the slice's semantics and ordering before code exists. It
 is deliberately narrower than DESIGN.md §8–§9: the point is to prove one
@@ -324,7 +325,7 @@ one is green.
 | 3.4 Latest path **done** | Latest cache, sequence ordering, sampling at Begin, staleness, resample boundary | 100 updates coalesce to the last; old/duplicate dropped; a consistent consumer sees one sampled version; a late update waits for the next tag |
 | 3.5 Deadlines and failure matrix **done** | Virtual clock, tag deadlines, Fault/Abort, transport queue bounds and all four overflow policies, delay/duplicate/reorder/drop, partition/heal reconnect, early-provisional buffering, malformed/oversized wire rejection, wrong-epoch handling | Missing progress faults the epoch and publishes no join value; a partition healed before the deadline completes the tag; each overflow policy is exercised; a marker that arrives before Begin is applied when Begin arrives |
 | 3.6 QUIC and two processes **done** (link-drop resume deferred) | `quinn` carrier, mutual TLS with a test CA, Hello node/revision handshake, `fugue-node-slice` child binary, coordinator+A parent host | Parent (coordinator + A) and child (B) run the diamond over QUIC; an unauthorized client certificate is rejected; a dropped link faults rather than publishing. Resending pending markers across a reconnect remains |
-| 3.7 Docs and integration | `docs/DISTRIBUTED.md`, README, SEMANTICS update; optional distributed trace replay | A reader can reproduce the profile and knows every deferred item; the trace of a two-node run replayed over the memory link reproduces both histories |
+| 3.7 Docs and integration **done** | `docs/DISTRIBUTED.md`, README, SEMANTICS §14; `SimTrace` scenario replay | A reader can reproduce the profile and knows every deferred item; a trace of a two-node run replayed over the memory link reproduces both histories |
 
 Steps 3.1–3.3 are the critical path. Step 3.2 is the highest-risk change
 because it turns `execute_tag` from a single pass into a resumable state

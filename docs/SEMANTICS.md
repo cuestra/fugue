@@ -366,8 +366,28 @@ explicit abort discards the whole staged tag; no effect is published before
 commit. An abort does not rewind logical time or the microstep counter: the
 discarded tag's place is consumed, and any retry must use a later tag.
 
-**Still local in this slice.** The resumable host writes and remote markers are
-not yet part of `Trace`; distributed trace recording and replay arrive with the
-transport work (milestone 3.7). The planner rejects cross-node delayed edges and
-clock-triggered operators in multi-node graphs, so a resumable tag has no
-distributed clock cause.
+**Local versus distributed trace.** `fugue-runtime::Trace` remains the local
+cause trace; resumable host writes and remote markers are not part of it. The
+distributed harness uses `fugue-dist::SimTrace`, which records the commands and
+fault-script changes that drove a run and replays them over the deterministic
+memory link, comparing both nodes' histories. See `docs/DISTRIBUTED.md` §7. The
+planner rejects cross-node delayed edges and clock-triggered operators in
+multi-node graphs, so a resumable tag has no distributed clock cause.
+
+## 14. Distributed profile
+
+The implemented two-node profile is documented in `docs/DISTRIBUTED.md`:
+
+* explicit placement splits a graph into per-node plans with synthetic remote
+  sources;
+* one tag is in flight, sequenced by the coordinator and committed with a
+  two-phase protocol;
+* consistent edges carry `Value`/`NoChange`/`Absent` markers and block their
+  transitive downstream closure until resolved;
+* latest edges are depth-1 caches sampled at the next Begin;
+* deadlines and the deterministic failure matrix fault the whole epoch;
+* QUIC with mutual TLS and a node/revision Hello carries the two-process run.
+
+QUIC link-drop resume, per-edge queue lowering, graph/plan transport,
+coordinator failover, regional faulting, wider in-flight windows, distributed
+clocks and production PKI remain deferred.

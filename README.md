@@ -4,12 +4,12 @@ A Rust-native runtime for distributed, time-aware, heterogeneous dataflow:
 show control, installations, audio, video, device orchestration. The design and
 the language are drafted in `docs/`.
 
-This repository is at **milestone 2 of `docs/DESIGN.md` §18**, with milestone 3
-in progress. The local layer is complete: graph IR, validation, a typed Rust
-builder, a manual operator registry, a logical-time executor, and recorded-cause
-replay. It demonstrates the diamond consistency case, delayed feedback,
-scheduled actions under virtual time, and a run replayed to the same tags,
-commits, effects and diagnostics.
+This repository is at **milestone 3 of `docs/DESIGN.md` §18**: the local layer
+and a two-node distributed control profile are implemented. The local layer is
+graph IR, validation, a typed Rust builder, a manual operator registry, a
+logical-time executor, and recorded-cause replay. It demonstrates the diamond
+consistency case, delayed feedback, scheduled actions under virtual time, and a
+run replayed to the same tags, commits, effects and diagnostics.
 
 Milestone 3.1 adds `fugue-dist`: a validated graph is split by explicit
 placement into one plan per node, every cross-node edge is recorded on both
@@ -19,8 +19,9 @@ deterministic memory link, and the coordinator/node two-phase transaction.
 Milestone 3.4 adds the latest-edge cache and tag-boundary resampling. Milestone
 3.5 adds the virtual clock, tag deadlines, fault injection and bounded transport
 queues. Milestone 3.6 adds the authenticated QUIC carrier, mutual TLS, the
-plan-revision handshake and a real two-process diamond (parent coordinator +
-node A, child node B). Link-drop resend/resume is the remaining transport gap.
+plan-revision handshake and a real two-process diamond. Milestone 3.7 adds
+`docs/DISTRIBUTED.md` and replayable `SimTrace` scenarios. Link-drop
+resend/resume and per-edge queue lowering remain the transport gaps.
 
 ## Layout
 
@@ -32,7 +33,8 @@ crates/fugue-dist      planner, wire, memory fault matrix, coordinator/node, QUI
 docs/LANGUAGE_SPEC.md  language draft (0.3)
 docs/DESIGN.md         technical design draft (0.3)
 docs/SEMANTICS.md      executor semantics: the decisions the drafts leave open
-docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.6 boundary
+docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.7 boundary
+docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 ```
 
 Dependency direction is one way: `fugue-ir` ← `fugue-sdk` ← `fugue-runtime`,
@@ -43,9 +45,10 @@ shipped to a node that has no SDK code at all; operators are resolved by
 ## Try it
 
 ```sh
-cargo test          # 65 integration tests and 2 doctests: conformance, validation,
+cargo test          # 68 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
-                    # distributed control, latest edges, failure injection, QUIC
+                    # distributed control, latest edges, failure injection, QUIC,
+                    # scenario replay
 cargo run -p ...    # nothing to run yet: no CLI until milestone 6
 ```
 
@@ -75,7 +78,8 @@ tag-boundary sampling. `crates/fugue-dist/tests/failure.rs` covers deadlines,
 duplication, delay, drop, partition/heal, early progress, queue bounds and
 wrong epochs. `crates/fugue-dist/tests/two_process.rs` runs the same diamond
 across a parent coordinator + node A and a child node B over mutually
-authenticated QUIC.
+authenticated QUIC. `crates/fugue-dist/tests/replay.rs` replays two-node
+scenarios over the memory link and compares both histories.
 
 ## What is deliberately absent
 
@@ -86,4 +90,9 @@ the drafts turned up, how LANGUAGE_SPEC 0.3 resolved each, and how that was
 checked; the spec's own §13 lists what stays open. §12 defines what a trace
 records, why replay uses the applied tag rather than re-scheduling inputs, and
 what a trace deliberately does not capture.
+
+`docs/DISTRIBUTED.md` §10 lists the distributed deferrals: QUIC link-drop
+resume, per-edge queue lowering, graph/plan transport, coordinator failover,
+regional faulting, pipelines wider than one tag, distributed clocks, latest
+datagrams, remote effects and production PKI.
 
