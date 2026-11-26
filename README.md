@@ -4,12 +4,12 @@ A Rust-native runtime for distributed, time-aware, heterogeneous dataflow:
 show control, installations, audio, video, device orchestration. The design and
 the language are drafted in `docs/`.
 
-This repository is at **milestone 3 of `docs/DESIGN.md` §18**: the local layer
-and a two-node distributed control profile are implemented. The local layer is
-graph IR, validation, a typed Rust builder, a manual operator registry, a
-logical-time executor, and recorded-cause replay. It demonstrates the diamond
-consistency case, delayed feedback, scheduled actions under virtual time, and a
-run replayed to the same tags, commits, effects and diagnostics.
+This repository is at **milestone 4 of `docs/DESIGN.md` §18, in progress**: the
+local layer and a two-node distributed control profile are implemented. The
+local layer is graph IR, validation, a typed Rust builder, a manual operator
+registry, a logical-time executor, and recorded-cause replay. It demonstrates
+the diamond consistency case, delayed feedback, scheduled actions under virtual
+time, and a run replayed to the same tags, commits, effects and diagnostics.
 
 Milestone 3.1 adds `fugue-dist`: a validated graph is split by explicit
 placement into one plan per node, every cross-node edge is recorded on both
@@ -23,32 +23,39 @@ plan-revision handshake and a real two-process diamond. Milestone 3.7 adds
 `docs/DISTRIBUTED.md` and replayable `SimTrace` scenarios. Link-drop
 resend/resume and per-edge queue lowering remain the transport gaps.
 
+Milestone 4.1 adds the allocation-free audio-processor contract to `fugue-sdk`.
+Milestone 4.2 adds `fugue-media` with a BLAKE3 content-addressed asset store:
+atomic writes, verified reads, corruption eviction, pinning, quotas and JSON
+manifests. The decoder, DSP pipeline and control adapters follow.
+
 ## Layout
 
 ```
 crates/fugue-ir        canonical graph IR, tags, wire values, validation
-crates/fugue-sdk       operator contracts, registry, typed graph builder
+crates/fugue-sdk       operator contracts, audio-processor contract, registry, typed graph builder
 crates/fugue-runtime   local executor: tags, staging, clocks, effects, replay, resumable tags
 crates/fugue-dist      planner, wire, memory fault matrix, coordinator/node, QUIC/mTLS host
+crates/fugue-media     BLAKE3 asset store and manifests; decoder, DSP and backends to follow
 docs/LANGUAGE_SPEC.md  language draft (0.3)
 docs/DESIGN.md         technical design draft (0.3)
 docs/SEMANTICS.md      executor semantics: the decisions the drafts leave open
 docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.7 boundary
+docs/MILESTONE_4.md    asset, audio, OSC and sACN plan and 4.1–4.2 status
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 ```
 
 Dependency direction is one way: `fugue-ir` ← `fugue-sdk` ← `fugue-runtime`,
-and `fugue-ir` ← `fugue-dist`. The IR is data, so a graph authored here can be
-shipped to a node that has no SDK code at all; operators are resolved by
-`(kind, version)` at deployment.
+`fugue-ir` ← `fugue-dist`, and `fugue-ir` ← `fugue-sdk` ← `fugue-media`. The IR
+is data, so a graph authored here can be shipped to a node that has no SDK code
+at all; operators are resolved by `(kind, version)` at deployment.
 
 ## Try it
 
 ```sh
-cargo test          # 68 integration tests and 2 doctests: conformance, validation,
+cargo test          # 82 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
-                    # scenario replay
+                    # scenario replay, audio contracts and the asset store
 cargo run -p ...    # nothing to run yet: no CLI until milestone 6
 ```
 
@@ -70,6 +77,11 @@ two cross-node edges and a synthetic local source on each receiving side.
 `crates/fugue-runtime/tests/resumable.rs` shows the distributed tag lifecycle:
 mark a source as remote, begin a tag, watch a downstream operator stay blocked,
 deliver a value or no-change marker, then commit or abort.
+
+`crates/fugue-sdk/tests/audio_no_alloc.rs` arms a counting allocator around a
+prepared block and proves the audio-processor contract does not allocate.
+`crates/fugue-media/tests/assets.rs` covers content identity, atomic put/get,
+corruption eviction, pinning, quotas and manifest round-trips.
 
 `crates/fugue-dist/tests/distributed.rs` runs the A/B diamond through the
 in-process coordinator and memory link, including a node fault and stale

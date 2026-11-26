@@ -14,11 +14,15 @@
 //! graph can be authored, validated and shipped to another node without this
 //! crate's code being present there.
 
+pub mod audio;
 pub mod builder;
 pub mod registry;
 pub mod traits;
 pub mod wire;
 
+pub use audio::{
+    AudioConfig, AudioContext, AudioPrepareError, AudioProcessor, AudioView, AudioViewMut,
+};
 pub use builder::{BuildError, GraphBuilder, Instance, Signal, Sink};
 pub use registry::{OperatorDescriptor, Registry, RegistryError};
 pub use traits::{

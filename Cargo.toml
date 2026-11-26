@@ -13,3 +13,4 @@ fugue-ir = { path = "crates/fugue-ir" }
 fugue-sdk = { path = "crates/fugue-sdk" }
 fugue-runtime = { path = "crates/fugue-runtime" }
 fugue-dist = { path = "crates/fugue-dist" }
+fugue-media = { path = "crates/fugue-media" }
