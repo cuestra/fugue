@@ -1,13 +1,15 @@
 # Milestone 4 — Assets, audio and control adapters
 
-**Status:** in progress. Steps 4.1 (SDK audio contract), 4.2 (asset store) and
-4.3 (Symphonia decoder and offline engine) are implemented; 4.4–4.8 are
-planned. The exit tests are `crates/fugue-sdk/tests/audio.rs`,
+**Status:** in progress. Steps 4.1 (SDK audio contract), 4.2 (asset store), 4.3
+(Symphonia decoder and offline engine) and 4.4 (CPAL adapter) are implemented;
+4.5–4.8 are planned. The exit tests are `crates/fugue-sdk/tests/audio.rs`,
 `crates/fugue-sdk/tests/audio_no_alloc.rs`,
-`crates/fugue-media/tests/assets.rs` and
-`crates/fugue-media/tests/audio.rs`. **Target:** DESIGN.md §18.4 — "Asset
-cache, audio player, gain/mix/RMS and OSC/sACN adapters. Demonstrate local audio
-with remote lighting."
+`crates/fugue-media/tests/assets.rs`,
+`crates/fugue-media/tests/audio.rs`,
+`crates/fugue-media/tests/device.rs` and
+`crates/fugue-media/tests/device_no_alloc.rs`. **Target:** DESIGN.md §18.4 —
+"Asset cache, audio player, gain/mix/RMS and OSC/sACN adapters. Demonstrate
+local audio with remote lighting."
 
 **Decisions taken:** WAV plus Symphonia formats, an offline deterministic audio
 backend with an optional CPAL device adapter, and a two-process QUIC demo (parent
@@ -180,6 +182,24 @@ atomics. It never allocates, locks, blocks, logs or fetches assets. Underruns,
 callback max/p99 duration and sample position are exported. No CI test requires a
 device; the adapter is exercised manually on a documented machine.
 
+4.4 implements the device-independent `DeviceRenderer` plus a CPAL 0.18 output
+adapter behind the non-default `cpal-backend` feature. The renderer owns an
+`Arc<DecodedAudio>`, writes interleaved samples through a caller-supplied
+conversion and reports position, underrun frames and completion. `CpalOutput`
+rejects a device sample rate different from the source (no resampling) and a
+device with fewer channels (no downmix); extra device channels stay silent. The
+callback counts frames, underruns, stream errors, callback max and a 128-entry
+p99 ring through atomics.
+
+Manual check on a machine with an output device and ALSA development headers:
+
+```sh
+cargo run -p fugue-media --example cpal_play --features cpal-backend -- path/to/file.wav
+```
+
+`crates/fugue-media/tests/device_no_alloc.rs` proves the callback core does not
+allocate; it does not open a device.
+
 ## 5. Control/media bridge
 
 * The audio node exposes a host input `rms` (or a named media signal) to the
@@ -273,7 +293,7 @@ Each step is independently testable.
 | 4.1 `fugue-sdk` audio traits | `AudioProcessor`, `AudioConfig`, `AudioContext`, borrowed views — **done** | A test processor compiles and processes a block without allocation |
 | 4.2 `fugue-media` asset store | BLAKE3 ids, atomic put/get, verify, pin, persisted quota, manifest — **done** | Identical bytes reuse one object; corruption is detected; pinned objects survive eviction |
 | 4.3 Decoder and offline engine | Symphonia probe/decode, decoded source, gain, mixer, RMS, WAV output — **done** | A generated sine decodes; gain and RMS match analytic values; output buffer is non-silent |
-| 4.4 CPAL adapter | Feature-gated callback, preallocated buffers, counters | Manual device run reports sample position, callback max and underruns; no allocation in callback (source review) |
+| 4.4 CPAL adapter | Feature-gated callback, preallocated buffers, counters — **done** | Manual device run reports sample position, callback max and underruns; no allocation in callback (source review) |
 | 4.5 OSC | Codec + UDP send/listen | Message/bundle round-trip; malformed/oversized dropped; `/play` and `/gain` reach the engine |
 | 4.6 sACN | Codec + UDP send/receive | Packet round-trip; universe/channel/priority/sequence validated; malformed rejected |
 | 4.7 Two-process demo | Audio/lighting fixture, host effect draining, child mode, QUIC run | Parent audio is non-silent; child sACN intensity tracks RMS; no fault; clean shutdown |

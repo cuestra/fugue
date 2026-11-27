@@ -6,7 +6,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = []
+cpal-backend = ["dep:cpal"]
+
 [dependencies]
+cpal = { version = "0.18.2", optional = true }
 blake3 = { version = "1.8", default-features = false, features = ["std", "pure"] }
 fugue-sdk = { workspace = true }
 serde = { version = "1", features = ["derive"] }

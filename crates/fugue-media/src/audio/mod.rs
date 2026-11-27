@@ -8,14 +8,21 @@
 
 mod buffer;
 mod decode;
+mod device;
 mod dsp;
 mod offline;
 mod wav;
 
+#[cfg(feature = "cpal-backend")]
+mod cpal_backend;
+
 use std::fmt;
 
 pub use buffer::{AudioBuffer, AudioFormat, DecodedAudio};
+#[cfg(feature = "cpal-backend")]
+pub use cpal_backend::{CpalOutput, CpalStats};
 pub use decode::{DecodeLimits, decode_asset, decode_bytes, decode_file};
+pub use device::{DeviceRenderer, RenderReport};
 pub use dsp::{DecodedSource, Gain, MAX_GAIN, MixPolicy, Mixer, RmsMeter, RmsReading};
 pub use offline::{BlockStats, OfflineRender, OfflineRenderConfig, render_offline};
 pub use wav::{encode_wav, write_wav};

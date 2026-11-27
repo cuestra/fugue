@@ -28,7 +28,10 @@ Milestone 4.2 adds `fugue-media` with a BLAKE3 content-addressed asset store:
 atomic writes, verified reads, corruption eviction, pinning, quotas and JSON
 manifests. Milestone 4.3 adds Symphonia probing/decoding, planar audio buffers,
 a play/stop source, gain, a fixed-input mixer, an RMS window, a deterministic
-offline renderer and a 16-bit WAV writer. The control adapters follow.
+offline renderer and a 16-bit WAV writer. Milestone 4.4 adds the
+feature-gated CPAL output adapter: a callback-safe device renderer, atomic
+position/underrun/timing counters and a manual playback example. The control
+adapters follow.
 
 ## Layout
 
@@ -37,12 +40,12 @@ crates/fugue-ir        canonical graph IR, tags, wire values, validation
 crates/fugue-sdk       operator contracts, audio-processor contract, registry, typed graph builder
 crates/fugue-runtime   local executor: tags, staging, clocks, effects, replay, resumable tags
 crates/fugue-dist      planner, wire, memory fault matrix, coordinator/node, QUIC/mTLS host
-crates/fugue-media     BLAKE3 asset store, Symphonia decoder, DSP and offline renderer; adapters to follow
+crates/fugue-media     BLAKE3 asset store, Symphonia decoder, DSP, offline and optional CPAL output
 docs/LANGUAGE_SPEC.md  language draft (0.3)
 docs/DESIGN.md         technical design draft (0.3)
 docs/SEMANTICS.md      executor semantics: the decisions the drafts leave open
 docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.7 boundary
-docs/MILESTONE_4.md    asset, audio, OSC and sACN plan and 4.1–4.3 status
+docs/MILESTONE_4.md    asset, audio, OSC and sACN plan and 4.1–4.4 status
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 ```
 
@@ -54,10 +57,11 @@ at all; operators are resolved by `(kind, version)` at deployment.
 ## Try it
 
 ```sh
-cargo test          # 93 integration tests and 2 doctests: conformance, validation,
+cargo test          # 99 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
-                    # scenario replay, audio contracts, assets, decoding and DSP
+                    # scenario replay, audio contracts, assets, decoding, DSP and
+                    # the device-callback core
 cargo run -p ...    # nothing to run yet: no CLI until milestone 6
 ```
 
@@ -86,7 +90,10 @@ prepared block and proves the audio-processor contract does not allocate.
 corruption eviction, pinning, quotas and manifest round-trips.
 `crates/fugue-media/tests/audio.rs` generates a WAV sine, decodes it through
 Symphonia, checks analytic gain/RMS/peak, exercises the mixer and RMS window,
-and round-trips the rendered WAV.
+and round-trips the rendered WAV. `crates/fugue-media/tests/device.rs` covers
+the callback core; `device_no_alloc.rs` proves that core does not allocate.
+For a manual CPAL run (feature `cpal-backend`, real output device):
+`cargo run -p fugue-media --example cpal_play --features cpal-backend -- FILE.wav`.
 
 `crates/fugue-dist/tests/distributed.rs` runs the A/B diamond through the
 in-process coordinator and memory link, including a node fault and stale
