@@ -33,7 +33,9 @@ feature-gated CPAL output adapter: a callback-safe device renderer, atomic
 position/underrun/timing counters and a manual playback example. Milestone 4.5
 adds `fugue-io`: a dependency-free OSC 1.0 codec, exact address matching,
 nested bundles, and bounded UDP listener/sender adapters; a loopback test drives
-the audio engine. The sACN adapter and two-process demo follow.
+the audio engine. Milestone 4.6 adds the sACN/E1.31 data packet, level effects,
+unicast sender/receiver and strict layer validation. The two-process demo and
+media docs follow.
 
 ## Layout
 
@@ -43,12 +45,12 @@ crates/fugue-sdk       operator contracts, audio-processor contract, registry, t
 crates/fugue-runtime   local executor: tags, staging, clocks, effects, replay, resumable tags
 crates/fugue-dist      planner, wire, memory fault matrix, coordinator/node, QUIC/mTLS host
 crates/fugue-media     BLAKE3 asset store, Symphonia decoder, DSP, offline and optional CPAL output
-crates/fugue-io        dependency-free OSC codec and bounded UDP listener/sender
+crates/fugue-io        dependency-free OSC and sACN/E1.31 codecs and UDP adapters
 docs/LANGUAGE_SPEC.md  language draft (0.3)
 docs/DESIGN.md         technical design draft (0.3)
 docs/SEMANTICS.md      executor semantics: the decisions the drafts leave open
 docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.7 boundary
-docs/MILESTONE_4.md    asset, audio, OSC and sACN plan and 4.1–4.5 status
+docs/MILESTONE_4.md    asset, audio, OSC and sACN plan and 4.1–4.6 status
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 ```
 
@@ -62,11 +64,11 @@ can be shipped to a node that has no SDK code at all; operators are resolved by
 ## Try it
 
 ```sh
-cargo test          # 111 integration tests and 2 doctests: conformance, validation,
+cargo test          # 119 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
                     # scenario replay, audio contracts, assets, decoding, DSP,
-                    # the device callback, OSC codec and UDP loopback
+                    # the device callback, OSC/sACN codecs and UDP loopback
 cargo run -p ...    # nothing to run yet: no CLI until milestone 6
 ```
 
@@ -103,7 +105,9 @@ For a manual CPAL run (feature `cpal-backend`, real output device):
 and nested bundles; `osc_udp.rs` exercises loopback, malformed and oversized
 datagrams and shutdown. `crates/fugue-media/tests/osc_control.rs` sends
 `/audio/play`, `/audio/gain` and `/audio/stop` over UDP and checks the audio
-engine state.
+engine state. `crates/fugue-io/tests/sacn_codec.rs` validates the E1.31 layers
+and fields; `sacn_udp.rs` exercises unicast packets, level/sequence effects,
+timeouts, malformed and oversized datagrams.
 
 `crates/fugue-dist/tests/distributed.rs` runs the A/B diamond through the
 in-process coordinator and memory link, including a node fault and stale

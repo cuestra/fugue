@@ -1,8 +1,8 @@
 # Milestone 4 — Assets, audio and control adapters
 
 **Status:** in progress. Steps 4.1 (SDK audio contract), 4.2 (asset store), 4.3
-(Symphonia decoder and offline engine), 4.4 (CPAL adapter) and 4.5 (OSC) are
-implemented; 4.6–4.8 are planned. The exit tests are
+(Symphonia decoder and offline engine), 4.4 (CPAL adapter), 4.5 (OSC) and 4.6
+(sACN) are implemented; 4.7–4.8 are planned. The exit tests are
 `crates/fugue-sdk/tests/audio.rs`,
 `crates/fugue-sdk/tests/audio_no_alloc.rs`,
 `crates/fugue-media/tests/assets.rs`,
@@ -10,8 +10,10 @@ implemented; 4.6–4.8 are planned. The exit tests are
 `crates/fugue-media/tests/device.rs`,
 `crates/fugue-media/tests/device_no_alloc.rs`,
 `crates/fugue-media/tests/osc_control.rs`,
-`crates/fugue-io/tests/osc_codec.rs` and
-`crates/fugue-io/tests/osc_udp.rs`. **Target:** DESIGN.md §18.4 — "Asset cache,
+`crates/fugue-io/tests/osc_codec.rs`,
+`crates/fugue-io/tests/osc_udp.rs`,
+`crates/fugue-io/tests/sacn_codec.rs` and
+`crates/fugue-io/tests/sacn_udp.rs`. **Target:** DESIGN.md §18.4 — "Asset cache,
 audio player, gain/mix/RMS and OSC/sACN adapters. Demonstrate local audio with
 remote lighting."
 
@@ -264,6 +266,15 @@ The lighting node's effect carries universe, channel, level and priority. The
 receiver test decodes packets and asserts that the level tracks the RMS signal
 with the expected block/window delay.
 
+4.6 implements `SacnPacket` and the root/framing/DMP encoder and decoder for the
+fixed 638-byte data packet: CID, source name, priority, sync address, sequence,
+options, universe, start code zero and 512 slots. It validates layer lengths,
+vectors, universe (1–63999), priority (0–200), source-name bounds, DMP count and
+reserved option bits. `SacnSender` sends packets or single-channel `SacnLevel`
+effects with an automatic sequence; `SacnReceiver` decodes unicast datagrams and
+maps receive timeouts explicitly. Multicast group membership remains deferred;
+the sender can still address a multicast destination.
+
 ## 8. Two-process audio/lighting demo
 
 The parent process is the coordinator plus audio node A; the child is lighting
@@ -313,7 +324,7 @@ Each step is independently testable.
 | 4.3 Decoder and offline engine | Symphonia probe/decode, decoded source, gain, mixer, RMS, WAV output — **done** | A generated sine decodes; gain and RMS match analytic values; output buffer is non-silent |
 | 4.4 CPAL adapter | Feature-gated callback, preallocated buffers, counters — **done** | Manual device run reports sample position, callback max and underruns; no allocation in callback (source review) |
 | 4.5 OSC | Codec + UDP send/listen — **done** | Message/bundle round-trip; malformed/oversized dropped; `/play` and `/gain` reach the engine |
-| 4.6 sACN | Codec + UDP send/receive | Packet round-trip; universe/channel/priority/sequence validated; malformed rejected |
+| 4.6 sACN | Codec + UDP send/receive — **done** | Packet round-trip; universe/channel/priority/sequence validated; malformed rejected |
 | 4.7 Two-process demo | Audio/lighting fixture, host effect draining, child mode, QUIC run | Parent audio is non-silent; child sACN intensity tracks RMS; no fault; clean shutdown |
 | 4.8 Docs | `docs/MEDIA.md`, README, MILESTONE_4 status | Reader can reproduce the demo and knows every deferred item |
 
