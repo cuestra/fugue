@@ -7,12 +7,13 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+fugue-clock = { workspace = true }
 fugue-dist = { workspace = true }
 fugue-io = { workspace = true }
 fugue-ir = { workspace = true }
+fugue-media = { workspace = true }
 fugue-sdk = { workspace = true }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "process", "time"] }
 
 [dev-dependencies]
-fugue-media = { workspace = true }
 rcgen = "0.14"

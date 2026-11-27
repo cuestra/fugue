@@ -6,3 +6,4 @@
 //! received lighting levels.
 
 pub mod fixture;
+pub mod scheduled;

@@ -373,6 +373,7 @@ dependencies = [
 name = "fugue-demo"
 version = "0.1.0"
 dependencies = [
+ "fugue-clock",
  "fugue-dist",
  "fugue-io",
  "fugue-ir",
