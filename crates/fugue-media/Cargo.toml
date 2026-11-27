@@ -14,6 +14,7 @@ cpal-backend = ["dep:cpal"]
 cpal = { version = "0.18.2", optional = true }
 blake3 = { version = "1.8", default-features = false, features = ["std", "pure"] }
 fugue-sdk = { workspace = true }
+fugue-clock = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 symphonia = { version = "0.5.5", default-features = false, features = [

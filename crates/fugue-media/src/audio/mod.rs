@@ -11,6 +11,7 @@ mod decode;
 mod device;
 mod dsp;
 mod offline;
+mod player;
 mod wav;
 
 #[cfg(feature = "cpal-backend")]
@@ -25,6 +26,7 @@ pub use decode::{DecodeLimits, decode_asset, decode_bytes, decode_file};
 pub use device::{DeviceRenderer, RenderReport};
 pub use dsp::{DecodedSource, Gain, MAX_GAIN, MixPolicy, Mixer, RmsMeter, RmsReading};
 pub use offline::{BlockStats, OfflineRender, OfflineRenderConfig, render_offline};
+pub use player::{AudioPlayer, PlayerError, PlayerState, ScheduledStart, StartReport};
 pub use wav::{encode_wav, write_wav};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
