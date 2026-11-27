@@ -350,7 +350,7 @@ fn a_consistent_remote_edge_needs_a_safe_bounded_queue_and_a_timeout() {
 }
 
 #[test]
-fn a_clock_triggered_operator_cannot_be_distributed_yet() {
+fn a_clock_triggered_operator_can_be_distributed() {
     let registry = registry();
     let mut builder = GraphBuilder::new("clocks", &registry);
     builder.declare_node("A").unwrap();
@@ -376,15 +376,14 @@ fn a_clock_triggered_operator_cannot_be_distributed_yet() {
         trigger: Trigger::OnClock(ClockId::new("beat")),
     };
 
-    let error = plan(&graph).expect_err("distributed clocks are not implemented");
-    assert!(error.report.has_code("E_DISTRIBUTED_CLOCK"), "{error}");
-    assert!(error.report.errors().any(|diagnostic| {
-        diagnostic.code == "E_DISTRIBUTED_CLOCK"
-            && diagnostic
-                .operator
-                .as_ref()
-                .is_some_and(|id| id.as_str() == "f")
-    }));
+    let deployment = plan(&graph).expect("local clock triggers are distributable");
+    let b = deployment.node("B").expect("node B");
+    assert!(
+        b.graph
+            .operators
+            .iter()
+            .any(|operator| operator.id.as_str() == "f")
+    );
 }
 
 #[test]

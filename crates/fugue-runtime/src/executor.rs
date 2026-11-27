@@ -1244,17 +1244,28 @@ impl Executor {
         if !self.started {
             return Err(ExecError::NotStarted);
         }
+        let start = self.current_instant();
+        let target = start.saturating_add(delta.as_nanos());
+        self.advance_to(target)
+    }
+
+    /// Advance to an absolute logical instant, firing every clock tick and
+    /// scheduled input in `(now, target]`. Absolute time is the bridge a host
+    /// clock driver uses after mapping a show deadline to a local instant.
+    pub fn advance_to(&mut self, target: i64) -> Result<(), ExecError> {
+        if !self.started {
+            return Err(ExecError::NotStarted);
+        }
         if let Some(pending) = self.pending {
             return Err(ExecError::PendingTag { tag: pending.tag });
         }
         let start = self.current_instant();
-        if delta.as_nanos() < 0 {
+        if target < start {
             return Err(ExecError::ClockRegression {
                 from: start,
-                to: start + delta.as_nanos(),
+                to: target,
             });
         }
-        let target = start + delta.as_nanos();
 
         // Everything landing in this window, grouped by instant. Ticks and
         // scheduled inputs at the same instant are separate causes and so take
@@ -1304,6 +1315,25 @@ impl Executor {
             self.microsteps_used = 0;
         }
         Ok(())
+    }
+
+    /// The first periodic clock instant strictly after the current instant.
+    /// A host clock driver maps this show instant to a local deadline and then
+    /// calls [`Executor::advance_to`].
+    pub fn next_clock_deadline_ns(&self) -> Option<i64> {
+        let now = self.current_instant();
+        self.graph
+            .clocks
+            .iter()
+            .filter_map(|clock| clock.period)
+            .filter_map(|period| {
+                let period_ns = period.as_nanos();
+                if period_ns <= 0 {
+                    return None;
+                }
+                Some((now.div_euclid(period_ns) + 1).saturating_mul(period_ns))
+            })
+            .min()
     }
 
     /// Run every cause landing on one logical instant, one microstep each, in

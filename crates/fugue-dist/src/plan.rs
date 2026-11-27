@@ -18,7 +18,6 @@
 //! | `E_UNPLACED_OPERATOR` | Multi-node graph with an operator that has no placement |
 //! | `E_CROSS_NODE_DELAY` | Delayed edge between two nodes; cross-node delay is not implemented |
 //! | `E_CROSS_NODE_CLOCK` | Clocked edge between two nodes; there is no distributed clock mapping |
-//! | `E_DISTRIBUTED_CLOCK` | Clock-triggered operator in a multi-node graph |
 //! | `E_CONSISTENT_EDGE_NO_TIMEOUT` | Consistent remote edge without a positive deadline |
 //! | `E_UNSAFE_CONSISTENT_QUEUE` | Consistent remote edge whose queue would drop versions |
 //! | `E_INVALID_QUEUE_DEPTH` | Consistent remote edge with a zero-depth queue |
@@ -30,7 +29,7 @@ use std::fmt;
 
 use fugue_ir::{
     Consistency, Diagnostic, Edge, EdgeId, Endpoint, ExecutionClass, Graph, NodeName, OperatorId,
-    OperatorInstance, OverflowPolicy, ParamMap, PortSchema, QueuePolicy, Trigger, ValidationReport,
+    OperatorInstance, OverflowPolicy, ParamMap, PortSchema, QueuePolicy, ValidationReport,
     validate,
 };
 
@@ -222,29 +221,6 @@ pub fn plan(graph: &Graph) -> Result<DeploymentPlan, PlanError> {
                 )
                 .at_operator(&operator.id),
             ),
-        }
-    }
-
-    if multi_node {
-        for operator in &graph.operators {
-            if matches!(
-                &operator.execution,
-                ExecutionClass::Stateful {
-                    trigger: Trigger::OnClock(_)
-                }
-            ) {
-                report.push(
-                    Diagnostic::error(
-                        "E_DISTRIBUTED_CLOCK",
-                        format!(
-                            "operator `{}` is clock-triggered in a multi-node graph; distributed \
-                             clocks arrive in milestone 5",
-                            operator.id
-                        ),
-                    )
-                    .at_operator(&operator.id),
-                );
-            }
         }
     }
 

@@ -150,6 +150,42 @@ fn delayed_self_edge_advances_once_per_tick() {
 }
 
 #[test]
+fn absolute_advance_uses_the_same_tick_boundaries() {
+    let registry = registry("beat");
+    let mut builder = GraphBuilder::new("absolute-time", &registry);
+    builder
+        .declare_clock("beat", "monotonic", Some(Duration::from_secs(1)))
+        .unwrap();
+    let counter = builder
+        .instantiate(
+            "count",
+            "test.counter",
+            ParamMap::new().with("step", 1.0).with("initial", 0.0),
+        )
+        .unwrap();
+    let out = builder.signal::<f64>(&counter, "out").unwrap();
+    let prev = builder.sink::<f64>(&counter, "prev").unwrap();
+    builder
+        .connect_delayed(&out, &prev, Duration::from_secs(1))
+        .unwrap();
+    builder.export(&out).unwrap();
+    let graph = builder.build().unwrap();
+
+    let mut exec = Executor::new(graph, &registry).unwrap();
+    exec.start().unwrap();
+    assert_eq!(exec.next_clock_deadline_ns(), Some(1_000_000_000));
+
+    exec.advance_to(2_000_000_000).unwrap();
+    assert_eq!(exec.current_instant(), 2_000_000_000);
+    assert_eq!(exec.commits().len(), 3);
+    assert_eq!(exec.next_clock_deadline_ns(), Some(3_000_000_000));
+
+    exec.advance_to(2_000_000_000).unwrap();
+    assert_eq!(exec.commits().len(), 3);
+    assert!(exec.advance_to(1_999_999_999).is_err());
+}
+
+#[test]
 fn clock_does_not_advance_without_advance_by() {
     let registry = registry("beat");
     let mut builder = GraphBuilder::new("feedback", &registry);
