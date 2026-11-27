@@ -4,12 +4,13 @@ A Rust-native runtime for distributed, time-aware, heterogeneous dataflow:
 show control, installations, audio, video, device orchestration. The design and
 the language are drafted in `docs/`.
 
-This repository is at **milestone 4 of `docs/DESIGN.md` §18, in progress**: the
-local layer and a two-node distributed control profile are implemented. The
-local layer is graph IR, validation, a typed Rust builder, a manual operator
-registry, a logical-time executor, and recorded-cause replay. It demonstrates
-the diamond consistency case, delayed feedback, scheduled actions under virtual
-time, and a run replayed to the same tags, commits, effects and diagnostics.
+This repository has **milestones 1–4 of `docs/DESIGN.md` §18 complete**: the
+local layer, a two-node distributed control profile, and the media vertical
+slice. The local layer is graph IR, validation, a typed Rust builder, a manual
+operator registry, a logical-time executor, and recorded-cause replay. It
+demonstrates the diamond consistency case, delayed feedback, scheduled actions
+under virtual time, and a run replayed to the same tags, commits, effects and
+diagnostics.
 
 Milestone 3.1 adds `fugue-dist`: a validated graph is split by explicit
 placement into one plan per node, every cross-node edge is recorded on both
@@ -37,7 +38,8 @@ the audio engine. Milestone 4.6 adds the sACN/E1.31 data packet, level effects,
 unicast sender/receiver and strict layer validation. Milestone 4.7 adds
 `fugue-demo`: a consistent RMS edge across two processes over QUIC, host effect
 draining, a child sACN sender and an integration test that combines the offline
-audio engine, OSC commands, sACN lighting and clean shutdown. Media docs remain.
+audio engine, OSC commands, sACN lighting and clean shutdown. `docs/MEDIA.md`
+records the implemented media profile, reproduction steps and every deferral.
 
 ## Layout
 
@@ -53,15 +55,16 @@ docs/LANGUAGE_SPEC.md  language draft (0.3)
 docs/DESIGN.md         technical design draft (0.3)
 docs/SEMANTICS.md      executor semantics: the decisions the drafts leave open
 docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.7 boundary
-docs/MILESTONE_4.md    asset, audio, OSC, sACN and demo plan and 4.1–4.7 status
+docs/MILESTONE_4.md    asset, audio, OSC, sACN and demo plan and 4.1–4.8 status
+docs/MEDIA.md          implemented media profile, reproduction and deferrals
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 ```
 
 Dependency direction is one way: `fugue-ir` ← `fugue-sdk` ← `fugue-runtime`,
 `fugue-ir` ← `fugue-dist`, and `fugue-ir` ← `fugue-sdk` ← `fugue-media`.
 `fugue-io` is a standalone protocol/transport crate; the audio/OSC bridge lives
-in the media integration test for now. `fugue-demo` combines all four crates for
-the two-process demo. The IR is data, so a graph authored here can be shipped to
+in the media and demo integration tests. `fugue-demo` combines all four crates
+for the two-process demo. The IR is data, so a graph authored here can be shipped to
 a node that has no SDK code at all; operators are resolved by
 `(kind, version)` at deployment.
 
@@ -142,4 +145,9 @@ what a trace deliberately does not capture.
 resume, per-edge queue lowering, graph/plan transport, coordinator failover,
 regional faulting, pipelines wider than one tag, distributed clocks, latest
 datagrams, remote effects and production PKI.
+
+`docs/MEDIA.md` §10 lists the media deferrals: dynamic audio graphs,
+sample-accurate automation, resampling/downmix/hot-plug, remote asset transfer,
+prepared/armed readiness, video, production devices, the remaining OSC subset,
+and sACN multicast/sync/discovery.
 

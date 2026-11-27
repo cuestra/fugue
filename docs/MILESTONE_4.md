@@ -1,9 +1,6 @@
 # Milestone 4 — Assets, audio and control adapters
 
-**Status:** in progress. Steps 4.1 (SDK audio contract), 4.2 (asset store), 4.3
-(Symphonia decoder and offline engine), 4.4 (CPAL adapter), 4.5 (OSC), 4.6
-(sACN) and 4.7 (two-process demo) are implemented; 4.8 docs remains. The exit
-tests are `crates/fugue-sdk/tests/audio.rs`,
+**Status:** 4.1–4.8 implemented; milestone 4 is complete. The exit tests are `crates/fugue-sdk/tests/audio.rs`,
 `crates/fugue-sdk/tests/audio_no_alloc.rs`,
 `crates/fugue-media/tests/assets.rs`,
 `crates/fugue-media/tests/audio.rs`,
@@ -336,7 +333,7 @@ Each step is independently testable.
 | 4.5 OSC | Codec + UDP send/listen — **done** | Message/bundle round-trip; malformed/oversized dropped; `/play` and `/gain` reach the engine |
 | 4.6 sACN | Codec + UDP send/receive — **done** | Packet round-trip; universe/channel/priority/sequence validated; malformed rejected |
 | 4.7 Two-process demo | Audio/lighting fixture, host effect draining, child mode, QUIC run — **done** | Parent audio is non-silent; child sACN intensity tracks RMS; no fault; clean shutdown |
-| 4.8 Docs | `docs/MEDIA.md`, README, MILESTONE_4 status | Reader can reproduce the demo and knows every deferred item |
+| 4.8 Docs | `docs/MEDIA.md`, README, MILESTONE_4 status — **done** | Reader can reproduce the demo and knows every deferred item |
 
 Steps 4.2/4.3 are the critical path; 4.5/4.6 can proceed in parallel. Start the
 two-process demo only after the offline engine and both codecs are green.
