@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use std::time::Duration as StdDuration;
 
 use fugue_ir::{Duration, NodeName, Value};
+use fugue_runtime::EffectRecord;
 use fugue_sdk::Registry;
 
 use crate::coordinator::Coordinator;
@@ -64,6 +65,12 @@ impl CoordinatorHost {
 
     pub fn node(&self) -> &NodeRuntime {
         &self.node
+    }
+
+    /// Drain effects from the local node. The remote node's effects belong to
+    /// its own host process.
+    pub fn take_effects(&mut self) -> Vec<EffectRecord> {
+        self.node.take_effects()
     }
 
     pub fn fault(&self) -> Option<&str> {
@@ -206,6 +213,16 @@ impl NodeHost {
     }
 
     pub async fn run(&mut self) -> Result<(), DistError> {
+        self.run_with_effects(|_| Ok(())).await
+    }
+
+    /// Run the node and invoke `on_effects` after each batch of envelopes has
+    /// been handled. Effects are drained from committed tags only; this is the
+    /// hook the sACN child uses to perform lighting effects.
+    pub async fn run_with_effects<F>(&mut self, mut on_effects: F) -> Result<(), DistError>
+    where
+        F: FnMut(&[EffectRecord]) -> Result<(), DistError>,
+    {
         while let Some(envelope) = self.peer.recv().await? {
             if envelope.from != PeerId::Node(self.remote_name.clone())
                 && envelope.from != PeerId::Coordinator
@@ -223,6 +240,10 @@ impl NodeHost {
                 } else {
                     self.peer.send(&envelope).await?;
                 }
+            }
+            let effects = self.node.take_effects();
+            if !effects.is_empty() {
+                on_effects(&effects)?;
             }
         }
         Ok(())

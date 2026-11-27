@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fugue_ir::{Consistency, EdgeId, Endpoint, Epoch, NodeName, Tag, Value};
-use fugue_runtime::{Executor, RemoteUpdate};
+use fugue_runtime::{EffectRecord, Executor, RemoteUpdate};
 use fugue_sdk::Registry;
 
 use crate::error::DistError;
@@ -128,6 +128,12 @@ impl NodeRuntime {
 
     pub fn executor(&self) -> &Executor {
         &self.executor
+    }
+
+    /// Drain effects queued by committed tags. The host owns them; an effect is
+    /// never observable before its tag commits.
+    pub fn take_effects(&mut self) -> Vec<EffectRecord> {
+        self.executor.take_effects()
     }
 
     pub fn pending_tag(&self) -> Option<Tag> {

@@ -34,8 +34,10 @@ position/underrun/timing counters and a manual playback example. Milestone 4.5
 adds `fugue-io`: a dependency-free OSC 1.0 codec, exact address matching,
 nested bundles, and bounded UDP listener/sender adapters; a loopback test drives
 the audio engine. Milestone 4.6 adds the sACN/E1.31 data packet, level effects,
-unicast sender/receiver and strict layer validation. The two-process demo and
-media docs follow.
+unicast sender/receiver and strict layer validation. Milestone 4.7 adds
+`fugue-demo`: a consistent RMS edge across two processes over QUIC, host effect
+draining, a child sACN sender and an integration test that combines the offline
+audio engine, OSC commands, sACN lighting and clean shutdown. Media docs remain.
 
 ## Layout
 
@@ -46,29 +48,32 @@ crates/fugue-runtime   local executor: tags, staging, clocks, effects, replay, r
 crates/fugue-dist      planner, wire, memory fault matrix, coordinator/node, QUIC/mTLS host
 crates/fugue-media     BLAKE3 asset store, Symphonia decoder, DSP, offline and optional CPAL output
 crates/fugue-io        dependency-free OSC and sACN/E1.31 codecs and UDP adapters
+crates/fugue-demo      two-process audio/lighting fixture, child binary and demo test
 docs/LANGUAGE_SPEC.md  language draft (0.3)
 docs/DESIGN.md         technical design draft (0.3)
 docs/SEMANTICS.md      executor semantics: the decisions the drafts leave open
 docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.7 boundary
-docs/MILESTONE_4.md    asset, audio, OSC and sACN plan and 4.1–4.6 status
+docs/MILESTONE_4.md    asset, audio, OSC, sACN and demo plan and 4.1–4.7 status
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 ```
 
 Dependency direction is one way: `fugue-ir` ← `fugue-sdk` ← `fugue-runtime`,
 `fugue-ir` ← `fugue-dist`, and `fugue-ir` ← `fugue-sdk` ← `fugue-media`.
 `fugue-io` is a standalone protocol/transport crate; the audio/OSC bridge lives
-in the media integration test for now. The IR is data, so a graph authored here
-can be shipped to a node that has no SDK code at all; operators are resolved by
+in the media integration test for now. `fugue-demo` combines all four crates for
+the two-process demo. The IR is data, so a graph authored here can be shipped to
+a node that has no SDK code at all; operators are resolved by
 `(kind, version)` at deployment.
 
 ## Try it
 
 ```sh
-cargo test          # 119 integration tests and 2 doctests: conformance, validation,
+cargo test          # 120 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
                     # scenario replay, audio contracts, assets, decoding, DSP,
-                    # the device callback, OSC/sACN codecs and UDP loopback
+                    # the device callback, OSC/sACN codecs, UDP loopback and the
+                    # two-process audio/lighting demo
 cargo run -p ...    # nothing to run yet: no CLI until milestone 6
 ```
 
@@ -108,6 +113,10 @@ datagrams and shutdown. `crates/fugue-media/tests/osc_control.rs` sends
 engine state. `crates/fugue-io/tests/sacn_codec.rs` validates the E1.31 layers
 and fields; `sacn_udp.rs` exercises unicast packets, level/sequence effects,
 timeouts, malformed and oversized datagrams.
+`crates/fugue-demo/tests/two_process_audio.rs` runs the full milestone-4 demo:
+a shared asset is decoded, OSC commands set play/gain, 20ms RMS windows cross a
+consistent QUIC edge, and the child’s sACN levels rise with gain before clean
+shutdown.
 
 `crates/fugue-dist/tests/distributed.rs` runs the A/B diamond through the
 in-process coordinator and memory link, including a node fault and stale

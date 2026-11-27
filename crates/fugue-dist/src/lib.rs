@@ -21,6 +21,7 @@ pub mod wire;
 
 pub use coordinator::Coordinator;
 pub use error::DistError;
+pub use fugue_runtime::EffectRecord;
 pub use host::{CoordinatorHost, NodeHost};
 pub use link::{Link, LinkError, MemoryLink, MemoryNetwork, Overflow};
 pub use node::{LatestEntry, LatestStatus, NodeRuntime};

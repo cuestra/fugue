@@ -1,9 +1,9 @@
 # Milestone 4 — Assets, audio and control adapters
 
 **Status:** in progress. Steps 4.1 (SDK audio contract), 4.2 (asset store), 4.3
-(Symphonia decoder and offline engine), 4.4 (CPAL adapter), 4.5 (OSC) and 4.6
-(sACN) are implemented; 4.7–4.8 are planned. The exit tests are
-`crates/fugue-sdk/tests/audio.rs`,
+(Symphonia decoder and offline engine), 4.4 (CPAL adapter), 4.5 (OSC), 4.6
+(sACN) and 4.7 (two-process demo) are implemented; 4.8 docs remains. The exit
+tests are `crates/fugue-sdk/tests/audio.rs`,
 `crates/fugue-sdk/tests/audio_no_alloc.rs`,
 `crates/fugue-media/tests/assets.rs`,
 `crates/fugue-media/tests/audio.rs`,
@@ -12,10 +12,11 @@
 `crates/fugue-media/tests/osc_control.rs`,
 `crates/fugue-io/tests/osc_codec.rs`,
 `crates/fugue-io/tests/osc_udp.rs`,
-`crates/fugue-io/tests/sacn_codec.rs` and
-`crates/fugue-io/tests/sacn_udp.rs`. **Target:** DESIGN.md §18.4 — "Asset cache,
-audio player, gain/mix/RMS and OSC/sACN adapters. Demonstrate local audio with
-remote lighting."
+`crates/fugue-io/tests/sacn_codec.rs`,
+`crates/fugue-io/tests/sacn_udp.rs` and
+`crates/fugue-demo/tests/two_process_audio.rs`. **Target:** DESIGN.md §18.4 —
+"Asset cache, audio player, gain/mix/RMS and OSC/sACN adapters. Demonstrate
+local audio with remote lighting."
 
 **Decisions taken:** WAV plus Symphonia formats, an offline deterministic audio
 backend with an optional CPAL device adapter, and a two-process QUIC demo (parent
@@ -65,15 +66,15 @@ executor. The control exchange is a bounded-rate RMS signal, not audio samples.
 | `fugue-sdk` | `AudioProcessor`, `AudioConfig`, `AudioContext`, borrowed `AudioView`/`AudioViewMut`; no media codecs |
 | `fugue-media` (new) | asset store, manifest, Symphonia decoder, decoded source/ring buffer, gain, mixer, RMS, offline and CPAL backends |
 | `fugue-io` (new) | OSC 1.0 messages/bundles, sACN/E1.31 packets, UDP listener/sender adapters |
-| `fugue-dist` | extends `NodeHost`/`NodeRuntime` with effect draining; audio/lighting fixture and child mode |
-| demo test | two-process audio/lighting test in `fugue-media/tests/` or a dedicated fixture crate |
+| `fugue-dist` | extends `NodeHost`/`NodeRuntime` with effect draining |
+| `fugue-demo` (new) | audio/lighting fixture, child binary and two-process integration test |
 
 Dependency direction:
 
 ```
 fugue-ir ← fugue-sdk ← fugue-media
 fugue-io (standalone OSC/sACN adapters)
-fugue-media + fugue-io + fugue-dist ← demo test
+fugue-media + fugue-io + fugue-dist ← fugue-demo
 ```
 
 `fugue-media` must not depend on `fugue-dist`; the control bridge is a host
@@ -313,6 +314,15 @@ Flow:
 The demo is an integration test/example, not a CLI. Graph/plan transport is still
 the shared fixture; asset transfer is the shared store.
 
+4.7 implements this as `fugue-demo`. The fixture puts `rms -> demo.clamp` on A
+and the `demo.sacn` effect operator on B, with a consistent 500ms remote edge.
+`NodeHost::run_with_effects` drains effects only after the node handles the
+commit and the child turns each effect into a `SacnLevel` UDP packet. The parent
+stores and decodes a generated WAV, uses a loopback OSC listener for
+`/audio/play` and `/audio/gain`, renders two offline passes at gain 0.5 and 1.0,
+submits each 20ms RMS window through `CoordinatorHost`, and asserts that the
+received sACN levels rise, no node faulted, and the child exits cleanly.
+
 ## 9. Work breakdown
 
 Each step is independently testable.
@@ -325,7 +335,7 @@ Each step is independently testable.
 | 4.4 CPAL adapter | Feature-gated callback, preallocated buffers, counters — **done** | Manual device run reports sample position, callback max and underruns; no allocation in callback (source review) |
 | 4.5 OSC | Codec + UDP send/listen — **done** | Message/bundle round-trip; malformed/oversized dropped; `/play` and `/gain` reach the engine |
 | 4.6 sACN | Codec + UDP send/receive — **done** | Packet round-trip; universe/channel/priority/sequence validated; malformed rejected |
-| 4.7 Two-process demo | Audio/lighting fixture, host effect draining, child mode, QUIC run | Parent audio is non-silent; child sACN intensity tracks RMS; no fault; clean shutdown |
+| 4.7 Two-process demo | Audio/lighting fixture, host effect draining, child mode, QUIC run — **done** | Parent audio is non-silent; child sACN intensity tracks RMS; no fault; clean shutdown |
 | 4.8 Docs | `docs/MEDIA.md`, README, MILESTONE_4 status | Reader can reproduce the demo and knows every deferred item |
 
 Steps 4.2/4.3 are the critical path; 4.5/4.6 can proceed in parallel. Start the

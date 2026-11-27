@@ -1,0 +1,18 @@
+[package]
+name = "fugue-demo"
+description = "Two-process audio/lighting fixture for Fugue milestone 4."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+fugue-dist = { workspace = true }
+fugue-io = { workspace = true }
+fugue-ir = { workspace = true }
+fugue-sdk = { workspace = true }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "process", "time"] }
+
+[dev-dependencies]
+fugue-media = { workspace = true }
+rcgen = "0.14"
