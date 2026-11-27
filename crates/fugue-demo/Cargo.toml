@@ -1,6 +1,6 @@
 [package]
 name = "fugue-demo"
-description = "Two-process audio/lighting fixture for Fugue milestone 4."
+description = "Two-process audio/lighting and scheduled-playback demos for Fugue."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

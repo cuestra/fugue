@@ -26,7 +26,7 @@ pub use fugue_runtime::EffectRecord;
 pub use host::{CoordinatorHost, NodeHost};
 pub use lifecycle::{
     ClockedLifecycle, DeploymentStartReport, LifecycleError, LifecycleHandler, LifecycleState,
-    LifecycleStateMachine, NoopLifecycle, StartReport, StartSchedule,
+    LifecycleStateMachine, NoopLifecycle, PartialStartReport, StartReport, StartSchedule,
 };
 pub use link::{Link, LinkError, MemoryLink, MemoryNetwork, Overflow};
 pub use node::{LatestEntry, LatestStatus, NodeRuntime};

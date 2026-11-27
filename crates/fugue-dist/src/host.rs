@@ -17,7 +17,7 @@ use crate::coordinator::Coordinator;
 use crate::error::DistError;
 use crate::lifecycle::{
     DeploymentStartReport, LifecycleHandler, LifecycleState, LifecycleStateMachine, NoopLifecycle,
-    StartReport,
+    PartialStartReport, StartReport,
 };
 use crate::node::NodeRuntime;
 use crate::plan::DeploymentPlan;
@@ -34,6 +34,7 @@ pub struct CoordinatorHost {
     lifecycle: LifecycleStateMachine,
     local_lifecycle: Box<dyn LifecycleHandler>,
     start_report: Option<DeploymentStartReport>,
+    partial_start_report: Option<PartialStartReport>,
     prepared_clock: Option<ClockReport>,
     armed_clock: Option<ClockReport>,
 }
@@ -69,6 +70,7 @@ impl CoordinatorHost {
             lifecycle: LifecycleStateMachine::new(fugue_ir::Epoch(0), plan.revision()),
             local_lifecycle: Box::new(NoopLifecycle::default()),
             start_report: None,
+            partial_start_report: None,
             prepared_clock: None,
             armed_clock: None,
         })
@@ -96,6 +98,10 @@ impl CoordinatorHost {
 
     pub fn start_report(&self) -> Option<&DeploymentStartReport> {
         self.start_report.as_ref()
+    }
+
+    pub fn partial_start_report(&self) -> Option<&PartialStartReport> {
+        self.partial_start_report.as_ref()
     }
 
     pub fn prepared_clock(&self) -> Option<ClockReport> {
@@ -197,9 +203,26 @@ impl CoordinatorHost {
             .start_due()
             .ok_or_else(|| DistError::Protocol("local start was not due".to_owned()))?;
 
-        let remote = self
+        let remote = match self
             .wait_remote(|frame| matches!(frame, Frame::Started { .. }))
-            .await?;
+            .await
+        {
+            Ok(remote) => remote,
+            Err(error) => {
+                self.partial_start_report = Some(PartialStartReport {
+                    local,
+                    reason: error.to_string(),
+                });
+                let _ = self.local_lifecycle.stop("partial start");
+                let _ = self
+                    .send_remote(Frame::Stop {
+                        epoch,
+                        reason: "partial start".to_owned(),
+                    })
+                    .await;
+                return Err(error);
+            }
+        };
         let Frame::Started {
             requested_show_ns,
             actual_show_ns,
@@ -226,6 +249,7 @@ impl CoordinatorHost {
                 .saturating_sub(local.actual_show_ns)
                 .abs(),
         };
+        self.partial_start_report = None;
         self.start_report = Some(report.clone());
         Ok(report)
     }

@@ -378,10 +378,11 @@ impl ClockService {
                 } else {
                     ClockHealth::Healthy
                 };
-                self.uncertainty_ns = self
-                    .uncertainty_ns
-                    .max(error)
-                    .saturating_add(self.show.uncertainty_ns());
+                self.uncertainty_ns = self.uncertainty_ns.max(error).max(
+                    self.show
+                        .uncertainty_ns()
+                        .saturating_add(self.local.uncertainty_ns()),
+                );
             }
         }
         ClockSnapshot {

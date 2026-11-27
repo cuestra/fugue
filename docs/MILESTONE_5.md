@@ -1,8 +1,9 @@
 # Milestone 5 — Clocks, lifecycle and coordinated playback
 
-**Status:** plan, not implemented. **Target:** DESIGN.md §18.5 — "Clock mapping,
+**Status:** 5.1–5.7 implemented. **Target:** DESIGN.md §18.5 — "Clock mapping,
 prepare/arm/start protocol and timing instrumentation. Demonstrate coordinated
-playback on two nodes." **Decisions taken:** a shared show-clock abstraction with
+playback on two nodes." The implemented profile and measured behavior are in
+`docs/TIMING.md`. **Decisions taken:** a shared show-clock abstraction with
 system/monotonic adapters and an injected synthetic clock; a lifecycle layered on
 the existing tag coordinator rather than replacing it; shared-fixture plans and
 local assets for the two-process demo. No PTP daemon or hardware clock sync is
@@ -292,7 +293,8 @@ The coordinator aggregates the reports and computes:
 * per-node requested-versus-actual lateness;
 * cross-node skew from actual start instants;
 * clock uncertainty at start;
-* partial-start status.
+* partial-start status (the coordinator retains the local report when the remote
+  start fails).
 
 The host exposes a bounded timing snapshot. It does not stream unbounded
 telemetry. The M5 demo prints/records the observed values; the design's 5 ms
@@ -343,17 +345,17 @@ Each step is independently testable.
 
 | Step | Deliverable | Exit test |
 |---|---|---|
-| 5.1 `fugue-clock` | domains, show/local mapping, uncertainty, health, synthetic/system sources, admission | Mapping round-trips; drift, jitter and a step invalidate/reject correctly |
-| 5.2 Absolute executor time | `advance_to`, host tick driver, local clock-triggered operators in multi-node plans | A synthetic tick advances the correct tags; cross-node clocked edges still rejected |
-| 5.3 Media player lifecycle | Verified/Decoded/Prepared/Armed player, scheduled start, start reports | Missing asset prevents arm; synthetic scheduled start is exact; late/step rejection |
-| 5.4 Lifecycle protocol | Prepare/Arm/Start/Stop frames, state machines, host APIs, protocol version bump | In-process lifecycle transitions, duplicate/out-of-order rejection, partial-start reporting |
-| 5.5 Timing aggregation | per-node start reports and cross-node skew | Requested/actual/uncertainty/skew are exposed and bounded |
-| 5.6 Two-process demo | prepared playback on A and B, shared fixture/asset, QUIC lifecycle | Both nodes start, audio non-silent, no fault, clean stop; measured skew recorded |
-| 5.7 Docs | `docs/TIMING.md`, README and MILESTONE_5 status | Reader can reproduce the demo and knows every deferral |
+| 5.1 `fugue-clock` | domains, show/local mapping, uncertainty, health, synthetic/system sources, admission — **done** | Mapping round-trips; drift, jitter and a step invalidate/reject correctly |
+| 5.2 Absolute executor time | `advance_to`, host tick driver, local clock-triggered operators in multi-node plans — **done** | A synthetic tick advances the correct tags; cross-node clocked edges still rejected |
+| 5.3 Media player lifecycle | Verified/Decoded/Prepared/Armed player, scheduled start, start reports — **done** | Missing asset prevents arm; synthetic scheduled start is exact; late/step rejection |
+| 5.4 Lifecycle protocol | Prepare/Arm/Start/Stop frames, state machines, host APIs, protocol version bump — **done** | In-process lifecycle transitions, duplicate/out-of-order rejection, two-process handshake |
+| 5.5 Timing aggregation | per-node start reports and cross-node skew — **done** | Requested/actual/uncertainty/skew are exposed and bounded |
+| 5.6 Two-process demo | prepared playback on A and B, shared fixture/asset, QUIC lifecycle — **done** | Both nodes start, audio non-silent, no fault, clean stop; measured skew recorded |
+| 5.7 Docs | `docs/TIMING.md`, README and MILESTONE_5 status — **done** | Reader can reproduce the demo and knows every deferral |
 
-Steps 5.1 and 5.2 are the critical path; 5.3 can proceed once the clock API is
-stable. 5.4 follows the media lifecycle because prepare/arm must have real work
-to acknowledge.
+The implementation was built in this order: clock service, absolute time and
+local clock triggers, media player lifecycle, protocol/host lifecycle, timing
+aggregation, two-process demo, documentation.
 
 ## 10. Acceptance mapping
 

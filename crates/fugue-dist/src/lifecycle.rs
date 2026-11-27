@@ -32,6 +32,12 @@ pub struct StartSchedule {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartialStartReport {
+    pub local: StartReport,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeploymentStartReport {
     pub local: StartReport,
     pub remote: StartReport,

@@ -4,13 +4,13 @@ A Rust-native runtime for distributed, time-aware, heterogeneous dataflow:
 show control, installations, audio, video, device orchestration. The design and
 the language are drafted in `docs/`.
 
-This repository has **milestones 1–4 of `docs/DESIGN.md` §18 complete**: the
-local layer, a two-node distributed control profile, and the media vertical
-slice. The local layer is graph IR, validation, a typed Rust builder, a manual
-operator registry, a logical-time executor, and recorded-cause replay. It
-demonstrates the diamond consistency case, delayed feedback, scheduled actions
-under virtual time, and a run replayed to the same tags, commits, effects and
-diagnostics.
+This repository has **milestones 1–5 of `docs/DESIGN.md` §18 complete**: the
+local layer, a two-node distributed control profile, the media vertical slice,
+and clock/lifecycle coordinated playback. The local layer is graph IR,
+validation, a typed Rust builder, a manual operator registry, a logical-time
+executor, and recorded-cause replay. It demonstrates the diamond consistency
+case, delayed feedback, scheduled actions under virtual time, and a run replayed
+to the same tags, commits, effects and diagnostics.
 
 Milestone 3.1 adds `fugue-dist`: a validated graph is split by explicit
 placement into one plan per node, every cross-node edge is recorded on both
@@ -40,8 +40,11 @@ unicast sender/receiver and strict layer validation. Milestone 4.7 adds
 draining, a child sACN sender and an integration test that combines the offline
 audio engine, OSC commands, sACN lighting and clean shutdown. `docs/MEDIA.md`
 records the implemented media profile, reproduction steps and every deferral.
-Milestone 5 is planned in `docs/MILESTONE_5.md`: clock mapping,
-prepare/arm/start/stop, timing instrumentation and coordinated playback.
+Milestone 5 adds `fugue-clock` and the lifecycle layer: show/local clock
+mapping with drift/step rejection, absolute executor time, prepared/armed
+scheduled players, PREPARE/ARM/START/STOP over QUIC, start reports and a
+two-process coordinated-playback test. `docs/TIMING.md` records the implemented
+timing profile and measured behavior.
 
 ## Layout
 
@@ -52,34 +55,36 @@ crates/fugue-runtime   local executor: tags, staging, clocks, effects, replay, r
 crates/fugue-dist      planner, wire, memory fault matrix, coordinator/node, QUIC/mTLS host
 crates/fugue-media     BLAKE3 asset store, Symphonia decoder, DSP, offline and optional CPAL output
 crates/fugue-io        dependency-free OSC and sACN/E1.31 codecs and UDP adapters
-crates/fugue-demo      two-process audio/lighting fixture, child binary and demo test
+crates/fugue-clock     show/local clock mapping, synthetic/system clocks and admission
+crates/fugue-demo      audio/lighting and scheduled-playback fixtures, children and tests
 docs/LANGUAGE_SPEC.md  language draft (0.3)
 docs/DESIGN.md         technical design draft (0.3)
 docs/SEMANTICS.md      executor semantics: the decisions the drafts leave open
 docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.7 boundary
 docs/MILESTONE_4.md    asset, audio, OSC, sACN and demo plan and 4.1–4.8 status
 docs/MEDIA.md          implemented media profile, reproduction and deferrals
-docs/MILESTONE_5.md    clocks, lifecycle, timing and coordinated-playback plan
+docs/MILESTONE_5.md    clocks, lifecycle, timing and coordinated-playback plan/status
+docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 ```
 
 Dependency direction is one way: `fugue-ir` ← `fugue-sdk` ← `fugue-runtime`,
-`fugue-ir` ← `fugue-dist`, and `fugue-ir` ← `fugue-sdk` ← `fugue-media`.
-`fugue-io` is a standalone protocol/transport crate; the audio/OSC bridge lives
-in the media and demo integration tests. `fugue-demo` combines all four crates
-for the two-process demo. The IR is data, so a graph authored here can be shipped to
-a node that has no SDK code at all; operators are resolved by
-`(kind, version)` at deployment.
+`fugue-ir` ← `fugue-dist`, `fugue-ir` ← `fugue-sdk` ← `fugue-media`, and
+`fugue-ir` ← `fugue-clock`. `fugue-io` is a standalone protocol/transport crate;
+the audio/OSC bridge lives in the media and demo integration tests. `fugue-demo`
+combines the media, I/O, clock and distributed crates for the two-process demos.
+The IR is data, so a graph authored here can be shipped to a node that has no SDK
+code at all; operators are resolved by `(kind, version)` at deployment.
 
 ## Try it
 
 ```sh
-cargo test          # 120 integration tests and 2 doctests: conformance, validation,
+cargo test          # 138 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
                     # scenario replay, audio contracts, assets, decoding, DSP,
-                    # the device callback, OSC/sACN codecs, UDP loopback and the
-                    # two-process audio/lighting demo
+                    # the device callback, OSC/sACN codecs, UDP loopback, clock
+                    # mapping, lifecycle and scheduled two-process playback
 cargo run -p ...    # nothing to run yet: no CLI until milestone 6
 ```
 
@@ -122,7 +127,9 @@ timeouts, malformed and oversized datagrams.
 `crates/fugue-demo/tests/two_process_audio.rs` runs the full milestone-4 demo:
 a shared asset is decoded, OSC commands set play/gain, 20ms RMS windows cross a
 consistent QUIC edge, and the child’s sACN levels rise with gain before clean
-shutdown.
+shutdown. `crates/fugue-demo/tests/two_process_timing.rs` runs the milestone-5
+demo: both nodes prepare and arm a shared WAV, start at one show instant and
+report measured start skew.
 
 `crates/fugue-dist/tests/distributed.rs` runs the A/B diamond through the
 in-process coordinator and memory link, including a node fault and stale
