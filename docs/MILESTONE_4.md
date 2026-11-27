@@ -1,15 +1,19 @@
 # Milestone 4 — Assets, audio and control adapters
 
 **Status:** in progress. Steps 4.1 (SDK audio contract), 4.2 (asset store), 4.3
-(Symphonia decoder and offline engine) and 4.4 (CPAL adapter) are implemented;
-4.5–4.8 are planned. The exit tests are `crates/fugue-sdk/tests/audio.rs`,
+(Symphonia decoder and offline engine), 4.4 (CPAL adapter) and 4.5 (OSC) are
+implemented; 4.6–4.8 are planned. The exit tests are
+`crates/fugue-sdk/tests/audio.rs`,
 `crates/fugue-sdk/tests/audio_no_alloc.rs`,
 `crates/fugue-media/tests/assets.rs`,
 `crates/fugue-media/tests/audio.rs`,
-`crates/fugue-media/tests/device.rs` and
-`crates/fugue-media/tests/device_no_alloc.rs`. **Target:** DESIGN.md §18.4 —
-"Asset cache, audio player, gain/mix/RMS and OSC/sACN adapters. Demonstrate
-local audio with remote lighting."
+`crates/fugue-media/tests/device.rs`,
+`crates/fugue-media/tests/device_no_alloc.rs`,
+`crates/fugue-media/tests/osc_control.rs`,
+`crates/fugue-io/tests/osc_codec.rs` and
+`crates/fugue-io/tests/osc_udp.rs`. **Target:** DESIGN.md §18.4 — "Asset cache,
+audio player, gain/mix/RMS and OSC/sACN adapters. Demonstrate local audio with
+remote lighting."
 
 **Decisions taken:** WAV plus Symphonia formats, an offline deterministic audio
 backend with an optional CPAL device adapter, and a two-process QUIC demo (parent
@@ -66,7 +70,7 @@ Dependency direction:
 
 ```
 fugue-ir ← fugue-sdk ← fugue-media
-fugue-ir ← fugue-sdk ← fugue-io
+fugue-io (standalone OSC/sACN adapters)
 fugue-media + fugue-io + fugue-dist ← demo test
 ```
 
@@ -231,6 +235,20 @@ Implement OSC 1.0 in `fugue-io` without a dependency:
 A test sends `/audio/play` and `/audio/gain` over loopback and verifies the audio
 engine state.
 
+4.5 implements `OscMessage`, the supported `OscArg` variants, `OscBundle` with an
+`OscTimetag`, a 64 KiB encode/decode limit, exact address matching and nested
+bundle depth limits. `OscSender` binds to the destination address family and
+sends one datagram at a time. `OscListener` binds IPv4 or IPv6, runs a worker
+thread, decodes with the configured packet limit and forwards `OscEvent`s over
+a bounded `sync_channel` using `try_send`. Malformed and oversized datagrams
+become diagnostics; channel overflow increments a drop counter. The listener
+never blocks a consumer or the audio callback.
+
+The command-to-engine bridge is still a demo-layer mapping: the loopback test in
+`crates/fugue-media/tests/osc_control.rs` applies `/audio/play`, `/audio/gain`
+and `/audio/stop` to `DecodedSource` and `Gain`. Graph-driven OSC effects remain
+later work.
+
 ## 7. sACN / E1.31
 
 Implement the data-packet subset in `fugue-io`:
@@ -294,7 +312,7 @@ Each step is independently testable.
 | 4.2 `fugue-media` asset store | BLAKE3 ids, atomic put/get, verify, pin, persisted quota, manifest — **done** | Identical bytes reuse one object; corruption is detected; pinned objects survive eviction |
 | 4.3 Decoder and offline engine | Symphonia probe/decode, decoded source, gain, mixer, RMS, WAV output — **done** | A generated sine decodes; gain and RMS match analytic values; output buffer is non-silent |
 | 4.4 CPAL adapter | Feature-gated callback, preallocated buffers, counters — **done** | Manual device run reports sample position, callback max and underruns; no allocation in callback (source review) |
-| 4.5 OSC | Codec + UDP send/listen | Message/bundle round-trip; malformed/oversized dropped; `/play` and `/gain` reach the engine |
+| 4.5 OSC | Codec + UDP send/listen — **done** | Message/bundle round-trip; malformed/oversized dropped; `/play` and `/gain` reach the engine |
 | 4.6 sACN | Codec + UDP send/receive | Packet round-trip; universe/channel/priority/sequence validated; malformed rejected |
 | 4.7 Two-process demo | Audio/lighting fixture, host effect draining, child mode, QUIC run | Parent audio is non-silent; child sACN intensity tracks RMS; no fault; clean shutdown |
 | 4.8 Docs | `docs/MEDIA.md`, README, MILESTONE_4 status | Reader can reproduce the demo and knows every deferred item |
