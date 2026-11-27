@@ -199,6 +199,60 @@ async fn two_processes_run_the_diamond_over_quic() -> Result<(), Box<dyn std::er
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_lifecycle_handshake_reaches_both_processes() -> Result<(), Box<dyn std::error::Error>>
+{
+    let registry = fixture::registry();
+    let fixture = fixture::diamond(&registry);
+    let revision = fixture.plan.revision();
+    let pki = pki()?;
+    let endpoint = server_endpoint(&pki.parent, "127.0.0.1:0".parse()?)?;
+    let addr = endpoint.local_addr()?;
+    let mut child = spawn_child(
+        &pki,
+        addr,
+        revision,
+        &pki.dir.join("b.der"),
+        &pki.dir.join("b.key"),
+    )?;
+
+    let accept = QuicPeer::accept(
+        endpoint,
+        NodeName::new("A"),
+        NodeName::new("B"),
+        Epoch(0),
+        revision,
+    );
+    let peer = match tokio::time::timeout(StdDuration::from_secs(10), accept).await {
+        Ok(result) => result?,
+        Err(_) => {
+            let _ = child.kill().await;
+            return Err("timed out accepting the child connection".into());
+        }
+    };
+
+    let mut host = CoordinatorHost::new(&fixture.plan, &registry, peer, "A")?;
+    host.prepare().await?;
+    assert_eq!(host.lifecycle_state(), fugue_dist::LifecycleState::Prepared);
+    assert!(host.prepared_clock().is_some());
+    host.arm().await?;
+    assert_eq!(host.lifecycle_state(), fugue_dist::LifecycleState::Armed);
+    assert!(host.armed_clock().is_some());
+    let report = host.start_at(1_000_000_000).await?;
+    assert_eq!(host.lifecycle_state(), fugue_dist::LifecycleState::Running);
+    assert_eq!(report.local.requested_show_ns, 1_000_000_000);
+    assert_eq!(report.remote.requested_show_ns, 1_000_000_000);
+    assert_eq!(report.skew_ns, 0);
+    host.stop("test complete").await?;
+    assert_eq!(host.lifecycle_state(), fugue_dist::LifecycleState::Stopped);
+
+    host.close();
+    let status = tokio::time::timeout(StdDuration::from_secs(5), child.wait()).await??;
+    assert!(status.success(), "child exited with {status}");
+    let _ = std::fs::remove_dir_all(&pki.dir);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_link_drop_faults_instead_of_publishing() -> Result<(), Box<dyn std::error::Error>> {
     let registry = fixture::registry();
     let fixture = fixture::diamond(&registry);

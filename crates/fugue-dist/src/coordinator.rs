@@ -331,6 +331,17 @@ impl Coordinator {
             Frame::Abort { .. } | Frame::Commit { .. } | Frame::Hello { .. } => Err(
                 DistError::Protocol("the coordinator received a coordinator-only frame".to_owned()),
             ),
+            Frame::Prepare { .. }
+            | Frame::Prepared { .. }
+            | Frame::Arm { .. }
+            | Frame::Armed { .. }
+            | Frame::Start { .. }
+            | Frame::Started { .. }
+            | Frame::Stop { .. }
+            | Frame::Stopped { .. }
+            | Frame::LifecycleError { .. } => Err(DistError::Protocol(
+                "a lifecycle frame reached the tag coordinator".to_owned(),
+            )),
         }
     }
 

@@ -386,6 +386,7 @@ dependencies = [
 name = "fugue-dist"
 version = "0.1.0"
 dependencies = [
+ "fugue-clock",
  "fugue-ir",
  "fugue-runtime",
  "fugue-sdk",

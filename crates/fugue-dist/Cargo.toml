@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 fugue-ir = { workspace = true }
+fugue-clock = { workspace = true }
 fugue-runtime = { workspace = true }
 fugue-sdk = { workspace = true }
 quinn = "0.11"

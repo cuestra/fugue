@@ -8,13 +8,14 @@
 //! in-memory link carries decoded frames and the tests exercise the codec
 //! directly.
 
+use fugue_clock::ClockHealth;
 use fugue_ir::{Duration, EdgeId, Endpoint, Epoch, NodeName, Tag, Value};
 use fugue_runtime::RemoteUpdate;
 
-use crate::protocol::{Envelope, Frame, PeerId};
+use crate::protocol::{ClockReport, Envelope, Frame, LifecycleStage, PeerId};
 
 pub const MAGIC: [u8; 4] = *b"FUGU";
-pub const PROTOCOL_VERSION: u8 = 1;
+pub const PROTOCOL_VERSION: u8 = 2;
 pub const MAX_FRAME: usize = 64 * 1024;
 const MAX_ENVELOPE: usize = MAX_FRAME + 512;
 
@@ -36,6 +37,8 @@ pub enum WireError {
     BadUtf8,
     BadOptionTag(u8),
     BadPeerTag(u8),
+    BadClockHealth(u8),
+    BadLifecycleStage(u8),
     TooManyItems(u32),
 }
 
@@ -64,6 +67,8 @@ impl std::fmt::Display for WireError {
             WireError::BadUtf8 => f.write_str("string is not valid UTF-8"),
             WireError::BadOptionTag(tag) => write!(f, "invalid option tag {tag}"),
             WireError::BadPeerTag(tag) => write!(f, "unknown peer tag {tag}"),
+            WireError::BadClockHealth(value) => write!(f, "unknown clock health {value}"),
+            WireError::BadLifecycleStage(value) => write!(f, "unknown lifecycle stage {value}"),
             WireError::TooManyItems(count) => write!(f, "implausible item count {count}"),
         }
     }
@@ -148,6 +153,70 @@ pub fn encode(frame: &Frame) -> Result<Vec<u8>, WireError> {
             payload.edge(edge);
             payload.u64(*sequence);
             payload.value(value);
+        }
+        Frame::Prepare { epoch, revision } => {
+            payload.u8(9);
+            payload.epoch(*epoch);
+            payload.u64(*revision);
+        }
+        Frame::Prepared {
+            epoch,
+            revision,
+            clock,
+        } => {
+            payload.u8(10);
+            payload.epoch(*epoch);
+            payload.u64(*revision);
+            payload.clock(*clock);
+        }
+        Frame::Arm { epoch } => {
+            payload.u8(11);
+            payload.epoch(*epoch);
+        }
+        Frame::Armed { epoch, clock } => {
+            payload.u8(12);
+            payload.epoch(*epoch);
+            payload.clock(*clock);
+        }
+        Frame::Start { epoch, at_show_ns } => {
+            payload.u8(13);
+            payload.epoch(*epoch);
+            payload.i64(*at_show_ns);
+        }
+        Frame::Started {
+            epoch,
+            requested_show_ns,
+            actual_show_ns,
+            local_ns,
+            uncertainty_ns,
+            clock,
+        } => {
+            payload.u8(14);
+            payload.epoch(*epoch);
+            payload.i64(*requested_show_ns);
+            payload.i64(*actual_show_ns);
+            payload.i64(*local_ns);
+            payload.i64(*uncertainty_ns);
+            payload.clock(*clock);
+        }
+        Frame::Stop { epoch, reason } => {
+            payload.u8(15);
+            payload.epoch(*epoch);
+            payload.string(reason);
+        }
+        Frame::Stopped { epoch } => {
+            payload.u8(16);
+            payload.epoch(*epoch);
+        }
+        Frame::LifecycleError {
+            epoch,
+            stage,
+            reason,
+        } => {
+            payload.u8(17);
+            payload.epoch(*epoch);
+            payload.lifecycle_stage(*stage);
+            payload.string(reason);
         }
         Frame::Hello {
             protocol,
@@ -286,6 +355,46 @@ pub fn decode(bytes: &[u8]) -> Result<Frame, WireError> {
             node: NodeName::new(decoder.string()?),
             revision: decoder.u64()?,
         },
+        9 => Frame::Prepare {
+            epoch: decoder.epoch()?,
+            revision: decoder.u64()?,
+        },
+        10 => Frame::Prepared {
+            epoch: decoder.epoch()?,
+            revision: decoder.u64()?,
+            clock: decoder.clock()?,
+        },
+        11 => Frame::Arm {
+            epoch: decoder.epoch()?,
+        },
+        12 => Frame::Armed {
+            epoch: decoder.epoch()?,
+            clock: decoder.clock()?,
+        },
+        13 => Frame::Start {
+            epoch: decoder.epoch()?,
+            at_show_ns: decoder.i64()?,
+        },
+        14 => Frame::Started {
+            epoch: decoder.epoch()?,
+            requested_show_ns: decoder.i64()?,
+            actual_show_ns: decoder.i64()?,
+            local_ns: decoder.i64()?,
+            uncertainty_ns: decoder.i64()?,
+            clock: decoder.clock()?,
+        },
+        15 => Frame::Stop {
+            epoch: decoder.epoch()?,
+            reason: decoder.string()?,
+        },
+        16 => Frame::Stopped {
+            epoch: decoder.epoch()?,
+        },
+        17 => Frame::LifecycleError {
+            epoch: decoder.epoch()?,
+            stage: decoder.lifecycle_stage()?,
+            reason: decoder.string()?,
+        },
         other => return Err(WireError::BadFrameKind(other)),
     };
 
@@ -407,6 +516,25 @@ impl Encoder {
         self.u32(tag.microstep);
     }
 
+    fn clock(&mut self, clock: ClockReport) {
+        self.u8(match clock.health {
+            ClockHealth::Healthy => 0,
+            ClockHealth::Degraded => 1,
+            ClockHealth::Invalid => 2,
+        });
+        self.i64(clock.offset_ns);
+        self.i64(clock.uncertainty_ns);
+    }
+
+    fn lifecycle_stage(&mut self, stage: LifecycleStage) {
+        self.u8(match stage {
+            LifecycleStage::Prepare => 0,
+            LifecycleStage::Arm => 1,
+            LifecycleStage::Start => 2,
+            LifecycleStage::Stop => 3,
+        });
+    }
+
     fn endpoint(&mut self, endpoint: &Endpoint) {
         self.string(endpoint.operator.as_str());
         self.string(&endpoint.port);
@@ -526,6 +654,30 @@ impl<'a> Decoder<'a> {
         std::str::from_utf8(bytes)
             .map(str::to_owned)
             .map_err(|_| WireError::BadUtf8)
+    }
+
+    fn clock(&mut self) -> Result<ClockReport, WireError> {
+        let health = match self.u8()? {
+            0 => ClockHealth::Healthy,
+            1 => ClockHealth::Degraded,
+            2 => ClockHealth::Invalid,
+            other => return Err(WireError::BadClockHealth(other)),
+        };
+        Ok(ClockReport {
+            health,
+            offset_ns: self.i64()?,
+            uncertainty_ns: self.i64()?,
+        })
+    }
+
+    fn lifecycle_stage(&mut self) -> Result<LifecycleStage, WireError> {
+        match self.u8()? {
+            0 => Ok(LifecycleStage::Prepare),
+            1 => Ok(LifecycleStage::Arm),
+            2 => Ok(LifecycleStage::Start),
+            3 => Ok(LifecycleStage::Stop),
+            other => Err(WireError::BadLifecycleStage(other)),
+        }
     }
 
     fn epoch(&mut self) -> Result<Epoch, WireError> {

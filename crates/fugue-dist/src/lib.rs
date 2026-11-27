@@ -10,6 +10,7 @@ pub mod coordinator;
 pub mod error;
 pub mod fixture;
 pub mod host;
+pub mod lifecycle;
 pub mod link;
 pub mod node;
 pub mod plan;
@@ -23,13 +24,17 @@ pub use coordinator::Coordinator;
 pub use error::DistError;
 pub use fugue_runtime::EffectRecord;
 pub use host::{CoordinatorHost, NodeHost};
+pub use lifecycle::{
+    ClockedLifecycle, DeploymentStartReport, LifecycleError, LifecycleHandler, LifecycleState,
+    LifecycleStateMachine, NoopLifecycle, StartReport, StartSchedule,
+};
 pub use link::{Link, LinkError, MemoryLink, MemoryNetwork, Overflow};
 pub use node::{LatestEntry, LatestStatus, NodeRuntime};
 pub use plan::{
     DEFAULT_NODE, DeploymentPlan, IncomingEdge, NodePlan, OutgoingEdge, PlanError,
     REMOTE_SOURCE_KIND, REMOTE_SOURCE_PREFIX, RemoteEdge, plan,
 };
-pub use protocol::{Envelope, Frame, PeerId};
+pub use protocol::{ClockReport, Envelope, Frame, LifecycleStage, PeerId};
 pub use quic::{QuicError, QuicPeer, TlsFiles, server_endpoint};
 pub use sim::Sim;
 pub use trace::{SimStep, SimTrace};

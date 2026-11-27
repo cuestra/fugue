@@ -6,6 +6,7 @@
 //! forget. Transport framing and routing live in [`crate::wire`] and
 //! [`crate::link`].
 
+use fugue_clock::ClockHealth;
 use fugue_ir::{EdgeId, Endpoint, Epoch, NodeName, Tag, Value};
 use fugue_runtime::RemoteUpdate;
 
@@ -44,6 +45,32 @@ impl Envelope {
     pub fn new(from: PeerId, to: PeerId, frame: Frame) -> Self {
         Self { from, to, frame }
     }
+}
+
+/// A node's clock state as reported during lifecycle acknowledgements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClockReport {
+    pub health: ClockHealth,
+    pub offset_ns: i64,
+    pub uncertainty_ns: i64,
+}
+
+impl ClockReport {
+    pub fn healthy() -> Self {
+        Self {
+            health: ClockHealth::Healthy,
+            offset_ns: 0,
+            uncertainty_ns: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleStage {
+    Prepare,
+    Arm,
+    Start,
+    Stop,
 }
 
 /// One control message.
@@ -94,6 +121,39 @@ pub enum Frame {
         edge: EdgeId,
         sequence: u64,
         value: Value,
+    },
+    /// Validate the revision, local capabilities and required resources.
+    Prepare { epoch: Epoch, revision: u64 },
+    /// The node completed preparation.
+    Prepared {
+        epoch: Epoch,
+        revision: u64,
+        clock: ClockReport,
+    },
+    /// Pin resources and confirm clock health.
+    Arm { epoch: Epoch },
+    /// The node armed its resources.
+    Armed { epoch: Epoch, clock: ClockReport },
+    /// Schedule a presentation start at a show instant.
+    Start { epoch: Epoch, at_show_ns: i64 },
+    /// The node reached its scheduled start.
+    Started {
+        epoch: Epoch,
+        requested_show_ns: i64,
+        actual_show_ns: i64,
+        local_ns: i64,
+        uncertainty_ns: i64,
+        clock: ClockReport,
+    },
+    /// Cancel pending lifecycle work and apply the host's output policy.
+    Stop { epoch: Epoch, reason: String },
+    /// The node stopped lifecycle work.
+    Stopped { epoch: Epoch },
+    /// A lifecycle command failed on a node.
+    LifecycleError {
+        epoch: Epoch,
+        stage: LifecycleStage,
+        reason: String,
     },
     /// Transport handshake. Sent once after the QUIC/mTLS connection opens; it
     /// identifies the process's node and the deployment revision.

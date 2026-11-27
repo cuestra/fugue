@@ -1,5 +1,6 @@
 //! Frame codec round-trips and rejects malformed bytes.
 
+use fugue_dist::protocol::{ClockReport, LifecycleStage};
 use fugue_dist::wire::{MAX_FRAME, decode, encode};
 use fugue_dist::{Envelope, Frame, PeerId, WireError, decode_envelope, encode_envelope};
 use fugue_ir::{Duration, EdgeId, Endpoint, Epoch, NodeName, Tag, Value};
@@ -93,8 +94,48 @@ fn every_frame_variant_round_trips() {
             sequence: 99,
             value: Value::I64(-12),
         },
+        Frame::Prepare {
+            epoch: epoch(),
+            revision: 0xfeed_face,
+        },
+        Frame::Prepared {
+            epoch: epoch(),
+            revision: 0xfeed_face,
+            clock: ClockReport {
+                health: fugue_clock::ClockHealth::Degraded,
+                offset_ns: -12,
+                uncertainty_ns: 250,
+            },
+        },
+        Frame::Arm { epoch: epoch() },
+        Frame::Armed {
+            epoch: epoch(),
+            clock: ClockReport::healthy(),
+        },
+        Frame::Start {
+            epoch: epoch(),
+            at_show_ns: 5_000_000,
+        },
+        Frame::Started {
+            epoch: epoch(),
+            requested_show_ns: 5_000_000,
+            actual_show_ns: 5_100_000,
+            local_ns: 99,
+            uncertainty_ns: 300,
+            clock: ClockReport::healthy(),
+        },
+        Frame::Stop {
+            epoch: epoch(),
+            reason: "show end".to_owned(),
+        },
+        Frame::Stopped { epoch: epoch() },
+        Frame::LifecycleError {
+            epoch: epoch(),
+            stage: LifecycleStage::Start,
+            reason: "late".to_owned(),
+        },
         Frame::Hello {
-            protocol: 1,
+            protocol: 2,
             epoch: epoch(),
             node: NodeName::new("A"),
             revision: 0x1234_5678_9abc_def0,

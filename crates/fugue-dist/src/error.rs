@@ -4,6 +4,7 @@ use std::fmt;
 
 use fugue_runtime::ExecError;
 
+use crate::lifecycle::LifecycleError;
 use crate::link::LinkError;
 use crate::plan::PlanError;
 use crate::quic::QuicError;
@@ -60,6 +61,12 @@ impl From<ExecError> for DistError {
 impl From<LinkError> for DistError {
     fn from(error: LinkError) -> Self {
         Self::Link(error)
+    }
+}
+
+impl From<LifecycleError> for DistError {
+    fn from(error: LifecycleError) -> Self {
+        Self::Protocol(error.to_string())
     }
 }
 

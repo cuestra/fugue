@@ -208,6 +208,17 @@ impl NodeRuntime {
             Frame::Ready { .. } | Frame::Committed { .. } => {
                 Ok(self.fail("a node received a coordinator-only frame".to_owned()))
             }
+            Frame::Prepare { .. }
+            | Frame::Prepared { .. }
+            | Frame::Arm { .. }
+            | Frame::Armed { .. }
+            | Frame::Start { .. }
+            | Frame::Started { .. }
+            | Frame::Stop { .. }
+            | Frame::Stopped { .. }
+            | Frame::LifecycleError { .. } => {
+                Ok(self.fail("a lifecycle frame reached the tag node runtime".to_owned()))
+            }
         }
     }
 
