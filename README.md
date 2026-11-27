@@ -40,6 +40,8 @@ unicast sender/receiver and strict layer validation. Milestone 4.7 adds
 draining, a child sACN sender and an integration test that combines the offline
 audio engine, OSC commands, sACN lighting and clean shutdown. `docs/MEDIA.md`
 records the implemented media profile, reproduction steps and every deferral.
+Milestone 5 is planned in `docs/MILESTONE_5.md`: clock mapping,
+prepare/arm/start/stop, timing instrumentation and coordinated playback.
 
 ## Layout
 
@@ -57,6 +59,7 @@ docs/SEMANTICS.md      executor semantics: the decisions the drafts leave open
 docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.7 boundary
 docs/MILESTONE_4.md    asset, audio, OSC, sACN and demo plan and 4.1–4.8 status
 docs/MEDIA.md          implemented media profile, reproduction and deferrals
+docs/MILESTONE_5.md    clocks, lifecycle, timing and coordinated-playback plan
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 ```
 
