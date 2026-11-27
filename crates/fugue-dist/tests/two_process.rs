@@ -242,6 +242,8 @@ async fn the_lifecycle_handshake_reaches_both_processes() -> Result<(), Box<dyn 
     assert_eq!(report.local.requested_show_ns, 1_000_000_000);
     assert_eq!(report.remote.requested_show_ns, 1_000_000_000);
     assert_eq!(report.skew_ns, 0);
+    assert_eq!(report.max_uncertainty_ns(), 0);
+    assert_eq!(report.max_late_ns(), 0);
     host.stop("test complete").await?;
     assert_eq!(host.lifecycle_state(), fugue_dist::LifecycleState::Stopped);
 

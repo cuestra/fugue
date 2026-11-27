@@ -38,6 +38,16 @@ pub struct DeploymentStartReport {
     pub skew_ns: i64,
 }
 
+impl DeploymentStartReport {
+    pub fn max_uncertainty_ns(&self) -> i64 {
+        self.local.uncertainty_ns.max(self.remote.uncertainty_ns)
+    }
+
+    pub fn max_late_ns(&self) -> i64 {
+        self.local.late_ns.max(self.remote.late_ns)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StartReport {
     pub requested_show_ns: i64,

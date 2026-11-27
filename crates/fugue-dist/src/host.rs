@@ -385,6 +385,7 @@ pub struct NodeHost {
     lifecycle: LifecycleStateMachine,
     lifecycle_handler: Box<dyn LifecycleHandler>,
     start_deadline: Option<TokioInstant>,
+    start_report: Option<StartReport>,
 }
 
 impl NodeHost {
@@ -412,6 +413,7 @@ impl NodeHost {
             lifecycle: LifecycleStateMachine::new(fugue_ir::Epoch(0), plan.revision()),
             lifecycle_handler: Box::new(NoopLifecycle::default()),
             start_deadline: None,
+            start_report: None,
         })
     }
 
@@ -425,6 +427,10 @@ impl NodeHost {
 
     pub fn set_lifecycle_handler(&mut self, handler: Box<dyn LifecycleHandler>) {
         self.lifecycle_handler = handler;
+    }
+
+    pub fn start_report(&self) -> Option<&StartReport> {
+        self.start_report.as_ref()
     }
 
     pub async fn run(&mut self) -> Result<(), DistError> {
@@ -537,6 +543,7 @@ impl NodeHost {
                 }
                 match self.lifecycle_handler.schedule_start(*epoch, *at_show_ns) {
                     Ok(schedule) => {
+                        self.start_report = None;
                         let delay_ns = schedule
                             .local_deadline_ns
                             .saturating_sub(schedule.local_now_ns)
@@ -589,6 +596,7 @@ impl NodeHost {
         };
         self.lifecycle.mark_running()?;
         self.start_deadline = None;
+        self.start_report = Some(report);
         self.send_lifecycle(Frame::Started {
             epoch: self.lifecycle.epoch(),
             requested_show_ns: report.requested_show_ns,

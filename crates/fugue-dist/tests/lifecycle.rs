@@ -2,8 +2,8 @@
 
 use fugue_clock::{ClockService, SyntheticClock};
 use fugue_dist::{
-    ClockedLifecycle, LifecycleError, LifecycleHandler, LifecycleState, LifecycleStateMachine,
-    NoopLifecycle, StartReport,
+    ClockedLifecycle, DeploymentStartReport, LifecycleError, LifecycleHandler, LifecycleState,
+    LifecycleStateMachine, NoopLifecycle, StartReport,
 };
 use fugue_ir::Epoch;
 use std::sync::Arc;
@@ -72,4 +72,29 @@ fn noop_and_clocked_handlers_produce_start_reports() {
     local.advance_by(100_000_000);
     let report = clocked.start_due().unwrap();
     assert!(report.late_ns >= 0);
+}
+
+#[test]
+fn timing_reports_aggregate_lateness_and_uncertainty() {
+    let local = StartReport {
+        requested_show_ns: 10,
+        actual_show_ns: 12,
+        local_ns: 100,
+        late_ns: 2,
+        uncertainty_ns: 3,
+    };
+    let remote = StartReport {
+        requested_show_ns: 10,
+        actual_show_ns: 14,
+        local_ns: 200,
+        late_ns: 4,
+        uncertainty_ns: 5,
+    };
+    let report = DeploymentStartReport {
+        local,
+        remote,
+        skew_ns: 2,
+    };
+    assert_eq!(report.max_uncertainty_ns(), 5);
+    assert_eq!(report.max_late_ns(), 4);
 }
