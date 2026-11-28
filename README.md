@@ -75,6 +75,7 @@ docs/MEDIA.md          implemented media profile, reproduction and deferrals
 docs/MILESTONE_5.md    clocks, lifecycle, timing and coordinated-playback plan/status
 docs/MILESTONE_6.md    text frontend, CLI, diagnostics and frontend-equivalence plan/status
 docs/CLI.md            implemented text subset, CLI commands, diagnostics and deferrals
+docs/AUDIO_GRAPH.md    planned graph-driven asset, player and CPAL audio integration
 docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 ```

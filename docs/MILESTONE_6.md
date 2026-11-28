@@ -6,6 +6,7 @@ extensions. **Target:**
 DESIGN.md §18.6 — "Text parser, CLI and diagnostics. Verify textual and Rust
 frontends produce equivalent IR."
 The implemented source subset, CLI commands and deferrals are in `docs/CLI.md`.
+The planned graph-driven audio extension is in `docs/AUDIO_GRAPH.md`.
 **Decisions taken:** a hand-written span-preserving lexer and recursive-descent
 parser in a new `fugue-compiler` crate; a separate resolver/elaborator that lowers
 a documented v1 subset into the existing canonical IR; a new `fugue-cli` crate

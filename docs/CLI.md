@@ -265,7 +265,8 @@ span, warnings with and without `--deny-warnings`, and usage errors.
 * Full unit/dimension algebra; only `Duration`/time literals in `ms`/`s` are
   lowered. `dB`, `m`, `deg` and other dimensioned literals are rejected.
 * Textual assets/player/media operators and graph-to-audio routing; `--audio`
-  is direct file playback only. Sequence actions beyond deterministic
+  is direct file playback only. The planned contract is in
+  `docs/AUDIO_GRAPH.md`. Sequence actions beyond deterministic
   `<input>.emit(literal)` writes (player commands, fades, cancellation) remain
   deferred.
 * Scene/spatial declarations, bind/observe, GDTF/MVR (milestone 7).
