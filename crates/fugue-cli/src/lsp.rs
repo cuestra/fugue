@@ -23,7 +23,8 @@ use tower_lsp_server::ls_types::{
 };
 use tower_lsp_server::{Client, LanguageServer, LspService, Server};
 
-use super::{builtin_registry, load_packages_for_file};
+use super::builtin_registry;
+use crate::packages::{self, PackageOptions};
 
 #[derive(Clone, Debug)]
 struct Document {
@@ -35,13 +36,11 @@ struct Backend {
     client: Client,
     documents: Mutex<HashMap<Uri, Document>>,
     registry: Registry,
-    package_specs: Vec<String>,
-    package_roots: Vec<String>,
+    package_options: PackageOptions,
 }
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
-    let mut package_specs = Vec::new();
-    let mut package_roots = Vec::new();
+    let mut package_options = PackageOptions::default();
     let mut registry_name = None;
     let mut index = 0usize;
     while index < args.len() {
@@ -70,16 +69,25 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
                 if !spec.contains('=') {
                     return Err(format!("package `{spec}` must be NAME=FILE"));
                 }
-                package_specs.push(spec.clone());
+                package_options.specs.push(spec.clone());
             }
             "--package-root" => {
                 index += 1;
-                package_roots.push(
+                package_options.roots.push(
                     args.get(index)
                         .ok_or_else(|| "`--package-root` needs a directory".to_owned())?
                         .clone(),
                 );
             }
+            "--lockfile" => {
+                index += 1;
+                package_options.lockfile = Some(
+                    args.get(index)
+                        .ok_or_else(|| "`--lockfile` needs a path".to_owned())?
+                        .clone(),
+                );
+            }
+            "--locked" => package_options.locked = true,
             other => return Err(format!("unknown lsp option `{other}`")),
         }
         index += 1;
@@ -95,8 +103,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             client,
             documents: Mutex::new(HashMap::new()),
             registry,
-            package_specs,
-            package_roots,
+            package_options,
         });
         Server::new(tokio::io::stdin(), tokio::io::stdout(), socket)
             .serve(service)
@@ -221,11 +228,10 @@ impl Backend {
             return;
         };
         let file = uri_to_path(&uri);
-        let (packages, package_error) =
-            match load_packages_for_file(&file, &self.package_specs, &self.package_roots) {
-                Ok(packages) => (packages, None),
-                Err(error) => (PackageRegistry::stdlib(), Some(error)),
-            };
+        let (packages, package_error) = match packages::load(&file, &self.package_options) {
+            Ok(packages) => (packages, None),
+            Err(error) => (PackageRegistry::stdlib(), Some(error)),
+        };
         let output =
             compile_file_with_packages("fugue", &file, &document.text, &self.registry, &packages);
         let mut diagnostics: Vec<Diagnostic> = output
@@ -299,7 +305,7 @@ fn uri_to_path(uri: &Uri) -> String {
 
 fn print_help() {
     println!(
-        "fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR]\n\
+        "fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n\
          \n\
          Run the Fugue language server over stdio.\n\
          The server provides diagnostics and whole-document formatting."

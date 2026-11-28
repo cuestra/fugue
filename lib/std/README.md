@@ -49,4 +49,6 @@ let look = time::Sequence {
 };
 ```
 
-Manifest discovery, version pinning and more standard modules are next.
+Manifests declare semver versions and optional dependencies. Run `fugue lock`
+to resolve package sources and write `fugue.lock`; use `--locked` in CI or
+reproducible runs to require an exact match. More standard modules are next.

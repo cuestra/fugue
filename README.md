@@ -50,8 +50,9 @@ lowering to the canonical IR, stable diagnostics with rendered source locations,
 `fugue check`, `inspect`, `build` and local `run`, graph-driven single-player
 audio, and a first library-first core slice with modules, constructors,
 executable events and handlers, typed actions, package-backed `time::Sequence`,
-and a minimal `fugue lsp` server with a VS Code client. `docs/CLI.md` records
-the implemented source subset, CLI behavior and every deferral.
+semver source-package dependencies with `fugue.lock`, and a minimal `fugue lsp`
+server with a VS Code client. `docs/CLI.md` records the implemented source
+subset, CLI behavior and every deferral.
 
 ## Layout
 
@@ -79,6 +80,7 @@ docs/CLI.md            implemented text subset, CLI commands, diagnostics and de
 docs/AUDIO_GRAPH.md    implemented A.1–A.6 graph-driven asset, player and CPAL audio profile
 docs/CORE.md           implemented package-backed modules, events, handlers, actions and stdlib time
 lib/std/               TOML-manifested source standard library (signal and time packages)
+fugue.lock              resolved source-package versions and paths for the repository examples
 docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 editors/vscode/        minimal VS Code language client for `fugue lsp`

@@ -199,6 +199,150 @@ fn source_directory_manifest_discovers_standard_library() {
 }
 
 #[test]
+fn package_lock_records_versions_sources_and_dependencies() {
+    let root = std::env::temp_dir().join(format!("fugue-cli-lock-{}", std::process::id()));
+    let stdlib = root.join("lib/std");
+    let app = root.join("lib/app");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&stdlib).unwrap();
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(
+        stdlib.join("fugue.toml"),
+        "[package]\nname = \"std\"\nversion = \"0.1.0\"\n\n[exports]\nmodules = [\"signal\"]\n",
+    )
+    .unwrap();
+    std::fs::copy(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/std/signal.fugue"),
+        stdlib.join("signal.fugue"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("fugue.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[exports]\nmodules = [\"app\"]\n\n[dependencies]\nstd = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.fugue"),
+        "module App {\n    input value: Signal<F64>;\n    output result: Signal<F64>;\n    result <- value;\n}\n",
+    )
+    .unwrap();
+    let source = root.join("main.fugue");
+    std::fs::write(
+        &source,
+        "import app;\nsignal level: Signal<F64> = 0.0;\nlet a = app::App { value: level; };\nlet out = demo.clamp(a.result);\n",
+    )
+    .unwrap();
+    let lib = root.join("lib");
+    let lib = lib.to_str().unwrap();
+
+    let (code, stdout, stderr) = run(
+        &["lock", source.to_str().unwrap(), "--package-root", lib],
+        None,
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("locked:"), "{stdout}");
+    let lock = std::fs::read_to_string(root.join("fugue.lock")).unwrap();
+    assert!(lock.contains("name = \"app\""), "{lock}");
+    assert!(lock.contains("name = \"std\""), "{lock}");
+    assert!(lock.contains("dependencies = [\"std\"]"), "{lock}");
+    assert!(lock.contains("source = \"lib/app\""), "{lock}");
+    assert!(lock.contains("source = \"lib/std\""), "{lock}");
+
+    let (code, stdout, stderr) = run(
+        &[
+            "check",
+            source.to_str().unwrap(),
+            "--package-root",
+            lib,
+            "--locked",
+        ],
+        None,
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+
+    std::fs::write(
+        stdlib.join("fugue.toml"),
+        "[package]\nname = \"std\"\nversion = \"0.1.1\"\n\n[exports]\nmodules = [\"signal\"]\n",
+    )
+    .unwrap();
+    let (code, _stdout, stderr) = run(
+        &[
+            "check",
+            source.to_str().unwrap(),
+            "--package-root",
+            lib,
+            "--locked",
+        ],
+        None,
+    );
+    assert_eq!(code, 2, "stderr: {stderr}");
+    assert!(stderr.contains("out of date"), "{stderr}");
+
+    let (code, stdout, stderr) = run(
+        &["lock", source.to_str().unwrap(), "--package-root", lib],
+        None,
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let (code, stdout, stderr) = run(
+        &[
+            "check",
+            source.to_str().unwrap(),
+            "--package-root",
+            lib,
+            "--locked",
+        ],
+        None,
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn package_dependency_version_mismatch_is_diagnosed() {
+    let root = std::env::temp_dir().join(format!("fugue-cli-dep-{}", std::process::id()));
+    let stdlib = root.join("lib/std");
+    let app = root.join("lib/app");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&stdlib).unwrap();
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(
+        stdlib.join("fugue.toml"),
+        "[package]\nname = \"std\"\nversion = \"0.1.0\"\n\n[exports]\nmodules = [\"signal\"]\n",
+    )
+    .unwrap();
+    std::fs::copy(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/std/signal.fugue"),
+        stdlib.join("signal.fugue"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("fugue.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[exports]\nmodules = [\"app\"]\n\n[dependencies]\nstd = \"0.2.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.fugue"),
+        "module App {\n    input value: Signal<F64>;\n    output result: Signal<F64>;\n    result <- value;\n}\n",
+    )
+    .unwrap();
+    let source = root.join("main.fugue");
+    std::fs::write(
+        &source,
+        "import app;\nsignal level: Signal<F64> = 0.0;\nlet a = app::App { value: level; };\nlet out = demo.clamp(a.result);\n",
+    )
+    .unwrap();
+    let lib = root.join("lib");
+    let lib = lib.to_str().unwrap();
+    let (code, _stdout, stderr) = run(
+        &["check", source.to_str().unwrap(), "--package-root", lib],
+        None,
+    );
+    assert_eq!(code, 2, "stderr: {stderr}");
+    assert!(stderr.contains("requires `std ^0.2.0`"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn event_handler_example_runs_in_virtual_time() {
     let path = example_path("events.fugue");
     let (code, stdout, stderr) = run(&["run", &path, "--input", "level=0.5", "--virtual"], None);

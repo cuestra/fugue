@@ -411,6 +411,7 @@ dependencies = [
  "fugue-media",
  "fugue-runtime",
  "fugue-sdk",
+ "semver",
  "serde_json",
  "tokio",
  "toml",

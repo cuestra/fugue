@@ -29,15 +29,16 @@ diagnostic is rendered.
 ## 2. Commands
 
 ```text
-fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--deny-warnings] [--registry demo]
+fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]
 fugue fmt FILE [--check]
-fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]
-fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]
+fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]
+fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]
+fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]
 fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] \
              [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] \
              [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] \
-             [--package-root DIR] [--json] [--registry demo]
-fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR]
+             [--package-root DIR] [--lockfile PATH] [--locked] [--json] [--registry demo]
+fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]
 fugue --version
 fugue help
 ```
@@ -50,6 +51,26 @@ with `fugue.toml` under `lib/std` is discovered automatically from the working
 directory or the source file's directory. Imported modules are available as
 `package::Module` constructors, optionally shortened with
 `use package::{Module as Alias};`.
+
+Directory manifests also declare a semantic version and optional dependencies:
+
+```toml
+[package]
+name = "show"
+version = "0.1.0"
+language = "0.4"
+
+[exports]
+modules = ["show"]
+
+[dependencies]
+std = "0.1.0"
+```
+
+Dependency requirements use semver (`0.1.0` is a caret requirement; `=0.1.0`
+pins exactly). Every dependency must resolve to a discovered package whose
+version satisfies the requirement. Package names are unique in one compilation;
+an explicit `--package` overrides automatic discovery.
 
 ### `check`
 
@@ -88,6 +109,28 @@ and is never rewritten. It preserves strings, numeric literal spelling,
 comments and at most one blank line. The style is four-space indentation, one
 statement or field per line, inline call/import lists, and multi-line brace
 blocks and list literals. Trailing comments may be promoted to their own line.
+
+### `lock`
+
+Resolves the discovered source packages and writes `fugue.lock`. By default the
+lock is written next to the source file; `--lockfile PATH` selects another
+location. The lock records each package's exact name, version, source path
+(relative to the lock) and dependency names:
+
+```toml
+lock_version = 1
+
+[[package]]
+dependencies = ["std"]
+name = "show"
+source = "lib/show"
+version = "0.1.0"
+```
+
+`check`, `inspect`, `build`, `run` and `lsp` verify an existing `fugue.lock`
+automatically. `--locked` requires the lock to exist and match; a missing or
+stale lock is an error. `fugue lock` is the update command and replaces the lock
+without requiring it to be current.
 
 ### `inspect`
 
@@ -266,7 +309,8 @@ faithfully.
 | `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; body `state`, `on` handlers and `expand` blocks are expanded |
 | `expand (index, item) in list` | elaboration-time unroll of a finite `List<Step>`; items and fields are type-checked |
 | `time::Sequence { steps: [...]; start: Event<Unit>; stop: Event<Unit>; }` | source `lib/std/time` module over `List<Step>`; each `start` schedules the steps relative to that event and `stop` cancels pending steps |
-| `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directory packages read `fugue.toml` and `[exports].modules` |
+| `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directory packages read `fugue.toml`, `[exports].modules` and `[dependencies]` |
+| `fugue lock` / `fugue.lock` | resolves package versions and relative sources; `--locked` requires an exact match |
 | `action { <input>.emit(literal); }` | captured as a finite action plan; sequences and handlers both lower host input writes |
 | `on event[(payload)] { <input>.emit(value); }` | lowered to `Graph.handlers`; `value` may be a literal or the captured event payload |
 | `on event { <operator>.<action>(...); }` | lowered to a typed effect action plan when the operator descriptor exposes the action; it runs after the event tag commits |
@@ -331,14 +375,15 @@ cargo test --workspace
 
 The CLI integration tests use the built binary through
 `CARGO_BIN_EXE_fugue` and cover valid check/fmt/inspect/build, invalid source
-with a span, warnings with and without `--deny-warnings`, usage errors, and an
-LSP initialize/diagnostics/formatting round trip.
+with a span, warnings with and without `--deny-warnings`, usage errors, package
+dependency and lock updates, and an LSP initialize/diagnostics/formatting round
+trip.
 
 ## 7. Deferred
 
-* Native package manifests, package versioning/dependencies and module
-  discovery; the compiler API accepts a `Registry` and the CLI exposes only the
-  built-in `demo` registry.
+* Native package manifests, registry-backed artifact discovery and package
+  resolution across multiple versions; the source package resolver keeps one
+  active version per package name.
 * Full unit/dimension algebra; only `Duration`/time literals in `ms`/`s` are
   lowered. `dB`, `m`, `deg` and other dimensioned literals are rejected.
 * Full stream/DSP audio graphs, mixing, sample-accurate automation and

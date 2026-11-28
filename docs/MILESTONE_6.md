@@ -357,16 +357,16 @@ stable.
 
 ## 10. Deferred and open
 
-* Native package manifests, package version pinning and package artifact
-  discovery.
+* Native package manifests, registry-backed artifact discovery and multiple
+  active versions of one source-package name.
 * Full unit/dimension algebra and dimensioned wire schemas; v1 supports
   dimensionless scalars and `Duration`/time only.
 * Assets, media operators, non-constant general handler expressions, general
   state expressions and dynamic sequence actions in textual lowering.
 * Scene/spatial declarations, bind/observe and GDTF/MVR (milestone 7).
 * `fugue deploy`, full audio stream/DSP graphs, canonical Graph assets (A.7),
-  module state/placement propagation, package versioning and live REPL/editor
-workflows beyond the minimal LSP.
+  module state/placement propagation and live REPL/editor workflows beyond the
+  minimal LSP.
 * Canonical artifact serialization; `fugue build --json` emits a deterministic
   summary (`name`, revision, counts), not a canonical graph artifact.
 * Complete error recovery for every malformed grammar production and recovery

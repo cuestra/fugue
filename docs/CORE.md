@@ -299,8 +299,8 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 
 - general state expressions, conditional/stateful operator bodies and placement
   propagation;
-- version pinning, dependency resolution, package digests and package artifact
-  discovery;
+- package digests, registry-backed artifact discovery and resolving multiple
+  versions of one package name in a single compilation;
 - generic constructors from arbitrary packages;
 - non-constant general handler expressions, record defaults and optional
   fields, and runtime records/actions;

@@ -23,6 +23,7 @@ fugue-ir = { workspace = true }
 fugue-media = { path = "../fugue-media" }
 fugue-runtime = { workspace = true }
 fugue-sdk = { workspace = true }
+semver = "1"
 toml = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "io-std"] }
 tower-lsp-server = "0.23"

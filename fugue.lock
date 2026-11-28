@@ -1,0 +1,13 @@
+lock_version = 1
+
+[[package]]
+dependencies = []
+name = "std"
+source = "lib/std"
+version = "0.1.0"
+
+[[package]]
+dependencies = []
+name = "time"
+source = "lib/std/time"
+version = "0.1.0"
