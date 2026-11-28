@@ -13,7 +13,7 @@ use fugue_sdk::builder::{CORE_VERSION, SOURCE_KIND};
 use crate::ast::{
     Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl as AstClock, Connection,
     ConstructField, DeployStmt, Expr, Item, Literal, ModuleDecl, ModuleMember, ModulePortDirection,
-    Program, TypeExpr, UnaryOp, UnsupportedDecl,
+    Program, TypeExpr, UnaryOp, UnsupportedDecl, UseDecl,
 };
 use crate::parser::parse_with_recovery;
 use crate::source::{SourceMap, Span};
@@ -319,6 +319,7 @@ struct Lowerer<'r> {
     modules: Vec<CompiledModule>,
     module_names: BTreeSet<String>,
     module_decls: BTreeMap<String, ModuleDecl>,
+    use_aliases: BTreeMap<String, String>,
     schedules: Vec<ScheduledInput>,
     scope_prefix: String,
     constants: BTreeMap<String, Value>,
@@ -341,6 +342,7 @@ impl<'r> Lowerer<'r> {
             modules: Vec::new(),
             module_names: BTreeSet::new(),
             module_decls: BTreeMap::new(),
+            use_aliases: BTreeMap::new(),
             schedules: Vec::new(),
             scope_prefix: String::new(),
             constants: BTreeMap::new(),
@@ -396,6 +398,7 @@ impl<'r> Lowerer<'r> {
                     }
                 }
                 Item::Node(_) => {}
+                Item::Use(use_decl) => self.lower_use(use_decl),
                 Item::Clock(clock) => self.lower_clock(clock),
                 Item::Binding(binding) => self.lower_binding(binding),
                 Item::Connection(connection) => self.lower_connection(connection),
@@ -589,7 +592,7 @@ impl<'r> Lowerer<'r> {
         let Expr::Construct { path, fields, span } = expr else {
             return None;
         };
-        let path = path.join("::");
+        let path = self.apply_use_path(&path.join("::"));
         match self.packages.constructor(&path) {
             Some(ConstructorKind::TimeSequence) => {
                 self.lower_time_sequence(name.unwrap_or("time::Sequence"), fields, *span);
@@ -1744,6 +1747,86 @@ impl<'r> Lowerer<'r> {
         None
     }
 
+    fn lower_use(&mut self, use_decl: &UseDecl) {
+        let prefix = use_decl.path.join("::");
+        if use_decl.glob {
+            let candidates: Vec<String> = self
+                .module_decls
+                .keys()
+                .filter(|name| name.starts_with(&format!("{prefix}::")))
+                .cloned()
+                .collect();
+            if candidates.is_empty() {
+                self.error(
+                    "E_UNKNOWN_USE",
+                    format!("no package module matches `{prefix}::*`"),
+                    use_decl.span,
+                );
+                return;
+            }
+            for target in candidates {
+                let alias = target.rsplit("::").next().unwrap_or(&target).to_owned();
+                self.insert_use_alias(alias, target, use_decl.span);
+            }
+            return;
+        }
+        if use_decl.names.is_empty() {
+            let target = prefix;
+            let alias = use_decl
+                .alias
+                .clone()
+                .or_else(|| target.rsplit("::").next().map(str::to_owned))
+                .unwrap_or_default();
+            self.insert_use_alias(alias, target, use_decl.span);
+            return;
+        }
+        for name in &use_decl.names {
+            let target = format!("{prefix}::{}", name.name);
+            let alias = name.alias.clone().unwrap_or_else(|| name.name.clone());
+            self.insert_use_alias(alias, target, name.span);
+        }
+    }
+
+    fn insert_use_alias(&mut self, alias: String, target: String, span: Span) {
+        if !self.module_decls.contains_key(&target) {
+            self.error(
+                "E_UNKNOWN_USE",
+                format!("use target `{target}` is not an imported module"),
+                span,
+            );
+            return;
+        }
+        if let Some(existing) = self.use_aliases.get(&alias) {
+            if existing != &target {
+                self.error(
+                    "E_DUPLICATE_USE",
+                    format!("use alias `{alias}` already refers to `{existing}`"),
+                    span,
+                );
+            }
+            return;
+        }
+        self.use_aliases.insert(alias, target);
+    }
+
+    fn apply_use_path(&self, path: &str) -> String {
+        if let Some(target) = self.use_aliases.get(path) {
+            return target.clone();
+        }
+        let mut parts = path.split("::");
+        let first = parts.next().unwrap_or_default();
+        if let Some(target) = self.use_aliases.get(first) {
+            let rest = parts.collect::<Vec<_>>().join("::");
+            if rest.is_empty() {
+                target.clone()
+            } else {
+                format!("{target}::{rest}")
+            }
+        } else {
+            path.to_owned()
+        }
+    }
+
     fn lower_module(&mut self, module: &ModuleDecl) {
         if !self.module_names.insert(module.name.clone()) {
             self.error(
@@ -1862,6 +1945,7 @@ impl<'r> Lowerer<'r> {
 fn item_span(item: &Item) -> Span {
     match item {
         Item::Import(value) => value.span,
+        Item::Use(value) => value.span,
         Item::Asset(value) => value.span,
         Item::Clock(value) => value.span,
         Item::Node(value) => value.span,

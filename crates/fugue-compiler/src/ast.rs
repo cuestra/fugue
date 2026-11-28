@@ -10,6 +10,7 @@ pub struct Program {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Import(ImportDecl),
+    Use(UseDecl),
     Asset(AssetDecl),
     Clock(ClockDecl),
     Node(NodeDecl),
@@ -24,6 +25,22 @@ pub enum Item {
 pub struct ImportDecl {
     pub path: Vec<String>,
     pub names: Vec<String>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UseDecl {
+    pub path: Vec<String>,
+    pub alias: Option<String>,
+    pub names: Vec<UseName>,
+    pub glob: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UseName {
+    pub name: String,
+    pub alias: Option<String>,
     pub span: Span,
 }
 

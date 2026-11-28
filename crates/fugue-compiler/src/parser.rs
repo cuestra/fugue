@@ -4,6 +4,7 @@ use crate::ast::{
     ActionStmt, Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl, Connection,
     ConstructField, DeployStmt, Expr, ImportDecl, Item, Literal, ModuleDecl, ModuleMember,
     ModuleParam, ModulePortDirection, NodeDecl, Program, TypeExpr, UnaryOp, UnsupportedDecl,
+    UseDecl, UseName,
 };
 use crate::lexer::{Token, TokenKind, lex};
 use crate::source::Span;
@@ -96,6 +97,8 @@ impl Parser {
         let placement = self.optional_placement();
         if self.eat_ident("import") {
             Ok(Item::Import(self.parse_import()?))
+        } else if self.eat_ident("use") {
+            Ok(Item::Use(self.parse_use()?))
         } else if self.eat_ident("asset") {
             Ok(Item::Asset(self.parse_asset()?))
         } else if self.eat_ident("clock") {
@@ -282,6 +285,62 @@ impl Parser {
         Ok(ImportDecl {
             path,
             names,
+            span: start.join(end),
+        })
+    }
+
+    fn parse_use(&mut self) -> Result<UseDecl, ParseError> {
+        let start = self.previous_span();
+        let mut path = vec![self.expect_ident()?];
+        while self.at_punct(&TokenKind::ColonColon)
+            && !matches!(
+                self.tokens.get(self.position + 1).map(|token| &token.kind),
+                Some(TokenKind::LBrace) | Some(TokenKind::Star)
+            )
+        {
+            self.position += 1;
+            path.push(self.expect_ident()?);
+        }
+        let mut alias = None;
+        let mut names = Vec::new();
+        let mut glob = false;
+        if self.eat_punct(TokenKind::ColonColon) {
+            if self.eat_punct(TokenKind::Star) {
+                glob = true;
+            } else {
+                self.expect_punct(TokenKind::LBrace)?;
+                while !self.eat_punct(TokenKind::RBrace) {
+                    let item_start = self.peek().span;
+                    let name = self.expect_ident()?;
+                    let item_alias = if self.eat_ident("as") {
+                        Some(self.expect_ident()?)
+                    } else {
+                        None
+                    };
+                    names.push(UseName {
+                        name,
+                        alias: item_alias,
+                        span: item_start.join(self.previous_span()),
+                    });
+                    if self.eat_punct(TokenKind::Comma) {
+                        if self.eat_punct(TokenKind::RBrace) {
+                            break;
+                        }
+                        continue;
+                    }
+                    self.expect_punct(TokenKind::RBrace)?;
+                    break;
+                }
+            }
+        } else if self.eat_ident("as") {
+            alias = Some(self.expect_ident()?);
+        }
+        let end = self.expect_semicolon()?;
+        Ok(UseDecl {
+            path,
+            alias,
+            names,
+            glob,
             span: start.join(end),
         })
     }

@@ -65,6 +65,19 @@ modules become available as `package::Module` constructors. The CLI exposes this
 as `--package NAME=FILE` and supports directory packages such as `--package
 std=lib/std`.
 
+Rust-like `use` directives shorten constructor paths:
+
+```fugue
+import std;
+use std::{Constant, Identity as Id};
+
+let c = Constant { value: 0.5; };
+let i = Id { value: c.result; };
+```
+
+`use package::*;` imports all module names from a registered package. Duplicate
+aliases and unknown targets diagnose during resolution.
+
 ### Actions
 
 `action { ... }` captures a finite statement list. In this slice actions support

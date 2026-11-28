@@ -188,6 +188,7 @@ The first lowering target is the control graph that the current IR can express:
 | Construct | v1 behavior |
 |---|---|
 | `import` | module requirement; source packages loaded via `--package NAME=FILE\|DIR`, native packages from the registry |
+| `use package::{Module as Alias};` | resolves imported module constructors under local aliases |
 | `node` / `@node` placement | lowered |
 | `clock` with `ms`/`s` period | lowered |
 | `let` / `signal` with scalar/`Signal` types | lowered for supported scalar/time types |
@@ -339,7 +340,7 @@ stable.
 * `crates/fugue-cli/tests/cli.rs` covers check, inspect, build, local run,
   real-time pacing, inputs, virtual-time advance, an 11-second sequence, sACN
   and OSC loopback sinks, JSON summaries, spans, warning policy and exit codes.
-* The closeout run is 197 integration tests and 2 doctests, with
+* The closeout run is 199 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 

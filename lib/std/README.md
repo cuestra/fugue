@@ -15,5 +15,12 @@ Current modules:
 * `std::Constant { value: F64 }`
 * `std::Identity { value: Signal<F64> }`
 
+Use directives shorten references:
+
+```fugue
+import std;
+use std::{Constant, Identity as Id};
+```
+
 The native `time` package supplies `time::Sequence` and `time::Step`. Manifest
 discovery, version pinning and more standard modules are next.

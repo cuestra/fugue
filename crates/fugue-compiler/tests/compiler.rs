@@ -125,7 +125,7 @@ fn module_declarations_are_parsed_and_bounded_checked() {
 module Clamp {
     input value: Signal<F64>;
     output result: Signal<F64>;
-    result <- demo.clamp(value);
+    result <- test.mul2(value);
 }
 "#;
     let output = compile("module", source, &registry());
@@ -191,6 +191,52 @@ let out = test.inc1(g.result);
             .is_some()
     );
     assert!(graph.operator(&fugue_ir::OperatorId::new("out")).is_some());
+}
+
+#[test]
+fn use_directives_alias_package_modules() {
+    let mut packages = PackageRegistry::stdlib();
+    packages
+        .register_source_package(
+            "lib",
+            r#"
+module Gain {
+    input value: Signal<F64>;
+    output result: Signal<F64>;
+    result <- test.mul2(value);
+}
+module Identity {
+    input value: Signal<F64>;
+    output result: Signal<F64>;
+    result <- value;
+}
+"#,
+        )
+        .unwrap();
+    let source = r#"
+import lib;
+use lib::{Gain as G, Identity};
+signal level: Signal<F64> = 0.0;
+let a = G { value: level; };
+let b = Identity { value: a.result; };
+let out = test.inc1(b.result);
+"#;
+    let output = compile_with_packages("use", source, &registry(), &packages);
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert!(graph.operator(&fugue_ir::OperatorId::new("out")).is_some());
+}
+
+#[test]
+fn use_of_unknown_or_unimported_module_is_diagnosed() {
+    let source = "import time;\nuse time::Missing;\n";
+    let output = compile("use", source, &registry());
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E_UNKNOWN_USE")
+    );
 }
 
 #[test]

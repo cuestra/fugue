@@ -44,7 +44,7 @@ fugue help
 registry; it is also the default. `--package NAME=FILE|DIR` loads a Fugue source
 package before compiling; a directory package is the concatenation of its sorted
 `.fugue` files, and imported modules are available as `package::Module`
-constructors.
+constructors. `use package::{Module as Alias};` shortens those references.
 
 ### `check`
 
@@ -194,7 +194,8 @@ faithfully.
 
 | Construct | v1 behavior |
 |---|---|
-| `import` | becomes a `ModuleRequirement` with version `0.3`; source packages can be loaded with `--package NAME=FILE`, native packages come from the registry |
+| `import` | becomes a `ModuleRequirement` with version `0.3`; source packages can be loaded with `--package NAME=FILE\|DIR`, native packages come from the registry |
+| `use package::Module;` / `use package::{Module as Alias};` | aliases imported module constructors; `use package::*` imports all module names |
 | `node`, `@node` placement | lowered; placement must name a declared node |
 | `clock ... = domain(period: 20ms)` | lowered as `ClockDecl`; `ms` and `s` supported; clock domain is a string in v1 |
 | `signal name: Signal<T> = literal` | lowered as the host-driven `fugue.core.source`, matching `GraphBuilder::declare_input` |
