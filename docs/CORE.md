@@ -1,8 +1,9 @@
 # Core language slice: modules, constructors, events, actions and time
 
 **Status:** implemented as the Core 0.5 package/module slice plus the Core 0.6A
-event/handler, Core 0.6B payload/timer and Core 0.6C typed-action slices. This
-is still a subset of the full DESIGN §21 / LANGUAGE_SPEC §14 package model.
+event/handler, Core 0.6B payload/timer, Core 0.6C typed-action and Core 0.6D
+scheduled-action slices. This is still a subset of the full DESIGN §21 /
+LANGUAGE_SPEC §14 package model.
 
 ## Implemented
 
@@ -149,8 +150,8 @@ The action lowers to a finite `HandlerActionTarget::Effect` plan with an effect
 label, fixed payload and typed captures. The runtime resolves constants or the
 event payload after commit and queues an ordinary `EffectRecord`; it does not
 call a native closure. `audio.player` also exposes `play()` and `pause()`.
-Handler effect actions are supported; effect actions in `time::Sequence` remain
-deferred, as do non-constant general action expressions and module handlers.
+Both handler and sequence effect actions are supported. Non-constant general
+action expressions and module handlers remain deferred.
 `examples/effect-action.fugue` is the executable example.
 
 ### Actions
@@ -162,16 +163,17 @@ only deterministic host-input writes:
 action { rms.emit(0.05); }
 ```
 
-Sequence actions lower into `ScheduledInput` metadata; handler actions become
-`Graph.handlers` entries executed by the runtime. Handler effect actions use the
-target operator's named action descriptor and become finite effect plans. Other
-action targets are reported as unsupported rather than silently ignored.
+Sequence actions lower into `ScheduledAction` metadata; handler actions become
+`Graph.handlers` entries executed by the runtime. Both use the same action plan:
+a host-input write or a named effect action declared by an operator. Scheduled
+actions are applied at their relative instant, and effect actions queue an
+`EffectRecord` after that tag commits.
 
 ### Stdlib time
 
 `time::Sequence` and `time::Step` are the first standard-library constructors.
-`fugue run` turns their actions into scheduled input writes, and auto-advances
-to the last step when no explicit `--advance` is supplied.
+`fugue run` turns their actions into scheduled input writes or effect plans, and
+auto-advances to the last step when no explicit `--advance` is supplied.
 
 The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 `time::Sequence`.
@@ -186,6 +188,7 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - `examples/events.fugue` runs a payload-carrying event and handler;
 - `examples/timer-event.fugue` runs a periodic event source under virtual time;
 - `examples/effect-action.fugue` lowers a typed handler action to an effect plan;
+- `examples/sequence-action.fugue` schedules typed effect actions;
 - existing control, audio and CLI tests remain green.
 
 ## Deferred
@@ -194,7 +197,6 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - version pinning, dependency resolution, package digests and package artifact
   discovery;
 - generic constructors from arbitrary packages;
-- non-constant general handler expressions, sequence effect actions and module
-  handlers;
+- non-constant general handler expressions and module handlers;
 - `Stream`/UI/spatial package libraries;
 - registry introspection and native package manifests.

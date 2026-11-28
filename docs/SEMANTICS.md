@@ -42,6 +42,7 @@ slice-1 defaults:
 | Clock tick | 0 | `clock:<id>` | 0 |
 | Host input | declared, default 0 | `host` | monotonic counter |
 | Handler action | 0 | `handler:<id>` | monotonic handler counter |
+| Scheduled action | 0 | `schedule` | monotonic host/schedule counter |
 
 A **higher** priority runs first — the direction LANGUAGE_SPEC §5 now states, and
 the reason the initial commit sits at `i32::MAX`: logical zero seeds the graph
@@ -437,6 +438,13 @@ after the event tag has committed, and independent handlers are ordered by their
 stable handler id. Effect actions become ordinary `EffectRecord`s with the
 target operator, action label, fixed fields and resolved arguments; they do not
 invoke native closures.
+
+`time::Sequence` uses the same `HandlerAction` plan, but the compiler emits a
+scheduled action with a relative `at` time instead of a handler. The executor
+stores future actions alongside scheduled inputs; when logical time reaches the
+action's instant, it applies input writes and queues effect plans as an ordinary
+cause. Scheduled effect actions are recorded in the trace and replayed at their
+tags.
 
 `time::every(period)` adds a timer clock and a `fugue.core.clock_event` operator
 with an `OnClock` trigger. It emits `Unit` once per tick. The clock is an

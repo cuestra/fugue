@@ -133,11 +133,10 @@ pub struct CompiledModule {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ScheduledInput {
+pub struct ScheduledAction {
     pub sequence: String,
     pub at: Duration,
-    pub endpoint: Endpoint,
-    pub value: Value,
+    pub action: HandlerAction,
 }
 
 #[derive(Clone, Debug)]
@@ -149,8 +148,9 @@ pub struct CompileOutput {
     pub assets: Vec<CompiledAsset>,
     /// Module declarations, in declaration order.
     pub modules: Vec<CompiledModule>,
-    /// Deterministic sequence actions lowered to future host input writes.
-    pub schedules: Vec<ScheduledInput>,
+    /// Deterministic sequence actions lowered to future input writes or
+    /// effect plans.
+    pub schedules: Vec<ScheduledAction>,
 }
 
 impl CompileOutput {
@@ -365,7 +365,7 @@ struct Lowerer<'r> {
     module_names: BTreeSet<String>,
     module_decls: BTreeMap<String, ModuleDecl>,
     use_aliases: BTreeMap<String, String>,
-    schedules: Vec<ScheduledInput>,
+    schedules: Vec<ScheduledAction>,
     scope_prefix: String,
     constants: BTreeMap<String, Value>,
     next_edge: u64,
@@ -675,15 +675,6 @@ impl<'r> Lowerer<'r> {
             );
             return None;
         };
-        if site == ActionSite::Sequence {
-            self.error(
-                "E_UNSUPPORTED_SEQUENCE_ACTION",
-                "effect actions in sequences are not lowered in v1",
-                *span,
-            );
-            return None;
-        }
-
         let mut arguments = Vec::new();
         let mut seen = BTreeSet::new();
         let mut positional = 0usize;
@@ -1148,22 +1139,10 @@ impl<'r> Lowerer<'r> {
                 if let Some(action) =
                     self.lower_action(ActionSite::Sequence, &statement.expr, statement.span, None)
                 {
-                    let HandlerActionTarget::Input { endpoint } = action.target else {
-                        unreachable!("sequence effect actions are rejected before this point");
-                    };
-                    let value = action
-                        .arguments
-                        .into_iter()
-                        .find_map(|(name, value)| match value {
-                            HandlerActionValue::Constant(value) if name == "value" => Some(value),
-                            _ => None,
-                        })
-                        .expect("input actions always carry a constant value");
-                    self.schedules.push(ScheduledInput {
+                    self.schedules.push(ScheduledAction {
                         sequence: sequence.to_owned(),
                         at,
-                        endpoint,
-                        value,
+                        action,
                     });
                 }
             }

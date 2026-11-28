@@ -10,8 +10,8 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use fugue_compiler::{
-    CompileDiagnostic, CompileOutput, PackageRegistry, SourceMap, compile_file_with_packages,
-    format_source,
+    CompileDiagnostic, CompileOutput, PackageRegistry, ScheduledAction, SourceMap,
+    compile_file_with_packages, format_source,
 };
 use fugue_io::{OscArg, OscMessage, OscSender, SacnLevel, SacnSender};
 use fugue_ir::{Duration, Endpoint, Graph, Severity, TypeSchema, Value, element_schema};
@@ -664,9 +664,7 @@ fn run_graph(
     }
 
     for schedule in &output.schedules {
-        if let Err(error) =
-            exec.schedule_input_value(&schedule.endpoint, schedule.value.clone(), schedule.at)
-        {
+        if let Err(error) = exec.schedule_action(schedule.action.clone(), schedule.at) {
             eprintln!(
                 "fugue run: cannot schedule sequence `{}` at {}: {error}",
                 schedule.sequence, schedule.at
@@ -912,7 +910,7 @@ fn start_audio(
 fn run_realtime(
     exec: &mut Executor,
     end_ns: i64,
-    schedules: &[fugue_compiler::ScheduledInput],
+    schedules: &[ScheduledAction],
     sinks: &mut EffectSinks,
     sent_effects: &mut usize,
 ) -> Result<(), String> {

@@ -35,10 +35,9 @@ The slice must show:
   the CLI uses a built-in registry and the compiler API accepts a `Registry`;
 * full unit/dimension algebra beyond `Duration`/time in the v1 lowering;
 * assets beyond the Audio/player subset, video/media operators, non-constant
-  general handler expressions, sequence effect actions, most sequence actions,
-  scenes, bind/observe and the spatial profile in the lowering path; their
-  syntax may parse, but they produce `E_UNSUPPORTED_*` diagnostics until the
-  relevant IR exists;
+  general handler expressions, most sequence actions, scenes, bind/observe and
+  the spatial profile in the lowering path; their syntax may parse, but they
+  produce `E_UNSUPPORTED_*` diagnostics until the relevant IR exists;
 * a live/REPL editor or language server;
 * distributed deployment commands (`fugue deploy`, remote prepare/arm/start)
   beyond what the milestone-5 host APIs already provide;
@@ -196,14 +195,14 @@ The first lowering target is the control graph that the current IR can express:
 | `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` creates a timer event source |
 | `on event[(payload)] { <host-input>.emit(value); }` | lowered to `Graph.handlers`; the action value may be a literal or the payload |
 | `on event { <operator>.<action>(...); }` | lowered to a typed effect-action plan declared by the operator descriptor |
+| `time::Sequence` / `time::Step` | `at` offsets lower actions to scheduled input writes or effect plans |
 | calls, member calls, pipelines | resolved and lowered |
 | connections / `deploy { place; edge }` | lowered |
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; other kinds unsupported |
 | `audio.player(asset: NAME)` | lowered as one effect-driven player with gain/play inputs |
 | `module` | parameterized modules expand input/output ports, body `let`/`signal` declarations and stable IDs |
-| `time::Sequence` / `time::Step` | package-registered constructors lowered to scheduled host input writes |
-| `action { <input>.emit(literal); }` | lowered to scheduled host input writes |
-| other constructors/action targets, sequence effect actions, module `state`, placement propagation | parsed; lowering deferred |
+| `action { ... }` | lowered to scheduled input writes or effect plans |
+| other constructors/action targets, module `state`, placement propagation | parsed; lowering deferred |
 | `deploy { bind; observe; }` | parsed; spatial lowering deferred |
 | `scene` / spatial objects | parsed; lowering deferred |
 | units other than time | parsed; `E_UNSUPPORTED_UNIT` |
@@ -343,10 +342,11 @@ stable.
 * `crates/fugue-compiler/tests/format.rs` covers canonical formatting,
   idempotence, malformed-source rejection and graph equivalence.
 * `crates/fugue-cli/tests/cli.rs` covers check, fmt, inspect, build, local run,
-  real-time pacing, inputs, virtual-time advance, an 11-second sequence, sACN
-  and OSC loopback sinks, JSON summaries, spans, warning policy, payload-bearing
-  events, timer events, typed effect actions and exit codes.
-* The closeout run is 211 integration tests and 2 doctests, with
+  real-time pacing, inputs, virtual-time advance, an 11-second sequence,
+  scheduled effect actions, sACN and OSC loopback sinks, JSON summaries, spans,
+  warning policy, payload-bearing events, timer events, typed effect actions and
+  exit codes.
+* The closeout run is 214 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 
@@ -357,8 +357,8 @@ stable.
 * Full unit/dimension algebra and dimensioned wire schemas; v1 supports
   dimensionless scalars and `Duration`/time only.
 * Assets, media operators, non-constant general handler expressions and
-  sequence effect actions in textual lowering; sequence actions beyond
-  deterministic input writes remain deferred.
+  dynamic sequence actions in textual lowering; sequence actions are limited to
+  deterministic input writes and finite effect plans.
 * Scene/spatial declarations, bind/observe and GDTF/MVR (milestone 7).
 * `fugue deploy`, full audio stream/DSP graphs, canonical Graph assets (A.7),
   module state/placement propagation, package versioning and a live REPL/editor.

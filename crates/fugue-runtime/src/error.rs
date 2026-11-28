@@ -116,6 +116,13 @@ pub enum ExecError {
         at_ns: i64,
         now_ns: i64,
     },
+    /// A scheduled sequence action was declared for an instant that has
+    /// already passed.
+    LateAction {
+        action: String,
+        at_ns: i64,
+        now_ns: i64,
+    },
     /// A trace is being replayed against a graph or cause sequence it was not
     /// recorded from. Replay is only deterministic for the same artifact and
     /// operator versions (LANGUAGE_SPEC.md §5, DESIGN.md §14).
@@ -279,6 +286,15 @@ impl fmt::Display for ExecError {
             } => write!(
                 f,
                 "input `{endpoint}` was scheduled for {at_ns}ns, which is before the current \
+                 instant {now_ns}ns; late policies are declared, and the default is to reject"
+            ),
+            ExecError::LateAction {
+                action,
+                at_ns,
+                now_ns,
+            } => write!(
+                f,
+                "action `{action}` was scheduled for {at_ns}ns, which is before the current \
                  instant {now_ns}ns; late policies are declared, and the default is to reject"
             ),
             ExecError::TraceMismatch { detail } => {

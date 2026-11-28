@@ -27,7 +27,7 @@
 //! # }
 //! ```
 
-use fugue_ir::{ClockId, Duration, Endpoint, Graph, Tag, Value};
+use fugue_ir::{ClockId, Duration, Endpoint, Graph, HandlerAction, Tag, Value};
 use fugue_sdk::Registry;
 
 use crate::error::ExecError;
@@ -40,6 +40,8 @@ pub enum TraceCause {
     External { endpoint: Endpoint, value: Value },
     /// A tick of a periodic control clock.
     Tick { clock: ClockId },
+    /// A sequence action applied at its scheduled tag.
+    Action { action: HandlerAction },
 }
 
 /// One applied cause and the tag it ran at.

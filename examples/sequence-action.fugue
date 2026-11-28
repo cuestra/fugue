@@ -1,0 +1,22 @@
+// A time sequence that schedules typed effect actions.
+//
+// `demo.command.set` lowers to a finite effect plan. The sequence runner
+// applies each plan at its relative step time.
+//
+// Run from the repository root:
+//   fugue run examples/sequence-action.fugue --virtual
+
+let fixture = demo.command();
+
+let look = time::Sequence {
+    steps: [
+        time::Step {
+            at: 1s;
+            action: action { fixture.set(level: 0.25); };
+        },
+        time::Step {
+            at: 2s;
+            action: action { fixture.set(level: 0.75); };
+        },
+    ];
+};

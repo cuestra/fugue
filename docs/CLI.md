@@ -157,6 +157,8 @@ Behavior:
   duration as well. `--virtual` executes the same schedule without sleeping;
 * when a sequence has future cues and no `--advance` is given, `run` runs to the
   final cue automatically; an explicit shorter `--advance` stops earlier;
+* sequence actions may write host inputs or queue effect plans; effects are
+  printed and sent through the configured OSC/sACN sinks after their tag commits;
 * timer events from `time::every` fire only when logical time reaches a tick, so
   use `--advance` to run them; an `on` handler's host-input write commits in the
   next microstep at the same instant;
@@ -236,13 +238,13 @@ faithfully.
 | `audio.player(asset: NAME)` | lowered as an effect operator; `gain`/`play` inputs and `audio.player` effects |
 | `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` creates a timer source; `T` must be a supported scalar |
 | `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; state/placement propagation deferred |
-| `time::Sequence { steps: [...] }` | package-registered standard-library constructor; lowers `time::Step` offsets and actions to scheduled host input writes |
+| `time::Sequence { steps: [...] }` | package-registered standard-library constructor; lowers `time::Step` offsets to scheduled input or effect actions |
 | `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directory packages read `fugue.toml` and `[exports].modules` |
-| `action { <input>.emit(literal); }` | captured as a finite action plan; sequence lowering supports host input writes only |
+| `action { <input>.emit(literal); }` | captured as a finite action plan; sequences and handlers both lower host input writes |
 | `on event[(payload)] { <input>.emit(value); }` | lowered to `Graph.handlers`; `value` may be a literal or the captured event payload |
 | `on event { <operator>.<action>(...); }` | lowered to a typed effect action plan when the operator descriptor exposes the action; it runs after the event tag commits |
 | `list` literals | parsed; currently consumed by `time::Sequence` |
-| other constructor/action targets, sequence effect actions, module `state`, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |
+| other constructor/action targets, module `state`, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |
 | `deploy { bind; observe; }` | `E_UNSUPPORTED_DEPLOY` |
 | units other than `ms`/`s` | `E_UNSUPPORTED_UNIT` |
 | `output(...)`, capture and export | not lowered; exports remain empty in v1 |
@@ -314,8 +316,8 @@ with a span, warnings with and without `--deny-warnings`, and usage errors.
 * Full stream/DSP audio graphs, mixing, sample-accurate automation and
   resampling; the current graph path is one effect-driven player. Canonical
   assets in `Graph` remain A.7 work in `docs/AUDIO_GRAPH.md`. Sequence actions
-  beyond deterministic `<input>.emit(literal)` writes (effect commands, fades,
-  cancellation) remain deferred; handlers support typed effect actions.
+  beyond deterministic input writes and finite effect plans (fades, cancellation,
+  dynamic targets) remain deferred.
 * Scene/spatial declarations, bind/observe, GDTF/MVR (milestone 7).
 * Explicit output/capture bindings, export inference and textual delayed edges.
 * `fugue deploy` and a live REPL/editor/language server.

@@ -264,6 +264,22 @@ fn event_handler_can_issue_a_typed_effect_action() {
 }
 
 #[test]
+fn sequence_effect_actions_run_in_virtual_time() {
+    let path = example_path("sequence-action.fugue");
+    let (code, stdout, stderr) = run(&["run", &path, "--virtual"], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("schedules: 2"), "{stdout}");
+    assert!(
+        stdout.contains("epoch0@1000000000ns.0 channel=1 level=0.25"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("epoch0@2000000000ns.0 channel=1 level=0.75"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn run_reports_initial_outputs_and_effects() {
     let basic = example_path("basic-level.fugue");
     let (code, stdout, stderr) = run(&["run", &basic], None);

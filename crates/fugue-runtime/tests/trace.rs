@@ -126,6 +126,7 @@ fn replay_reproduces_tags_commits_effects_and_diagnostics() {
             let kind = match &event.cause {
                 TraceCause::External { .. } => "external",
                 TraceCause::Tick { .. } => "tick",
+                TraceCause::Action { .. } => "action",
             };
             (event.tag.logical_ns, event.tag.microstep, kind)
         })

@@ -174,7 +174,47 @@ let look = time::Sequence {
     assert!(!output.has_errors(), "{:?}", output.diagnostics);
     assert_eq!(output.schedules.len(), 2);
     assert_eq!(output.schedules[1].at, fugue_ir::Duration::from_secs(2));
-    assert_eq!(output.schedules[1].value, fugue_ir::Value::F64(0.30));
+    assert_eq!(output.schedules[1].action.target.to_string(), "rms.out");
+    assert_eq!(
+        output.schedules[1].action.arguments,
+        vec![(
+            "value".to_owned(),
+            fugue_ir::HandlerActionValue::Constant(fugue_ir::Value::F64(0.30))
+        )]
+    );
+}
+
+#[test]
+fn sequence_effect_actions_lower_to_scheduled_action_plans() {
+    let source = r#"
+let fixture = test.command();
+let look = time::Sequence {
+    steps: [
+        time::Step {
+            at: 1s;
+            action: action { fixture.set(level: 0.5); };
+        },
+    ];
+};
+"#;
+    let output = compile("sequence-action", source, &event_registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    assert_eq!(output.schedules.len(), 1);
+    assert_eq!(output.schedules[0].at, fugue_ir::Duration::from_secs(1));
+    match &output.schedules[0].action.target {
+        fugue_ir::HandlerActionTarget::Effect { action, label, .. } => {
+            assert_eq!(action, "set");
+            assert_eq!(label, "test.command");
+        }
+        other => panic!("expected effect target, got {other}"),
+    }
+    assert_eq!(
+        output.schedules[0].action.arguments,
+        vec![(
+            "level".to_owned(),
+            fugue_ir::HandlerActionValue::Constant(fugue_ir::Value::F64(0.5))
+        )]
+    );
 }
 
 #[test]

@@ -14,7 +14,7 @@ pub mod source;
 
 pub use compiler::{
     CompileDiagnostic, CompileOutput, CompiledAsset, CompiledModule, PackageRegistry,
-    ScheduledInput, compile, compile_file, compile_file_with_packages, compile_with_packages,
+    ScheduledAction, compile, compile_file, compile_file_with_packages, compile_with_packages,
 };
 pub use formatter::format_source;
 pub use lexer::{Token, TokenKind, lex};

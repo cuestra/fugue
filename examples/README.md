@@ -12,6 +12,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `events.fugue` | A `demo.changes` event source and an `on(value)` handler that forwards the event payload to a host input. |
 | `timer-event.fugue` | A `time::every(500ms)` event source and an `on` handler. |
 | `effect-action.fugue` | A typed `demo.command` handler action lowered to an effect plan. |
+| `sequence-action.fugue` | A `time::Sequence` that schedules typed effect actions. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
 | `stdlib.fugue` | Uses `std::{Constant, Identity}` from the `lib/std` source package through a `use` directive. |
@@ -27,6 +28,7 @@ cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/basic-level.fugue --input level=2
 cargo run -q -p fugue-cli --bin fugue -- run examples/events.fugue --input level=0.5 --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/effect-action.fugue --input level=0.5 --virtual
+cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-action.fugue --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/timer-event.fugue --advance 1.1s --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue --virtual
@@ -46,6 +48,7 @@ with `--features cpal-backend` to hear it. `events.fugue` runs a payload-carryin
 event and `on(value)` handler; `--input level=0.5` changes the source value.
 `timer-event.fugue` fires `time::every(500ms)` and needs `--advance` so virtual
 time reaches its ticks. `effect-action.fugue` turns `fixture.set(level: 255)`
-into a typed effect plan rather than a host-input write. Clocked cross-node
-edges are not part of the current distributed profile, so the clock example
-stays on one node.
+into a typed effect plan rather than a host-input write. `sequence-action.fugue`
+applies those effect plans at relative sequence times. Clocked cross-node edges
+are not part of the current distributed profile, so the clock example stays on
+one node.

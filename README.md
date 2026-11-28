@@ -49,7 +49,7 @@ timing profile and measured behavior. Milestone 6 adds `fugue-compiler` and
 lowering to the canonical IR, stable diagnostics with rendered source locations,
 `fugue check`, `inspect`, `build` and local `run`, graph-driven single-player
 audio, and a first library-first core slice with modules, constructors,
-executable events and handlers, actions and package-backed `time::Sequence`.
+executable events and handlers, typed actions and package-backed `time::Sequence`.
 `docs/CLI.md` records the implemented source subset, CLI behavior and every
 deferral.
 
@@ -96,7 +96,7 @@ code at all; operators are resolved by `(kind, version)` at deployment.
 ## Try it
 
 ```sh
-cargo test          # 211 integration tests and 2 doctests: conformance, validation,
+cargo test          # 214 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
                     # scenario replay, audio contracts, assets, decoding, DSP,
@@ -111,6 +111,7 @@ cargo run -q -p fugue-cli --bin fugue -- build examples/two-node-latest.fugue --
 cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/events.fugue --input level=0.5 --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/effect-action.fugue --input level=0.5 --virtual
+cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-action.fugue --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/timer-event.fugue --advance 1.1s --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/audio-player.fugue --virtual

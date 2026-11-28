@@ -46,9 +46,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fugue_ir::{
-    Consistency, Duration, Endpoint, Epoch, ExecutionClass, Graph, HandlerActionTarget,
-    HandlerActionValue, HandlerId, OperatorId, ParamValue, Severity, Tag, TypeSchema, Value,
-    element_schema, validate,
+    Consistency, Duration, Endpoint, Epoch, ExecutionClass, Graph, HandlerAction,
+    HandlerActionTarget, HandlerActionValue, HandlerId, OperatorId, ParamValue, Severity, Tag,
+    TypeSchema, Value, element_schema, validate,
 };
 use fugue_sdk::{
     ControlOperator, EffectBatch, EvalContext, InputIndex, InputPortRef, InputSnapshot,
@@ -153,6 +153,8 @@ enum CauseKind {
         handler: usize,
         payload: Option<Value>,
     },
+    /// A finite action scheduled by a sequence.
+    ScheduledAction { action: HandlerAction },
 }
 
 impl Cause {
@@ -182,6 +184,15 @@ impl Cause {
             kind: CauseKind::Handler { handler, payload },
         }
     }
+
+    fn scheduled_action(sequence: u64, action: HandlerAction) -> Self {
+        Self {
+            priority: 0,
+            origin: fugue_ir::OriginId::new("schedule"),
+            sequence,
+            kind: CauseKind::ScheduledAction { action },
+        }
+    }
 }
 
 /// One operator instance, its ports, and where its slots live.
@@ -205,24 +216,11 @@ struct OpSlot {
     output_base: usize,
 }
 
-#[derive(Clone)]
-enum RuntimeHandlerAction {
-    Input {
-        slot: usize,
-        value: HandlerActionValue,
-    },
-    Effect {
-        operator: usize,
-        label: String,
-        payload: Vec<(String, HandlerActionValue)>,
-    },
-}
-
 /// A handler lowered onto slots.
 struct HandlerSlot {
     id: HandlerId,
     event_slot: usize,
-    actions: Vec<RuntimeHandlerAction>,
+    actions: Vec<HandlerAction>,
 }
 
 #[derive(Clone, Debug)]
@@ -301,6 +299,8 @@ pub struct Executor {
     /// Timestamped host writes waiting for their instant:
     /// (instant, sequence, slot, value, priority).
     pending_inputs: Vec<(i64, u64, usize, Value, i32)>,
+    /// Timestamped sequence actions waiting for their instant.
+    pending_actions: Vec<(i64, u64, HandlerAction)>,
     dirty_queue: Vec<usize>,
     // observable state
     epoch: Epoch,
@@ -622,10 +622,8 @@ impl Executor {
                                 detail: format!("expected {expected}, found {offered}"),
                             });
                         }
-                        actions.push(RuntimeHandlerAction::Input {
-                            slot: target_slot,
-                            value: value.clone(),
-                        });
+                        let _ = target_slot;
+                        actions.push(action.clone());
                     }
                     HandlerActionTarget::Effect {
                         operator,
@@ -640,16 +638,8 @@ impl Executor {
                                 detail: "the action operator is not in the graph".to_owned(),
                             });
                         };
-                        let mut payload = Vec::with_capacity(fixed.len() + action.arguments.len());
-                        payload.extend(fixed.iter().map(|(name, value)| {
-                            (name.clone(), HandlerActionValue::Constant(value.clone()))
-                        }));
-                        payload.extend(action.arguments.iter().cloned());
-                        actions.push(RuntimeHandlerAction::Effect {
-                            operator: operator_index,
-                            label: label.clone(),
-                            payload,
-                        });
+                        let _ = (operator_index, label, fixed);
+                        actions.push(action.clone());
                     }
                 }
             }
@@ -703,6 +693,7 @@ impl Executor {
             input_changed: Vec::new(),
             pending_effects: Vec::new(),
             pending_inputs: Vec::new(),
+            pending_actions: Vec::new(),
             dirty_queue: Vec::new(),
             epoch: Epoch(0),
             tag: Tag::start(Epoch(0)),
@@ -1325,6 +1316,92 @@ impl Executor {
         Ok(())
     }
 
+    /// Declare a finite sequence action for a future logical instant. The
+    /// action may write a host input or queue an effect plan. Event-payload
+    /// captures are only valid for handlers; scheduled actions are constants.
+    pub fn schedule_action(
+        &mut self,
+        action: HandlerAction,
+        at: Duration,
+    ) -> Result<(), ExecError> {
+        if !self.started {
+            return Err(ExecError::NotStarted);
+        }
+        let now = self.current_instant();
+        if at.as_nanos() < now {
+            return Err(ExecError::LateAction {
+                action: action.target.to_string(),
+                at_ns: at.as_nanos(),
+                now_ns: now,
+            });
+        }
+        self.validate_scheduled_action(&action)?;
+        self.host_sequence += 1;
+        self.pending_actions
+            .push((at.as_nanos(), self.host_sequence, action));
+        Ok(())
+    }
+
+    fn validate_scheduled_action(&self, action: &HandlerAction) -> Result<(), ExecError> {
+        let handler = HandlerId::new("schedule");
+        match &action.target {
+            HandlerActionTarget::Input { endpoint } => {
+                if !self.graph.is_input(endpoint) {
+                    return Err(ExecError::HandlerTarget {
+                        handler,
+                        endpoint: endpoint.clone(),
+                        detail: "a scheduled input action must target a host input".to_owned(),
+                    });
+                }
+                let Some(&slot) = self.slot_of_endpoint.get(endpoint) else {
+                    return Err(ExecError::HandlerTarget {
+                        handler,
+                        endpoint: endpoint.clone(),
+                        detail: "the target is not a declared port".to_owned(),
+                    });
+                };
+                let Some((_, value)) = action.arguments.iter().find(|(name, _)| name == "value")
+                else {
+                    return Err(ExecError::HandlerTarget {
+                        handler,
+                        endpoint: endpoint.clone(),
+                        detail: "the input action has no `value` argument".to_owned(),
+                    });
+                };
+                let HandlerActionValue::Constant(value) = value else {
+                    return Err(ExecError::HandlerPayload { handler });
+                };
+                let expected = &self.schema_of_slot[slot];
+                if !expected.is_compatible_with(&value.schema()) {
+                    return Err(ExecError::SchemaMismatch {
+                        endpoint: endpoint.clone(),
+                        expected: Box::new(expected.clone()),
+                        found: Box::new(value.schema()),
+                    });
+                }
+            }
+            HandlerActionTarget::Effect {
+                operator, label, ..
+            } => {
+                if self.graph.operator_index(operator).is_none() {
+                    return Err(ExecError::HandlerTarget {
+                        handler,
+                        endpoint: Endpoint::new(operator.clone(), label.clone()),
+                        detail: "the action operator is not in the graph".to_owned(),
+                    });
+                }
+                if action
+                    .arguments
+                    .iter()
+                    .any(|(_, value)| matches!(value, HandlerActionValue::EventPayload))
+                {
+                    return Err(ExecError::HandlerPayload { handler });
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn prepare_input(
         &self,
         endpoint: &Endpoint,
@@ -1457,6 +1534,18 @@ impl Executor {
             }
         }
 
+        let pending = std::mem::take(&mut self.pending_actions);
+        for (at_ns, sequence, action) in pending {
+            if at_ns <= target {
+                causes_at
+                    .entry(at_ns)
+                    .or_default()
+                    .push(Cause::scheduled_action(sequence, action));
+            } else {
+                self.pending_actions.push((at_ns, sequence, action));
+            }
+        }
+
         for (instant, causes) in causes_at {
             self.run_causes(instant, causes)?;
         }
@@ -1574,54 +1663,86 @@ impl Executor {
             CauseKind::Handler { handler, payload } => {
                 let id = self.handlers[*handler].id.clone();
                 let actions = self.handlers[*handler].actions.clone();
-                let mut slots = Vec::new();
-                for action in actions {
-                    match action {
-                        RuntimeHandlerAction::Input { slot, value } => {
-                            let value = match value {
-                                HandlerActionValue::Constant(value) => value,
-                                HandlerActionValue::EventPayload => {
-                                    payload.clone().ok_or_else(|| ExecError::HandlerPayload {
-                                        handler: id.clone(),
-                                    })?
-                                }
-                            };
-                            self.slots.staged[slot] = Some(value);
-                            self.slots.staged_dirty[slot] = true;
-                            slots.push(slot);
-                        }
-                        RuntimeHandlerAction::Effect {
-                            operator,
-                            label,
-                            payload: values,
-                        } => {
-                            let mut resolved = Vec::with_capacity(values.len());
-                            for (name, value) in values {
-                                let value = match value {
-                                    HandlerActionValue::Constant(value) => value,
-                                    HandlerActionValue::EventPayload => payload
-                                        .clone()
-                                        .ok_or_else(|| ExecError::HandlerPayload {
-                                            handler: id.clone(),
-                                        })?,
-                                };
-                                resolved.push((name, value));
-                            }
-                            self.pending_effects.push((
-                                operator,
-                                PendingEffect {
-                                    label,
-                                    payload: resolved,
-                                },
-                            ));
-                        }
-                    }
-                }
+                let slots = self.apply_actions(&actions, payload.as_ref(), &id)?;
+                self.mark_dirty_from_slots(&slots);
+            }
+            CauseKind::ScheduledAction { action } => {
+                let id = HandlerId::new("schedule");
+                let slots = self.apply_actions(std::slice::from_ref(action), None, &id)?;
                 self.mark_dirty_from_slots(&slots);
             }
         }
 
         self.run_runnable()
+    }
+
+    fn apply_actions(
+        &mut self,
+        actions: &[HandlerAction],
+        event_payload: Option<&Value>,
+        handler: &HandlerId,
+    ) -> Result<Vec<usize>, ExecError> {
+        let mut slots = Vec::new();
+        for action in actions {
+            match &action.target {
+                HandlerActionTarget::Input { endpoint } => {
+                    let slot = *self.slot_of_endpoint.get(endpoint).ok_or_else(|| {
+                        ExecError::HandlerTarget {
+                            handler: handler.clone(),
+                            endpoint: endpoint.clone(),
+                            detail: "the target is not a declared port".to_owned(),
+                        }
+                    })?;
+                    let Some((_, value)) =
+                        action.arguments.iter().find(|(name, _)| name == "value")
+                    else {
+                        return Err(ExecError::HandlerTarget {
+                            handler: handler.clone(),
+                            endpoint: endpoint.clone(),
+                            detail: "the input action has no `value` argument".to_owned(),
+                        });
+                    };
+                    let value = resolve_action_value(value, event_payload, handler)?.clone();
+                    self.slots.staged[slot] = Some(value);
+                    self.slots.staged_dirty[slot] = true;
+                    slots.push(slot);
+                }
+                HandlerActionTarget::Effect {
+                    operator,
+                    label,
+                    fixed,
+                    ..
+                } => {
+                    let operator = self.graph.operator_index(operator).ok_or_else(|| {
+                        ExecError::HandlerTarget {
+                            handler: handler.clone(),
+                            endpoint: Endpoint::new(operator.clone(), label.clone()),
+                            detail: "the action operator is not in the graph".to_owned(),
+                        }
+                    })?;
+                    let mut payload = Vec::with_capacity(fixed.len() + action.arguments.len());
+                    payload.extend(
+                        fixed
+                            .iter()
+                            .map(|(name, value)| (name.clone(), value.clone())),
+                    );
+                    for (name, value) in &action.arguments {
+                        payload.push((
+                            name.clone(),
+                            resolve_action_value(value, event_payload, handler)?.clone(),
+                        ));
+                    }
+                    self.pending_effects.push((
+                        operator,
+                        PendingEffect {
+                            label: label.clone(),
+                            payload,
+                        },
+                    ));
+                }
+            }
+        }
+        Ok(slots)
     }
 
     fn evaluate_op(&mut self, index: usize, tag: Tag) -> Result<(), ExecError> {
@@ -1849,6 +1970,9 @@ impl Executor {
             CauseKind::Tick { clock } => TraceCause::Tick {
                 clock: clock.clone(),
             },
+            CauseKind::ScheduledAction { action } => TraceCause::Action {
+                action: action.clone(),
+            },
             // Handlers are deterministic consequences of a recorded cause;
             // replay re-runs them from the same event, so storing them would
             // apply each action twice.
@@ -1911,6 +2035,9 @@ impl Executor {
                         });
                     }
                     Cause::tick(clock.clone())
+                }
+                TraceCause::Action { action } => {
+                    Cause::scheduled_action(u64::from(tag.microstep), action.clone())
                 }
             };
 
@@ -2022,5 +2149,20 @@ impl Executor {
     /// internally; public so a host can annotate the log with its own events.
     pub fn push_diagnostic(&mut self, diagnostic: RuntimeDiagnostic) {
         self.diagnostics.push(diagnostic);
+    }
+}
+
+fn resolve_action_value<'a>(
+    value: &'a HandlerActionValue,
+    event_payload: Option<&'a Value>,
+    handler: &HandlerId,
+) -> Result<&'a Value, ExecError> {
+    match value {
+        HandlerActionValue::Constant(value) => Ok(value),
+        HandlerActionValue::EventPayload => {
+            event_payload.ok_or_else(|| ExecError::HandlerPayload {
+                handler: handler.clone(),
+            })
+        }
     }
 }
