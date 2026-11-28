@@ -1,0 +1,10 @@
+// Load with:
+// fugue check examples/package-user.fugue --package lib=examples/lib/gain.fugue
+
+import lib;
+
+node foh;
+
+@foh signal level: Signal<F64> = 1.2;
+@foh let gain = lib::Gain { value: level; };
+@foh let output = demo.clamp(gain.result);

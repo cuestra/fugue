@@ -187,7 +187,7 @@ The first lowering target is the control graph that the current IR can express:
 
 | Construct | v1 behavior |
 |---|---|
-| `import` | module requirement; module availability/dynamic loading deferred |
+| `import` | module requirement; source packages loaded via `--package NAME=FILE`, native packages from the registry |
 | `node` / `@node` placement | lowered |
 | `clock` with `ms`/`s` period | lowered |
 | `let` / `signal` with scalar/`Signal` types | lowered for supported scalar/time types |
@@ -196,11 +196,10 @@ The first lowering target is the control graph that the current IR can express:
 | connections / `deploy { place; edge }` | lowered |
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; other kinds unsupported |
 | `audio.player(asset: NAME)` | lowered as one effect-driven player with gain/play inputs |
-| `module` | parsed/validated; zero-parameter connection-only modules expand through constructors |
-| `time::Sequence` / `time::Step` | lowered to scheduled host input writes |
+| `module` | parameterized modules expand input/output ports, body `let`/`signal` declarations and stable IDs |
+| `time::Sequence` / `time::Step` | package-registered constructors lowered to scheduled host input writes |
 | `action { <input>.emit(literal); }` | lowered to scheduled host input writes |
-| old `sequence` with `<input>.emit(literal)` | compatibility form, lowered to scheduled host input writes |
-| other constructors/action targets, module parameters/body declarations, `handler` | parsed; lowering deferred |
+| other constructors/action targets, module `state`, placement propagation, `handler` | parsed; lowering deferred |
 | `deploy { bind; observe; }` | parsed; spatial lowering deferred |
 | `scene` / spatial objects | parsed; lowering deferred |
 | units other than time | parsed; `E_UNSUPPORTED_UNIT` |
@@ -340,7 +339,7 @@ stable.
 * `crates/fugue-cli/tests/cli.rs` covers check, inspect, build, local run,
   real-time pacing, inputs, virtual-time advance, an 11-second sequence, sACN
   and OSC loopback sinks, JSON summaries, spans, warning policy and exit codes.
-* The closeout run is 192 integration tests and 2 doctests, with
+* The closeout run is 196 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 
@@ -353,7 +352,7 @@ stable.
   actions beyond deterministic input writes remain deferred.
 * Scene/spatial declarations, bind/observe and GDTF/MVR (milestone 7).
 * `fugue deploy`, full audio stream/DSP graphs, canonical Graph assets (A.7),
-  parameterized/full module expansion and a live REPL/editor.
+  module state/placement propagation, package manifests and a live REPL/editor.
 * Canonical artifact serialization; `fugue build --json` emits a deterministic
   summary (`name`, revision, counts), not a canonical graph artifact.
 * Complete error recovery for every malformed grammar production and recovery

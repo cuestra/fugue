@@ -10,6 +10,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `audio-lighting.fugue` | The milestone-4 control graph: an audio RMS source, a control clamp, and an sACN lighting effect across audio/control/lighting nodes. |
 | `sequence-look.fugue` | An 11-second `time::Sequence` of scheduled input writes driving the audio/lighting graph. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
+| `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
 
 Run them from the repository root:
 

@@ -29,19 +29,21 @@ diagnostic is rendered.
 ## 2. Commands
 
 ```text
-fugue check FILE [--deny-warnings] [--registry demo]
-fugue inspect FILE [--registry demo]
-fugue build FILE [--json] [--registry demo]
+fugue check FILE [--package NAME=FILE] [--deny-warnings] [--registry demo]
+fugue inspect FILE [--package NAME=FILE] [--registry demo]
+fugue build FILE [--json] [--package NAME=FILE] [--registry demo]
 fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] \
              [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] \
-             [--audio-gain GAIN] [--asset-root DIR] [--json] [--registry demo]
+             [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE] \
+             [--json] [--registry demo]
 fugue --version
 fugue help
 ```
 
 `FILE` may be `-` to read stdin. `--registry demo` selects the built-in demo
-registry; it is also the default. Dynamic native-module loading is not part of
-this slice.
+registry; it is also the default. `--package NAME=FILE` loads a Fugue source
+package before compiling; imported modules are available as `package::Module`
+constructors.
 
 ### `check`
 
@@ -191,7 +193,7 @@ faithfully.
 
 | Construct | v1 behavior |
 |---|---|
-| `import` | becomes a `ModuleRequirement` with version `0.3`; module availability is not dynamically loaded |
+| `import` | becomes a `ModuleRequirement` with version `0.3`; source packages can be loaded with `--package NAME=FILE`, native packages come from the registry |
 | `node`, `@node` placement | lowered; placement must name a declared node |
 | `clock ... = domain(period: 20ms)` | lowered as `ClockDecl`; `ms` and `s` supported; clock domain is a string in v1 |
 | `signal name: Signal<T> = literal` | lowered as the host-driven `fugue.core.source`, matching `GraphBuilder::declare_input` |
@@ -208,12 +210,12 @@ faithfully.
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; duplicate names and non-Audio kinds diagnose |
 | `audio.player(asset: NAME)` | lowered as an effect operator; `gain`/`play` inputs and `audio.player` effects |
 | `event` | parsed; `E_UNSUPPORTED_EVENT` |
-| `module` with input/output ports | parsed and validated; zero-parameter modules expand connection-only bodies through `let c = Module { input: signal; }` |
-| `time::Sequence { steps: [...] }` | standard-library constructor; lowers `time::Step` offsets and actions to scheduled host input writes |
+| `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; state/placement propagation deferred |
+| `time::Sequence { steps: [...] }` | package-registered standard-library constructor; lowers `time::Step` offsets and actions to scheduled host input writes |
+| `--package NAME=FILE` | source package modules are available after `import NAME` |
 | `action { <input>.emit(literal); }` | captured as a finite action plan; v1 lowers input writes |
 | `list` literals | parsed; currently consumed by `time::Sequence` |
-| old `sequence` with `<input>.emit(literal)` | compatibility form, lowered like `time::Sequence` |
-| other constructor/action targets, module parameters/body declarations, `on`, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |
+| other constructor/action targets, module `state`, `on`, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |
 | `deploy { bind; observe; }` | `E_UNSUPPORTED_DEPLOY` |
 | units other than `ms`/`s` | `E_UNSUPPORTED_UNIT` |
 | `output(...)`, capture and export | not lowered; exports remain empty in v1 |

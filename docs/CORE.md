@@ -1,7 +1,7 @@
 # Core language slice: modules, constructors, actions and time
 
-**Status:** implemented as a first core/package slice. This is intentionally
-smaller than the full DESIGN §21 / LANGUAGE_SPEC §14 package model.
+**Status:** implemented as the Core 0.5 package/module slice. This is still a
+subset of the full DESIGN §21 / LANGUAGE_SPEC §14 package model.
 
 ## Implemented
 
@@ -17,23 +17,26 @@ module Clamp {
 }
 ```
 
-A zero-parameter module can be expanded by a `let` constructor:
+Modules can be parameterized and expanded by a `let` constructor:
 
 ```fugue
-let c = Clamp { value: level; };
+module Level(initial: F64) {
+    signal value: Signal<F64> = initial;
+    output result: Signal<F64>;
+    result <- value;
+}
+
+let c = Level { initial: 0.4; };
 let out = demo.inc1(c.result);
 ```
 
-The module body is expanded in a local symbol scope. Input fields become the
-module inputs; a connection to an output port becomes the module output. Module
-ports and duplicate names are validated.
+The module body is expanded in a local symbol scope with stable prefixed IDs.
+Input fields become module inputs; parameter fields become compile-time constants;
+a connection to an output port becomes the module output. Module ports, duplicate
+names and input/parameter arity are validated.
 
-Current limits:
-
-- compile-time module parameters are parsed but not expanded;
-- module body `let`/`signal`/`state` declarations are not expanded yet;
-- module bodies are currently connection-only;
-- module placement is not propagated to generated operators.
+Module body `let` and `signal` declarations are expanded. Module `state` remains
+deferred. Module placement is not yet propagated to generated operators.
 
 ### Constructors and lists
 
@@ -50,12 +53,16 @@ let look = time::Sequence {
 };
 ```
 
-The only registered constructor family in this slice is:
+Constructor lookup goes through `PackageRegistry`. The built-in `time` package
+registers:
 
 - `time::Sequence { steps: [...] }`
 - `time::Step { at: Duration; action: Action; }`
 
-Unknown constructors diagnose with `E_UNKNOWN_CONSTRUCTOR`.
+Unknown constructors diagnose with `E_UNKNOWN_CONSTRUCTOR`. Source packages can
+be registered with `PackageRegistry::register_source_package`; imported package
+modules become available as `package::Module` constructors. The CLI exposes this
+as `--package NAME=FILE`.
 
 ### Actions
 
@@ -76,8 +83,8 @@ ignored.
 `fugue run` turns their actions into scheduled input writes, and auto-advances
 to the last step when no explicit `--advance` is supplied.
 
-The old `sequence ... at ...` syntax remains temporarily as a compatibility
-form, but new examples use `time::Sequence`.
+The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
+`time::Sequence`.
 
 ## Acceptance
 
@@ -90,8 +97,8 @@ form, but new examples use `time::Sequence`.
 
 ## Deferred
 
-- parameterized module expansion;
-- module `let`/`signal`/`state` body expansion;
+- module `state` and placement propagation;
+- package manifests, version pinning and package artifact discovery;
 - generic constructors from arbitrary packages;
 - action targets beyond deterministic input writes;
 - event/state runtime semantics;

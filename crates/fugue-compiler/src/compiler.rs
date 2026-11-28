@@ -13,7 +13,7 @@ use fugue_sdk::builder::{CORE_VERSION, SOURCE_KIND};
 use crate::ast::{
     Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl as AstClock, Connection,
     ConstructField, DeployStmt, Expr, Item, Literal, ModuleDecl, ModuleMember, ModulePortDirection,
-    Program, SequenceDecl, TypeExpr, UnaryOp, UnsupportedDecl,
+    Program, TypeExpr, UnaryOp, UnsupportedDecl,
 };
 use crate::parser::parse_with_recovery;
 use crate::source::{SourceMap, Span};
@@ -43,6 +43,75 @@ impl CompileDiagnostic {
             message: message.into(),
             span,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConstructorKind {
+    TimeSequence,
+    TimeStep,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PackageRegistry {
+    packages: BTreeSet<String>,
+    constructors: BTreeMap<String, ConstructorKind>,
+    source_modules: Vec<(String, ModuleDecl)>,
+}
+
+impl PackageRegistry {
+    pub fn stdlib() -> Self {
+        let mut registry = Self::default();
+        registry.packages.insert("std".to_owned());
+        registry.packages.insert("time".to_owned());
+        registry
+            .constructors
+            .insert("time::Sequence".to_owned(), ConstructorKind::TimeSequence);
+        registry
+            .constructors
+            .insert("time::Step".to_owned(), ConstructorKind::TimeStep);
+        registry
+    }
+
+    pub fn register_package(&mut self, name: &str) {
+        self.packages.insert(name.to_owned());
+    }
+
+    pub fn register_source_package(
+        &mut self,
+        name: &str,
+        source: &str,
+    ) -> Result<(), crate::parser::ParseError> {
+        let parsed = crate::parser::parse(source)?;
+        self.packages.insert(name.to_owned());
+        for item in parsed.items {
+            if let Item::Module(module) = item {
+                self.source_modules.push((name.to_owned(), module));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn has_package(&self, name: &str) -> bool {
+        self.packages.contains(name)
+    }
+
+    fn modules_for(&self, package: &str) -> impl Iterator<Item = &ModuleDecl> {
+        self.source_modules
+            .iter()
+            .filter(move |(module_package, _)| module_package == package)
+            .map(|(_, module)| module)
+    }
+
+    pub fn register_time_constructors(&mut self) {
+        self.constructors
+            .insert("time::Sequence".to_owned(), ConstructorKind::TimeSequence);
+        self.constructors
+            .insert("time::Step".to_owned(), ConstructorKind::TimeStep);
+    }
+
+    fn constructor(&self, path: &str) -> Option<ConstructorKind> {
+        self.constructors.get(path).copied()
     }
 }
 
@@ -91,7 +160,22 @@ impl CompileOutput {
 }
 
 pub fn compile(name: &str, source: &str, registry: &Registry) -> CompileOutput {
-    compile_source(name, SourceMap::new("<source>", source), source, registry)
+    compile_with_packages(name, source, registry, &PackageRegistry::stdlib())
+}
+
+pub fn compile_with_packages(
+    name: &str,
+    source: &str,
+    registry: &Registry,
+    packages: &PackageRegistry,
+) -> CompileOutput {
+    compile_source(
+        name,
+        SourceMap::new("<source>", source),
+        source,
+        registry,
+        packages,
+    )
 }
 
 pub fn compile_file(
@@ -100,7 +184,23 @@ pub fn compile_file(
     source: &str,
     registry: &Registry,
 ) -> CompileOutput {
-    compile_source(name, SourceMap::new(file, source), source, registry)
+    compile_file_with_packages(name, file, source, registry, &PackageRegistry::stdlib())
+}
+
+pub fn compile_file_with_packages(
+    name: &str,
+    file: impl Into<String>,
+    source: &str,
+    registry: &Registry,
+    packages: &PackageRegistry,
+) -> CompileOutput {
+    compile_source(
+        name,
+        SourceMap::new(file, source),
+        source,
+        registry,
+        packages,
+    )
 }
 
 fn compile_source(
@@ -108,6 +208,7 @@ fn compile_source(
     source_map: SourceMap,
     source: &str,
     registry: &Registry,
+    packages: &PackageRegistry,
 ) -> CompileOutput {
     let parsed = match parse_with_recovery(source) {
         Ok(parsed) => parsed,
@@ -140,7 +241,7 @@ fn compile_source(
             schedules: Vec::new(),
         };
     }
-    compile_program(name, source_map, &parsed.program, registry)
+    compile_program(name, source_map, &parsed.program, registry, packages)
 }
 
 fn compile_program(
@@ -148,8 +249,9 @@ fn compile_program(
     source_map: SourceMap,
     program: &Program,
     registry: &Registry,
+    packages: &PackageRegistry,
 ) -> CompileOutput {
-    let mut lowerer = Lowerer::new(name, registry);
+    let mut lowerer = Lowerer::new(name, registry, packages);
     lowerer.lower_program(program);
     let mut diagnostics = lowerer.diagnostics;
     let assets = lowerer.assets;
@@ -206,6 +308,7 @@ struct CallOptions<'a> {
 
 struct Lowerer<'r> {
     registry: &'r Registry,
+    packages: &'r PackageRegistry,
     graph: Graph,
     symbols: BTreeMap<String, Symbol>,
     nodes: BTreeSet<String>,
@@ -217,14 +320,17 @@ struct Lowerer<'r> {
     module_names: BTreeSet<String>,
     module_decls: BTreeMap<String, ModuleDecl>,
     schedules: Vec<ScheduledInput>,
+    scope_prefix: String,
+    constants: BTreeMap<String, Value>,
     next_edge: u64,
     next_generated: u64,
 }
 
 impl<'r> Lowerer<'r> {
-    fn new(name: &str, registry: &'r Registry) -> Self {
+    fn new(name: &str, registry: &'r Registry, packages: &'r PackageRegistry) -> Self {
         Self {
             registry,
+            packages,
             graph: Graph::new(name),
             symbols: BTreeMap::new(),
             nodes: BTreeSet::new(),
@@ -236,6 +342,8 @@ impl<'r> Lowerer<'r> {
             module_names: BTreeSet::new(),
             module_decls: BTreeMap::new(),
             schedules: Vec::new(),
+            scope_prefix: String::new(),
+            constants: BTreeMap::new(),
             next_edge: 1,
             next_generated: 1,
         }
@@ -250,6 +358,24 @@ impl<'r> Lowerer<'r> {
         for item in &program.items {
             match item {
                 Item::Import(import) => {
+                    let package = import.path.first().cloned().unwrap_or_default();
+                    if !self.packages.has_package(&package) {
+                        self.error(
+                            "E_UNKNOWN_PACKAGE",
+                            format!("package `{package}` is not registered"),
+                            import.span,
+                        );
+                        continue;
+                    }
+                    for package_module in self
+                        .packages
+                        .modules_for(&package)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                    {
+                        let name = format!("{package}::{}", package_module.name);
+                        self.module_decls.entry(name).or_insert(package_module);
+                    }
                     let module = ModuleName::new(import.path.join("::"));
                     if self
                         .graph
@@ -280,15 +406,7 @@ impl<'r> Lowerer<'r> {
                 }
                 Item::Asset(asset) => self.lower_asset(asset),
                 Item::Module(module) => self.lower_module(module),
-                Item::Sequence(_) => {}
                 Item::Unsupported(unsupported) => self.unsupported_decl(unsupported),
-            }
-        }
-        // Sequences are resolved after the graph exists, so an `at` clause may
-        // refer to an input declared later in the file.
-        for item in &program.items {
-            if let Item::Sequence(sequence) = item {
-                self.lower_sequence(sequence);
             }
         }
     }
@@ -366,26 +484,6 @@ impl<'r> Lowerer<'r> {
         });
     }
 
-    fn lower_sequence(&mut self, sequence: &SequenceDecl) {
-        for clause in &sequence.clauses {
-            let Some(at) = self.duration_argument(&clause.offset, clause.span) else {
-                continue;
-            };
-            for action in &clause.actions {
-                self.lower_sequence_action(&sequence.name, at, action);
-            }
-        }
-    }
-
-    fn lower_sequence_action(
-        &mut self,
-        sequence: &str,
-        at: Duration,
-        action: &crate::ast::SequenceAction,
-    ) {
-        self.lower_action_expr(sequence, at, &action.expr, action.span);
-    }
-
     fn lower_action_expr(&mut self, sequence: &str, at: Duration, expr: &Expr, span: Span) {
         let Expr::Call { callee, args, span } = expr else {
             self.error(
@@ -443,15 +541,12 @@ impl<'r> Lowerer<'r> {
             );
             return;
         }
-        let Some((literal, value_span)) = constant_literal(&arg.value) else {
+        let Some((value, value_span)) = self.constant_value(&arg.value) else {
             self.error(
                 "E_UNSUPPORTED_SEQUENCE_VALUE",
                 "sequence values must be constants in v1",
                 arg.span,
             );
-            return;
-        };
-        let Some(value) = self.literal_value(&literal, value_span) else {
             return;
         };
         let schema = self.graph.port(&endpoint).map(|port| port.schema.clone());
@@ -495,12 +590,12 @@ impl<'r> Lowerer<'r> {
             return None;
         };
         let path = path.join("::");
-        match path.as_str() {
-            "time::Sequence" | "time.Sequence" => {
+        match self.packages.constructor(&path) {
+            Some(ConstructorKind::TimeSequence) => {
                 self.lower_time_sequence(name.unwrap_or("time::Sequence"), fields, *span);
                 None
             }
-            "time::Step" | "time.Step" => {
+            Some(ConstructorKind::TimeStep) => {
                 self.error(
                     "E_CONSTRUCTOR_CONTEXT",
                     "`time::Step` is only valid inside `time::Sequence`",
@@ -508,7 +603,7 @@ impl<'r> Lowerer<'r> {
                 );
                 None
             }
-            _ => {
+            None => {
                 if let Some(module) = self.module_decls.get(&path).cloned() {
                     self.lower_module_instance(&module, fields, name, *span);
                 } else {
@@ -538,17 +633,37 @@ impl<'r> Lowerer<'r> {
             );
             return;
         };
-        if !module.params.is_empty() {
-            self.error(
-                "E_UNSUPPORTED_MODULE_PARAMETER",
-                "parameterized module expansion is not implemented yet",
-                span,
-            );
-            return;
+
+        let mut consumed = BTreeSet::new();
+        let mut module_constants = BTreeMap::new();
+        for parameter in &module.params {
+            let Some(field) = fields.iter().find(|field| field.name == parameter.name) else {
+                self.error(
+                    "E_MODULE_PARAMETER",
+                    format!(
+                        "module `{}` requires parameter `{}`",
+                        module.name, parameter.name
+                    ),
+                    span,
+                );
+                continue;
+            };
+            consumed.insert(field.name.clone());
+            if let Some((value, _)) = self.constant_value(&field.value) {
+                module_constants.insert(parameter.name.clone(), value);
+            } else {
+                self.error(
+                    "E_MODULE_PARAMETER",
+                    format!(
+                        "module `{}` parameter `{}` must be a constant",
+                        module.name, parameter.name
+                    ),
+                    field.span,
+                );
+            }
         }
 
         let mut locals = BTreeMap::new();
-        let mut consumed = BTreeSet::new();
         for member in &module.members {
             let ModuleMember::Port {
                 direction: ModulePortDirection::Input,
@@ -575,14 +690,26 @@ impl<'r> Lowerer<'r> {
             if !consumed.contains(&field.name) {
                 self.error(
                     "E_MODULE_FIELD",
-                    format!("module `{}` has no input `{}`", module.name, field.name),
+                    format!(
+                        "module `{}` has no input or parameter `{}`",
+                        module.name, field.name
+                    ),
                     field.span,
                 );
             }
         }
 
         let outer_symbols = std::mem::take(&mut self.symbols);
+        let outer_constants = std::mem::take(&mut self.constants);
+        let outer_prefix = std::mem::take(&mut self.scope_prefix);
+        self.scope_prefix = if outer_prefix.is_empty() {
+            instance.to_owned()
+        } else {
+            format!("{outer_prefix}__{instance}")
+        };
         self.symbols = locals;
+        self.constants = module_constants;
+
         let mut outputs: BTreeMap<String, Symbol> = BTreeMap::new();
         for member in &module.members {
             match member {
@@ -592,51 +719,46 @@ impl<'r> Lowerer<'r> {
                     "module state is parsed but not expanded in v1",
                     *span,
                 ),
+                ModuleMember::Item(Item::Binding(binding)) => self.lower_binding(binding),
                 ModuleMember::Item(Item::Connection(connection)) => {
-                    let Expr::Path { segments, .. } = &connection.target else {
-                        self.error(
-                            "E_MODULE_OUTPUT",
-                            "module body connections must target an output port by name",
-                            connection.span,
-                        );
-                        continue;
-                    };
-                    let output = segments.join(".");
-                    if !module.members.iter().any(|member| {
-                        matches!(
-                            member,
-                            ModuleMember::Port {
-                                direction: ModulePortDirection::Output,
-                                name,
-                                ..
-                            } if name == &output
-                        )
-                    }) {
-                        self.error(
-                            "E_MODULE_OUTPUT",
-                            format!("`{output}` is not an output port of `{}`", module.name),
-                            connection.span,
-                        );
-                        continue;
-                    }
-                    if let Some(source) = self.lower_expr(&connection.source) {
-                        if outputs.insert(output.clone(), source).is_some() {
-                            self.error(
-                                "E_MULTIPLE_PRODUCERS",
-                                format!("module output `{output}` has more than one producer"),
-                                connection.span,
-                            );
+                    if let Expr::Path { segments, .. } = &connection.target
+                        && segments.len() == 1
+                        && module.members.iter().any(|member| {
+                            matches!(
+                                member,
+                                ModuleMember::Port {
+                                    direction: ModulePortDirection::Output,
+                                    name,
+                                    ..
+                                } if name == &segments[0]
+                            )
+                        })
+                    {
+                        let output = segments[0].clone();
+                        if let Some(source) = self.lower_expr(&connection.source) {
+                            if outputs.insert(output.clone(), source).is_some() {
+                                self.error(
+                                    "E_MULTIPLE_PRODUCERS",
+                                    format!("module output `{output}` has more than one producer"),
+                                    connection.span,
+                                );
+                            }
                         }
+                    } else {
+                        self.lower_connection(connection);
                     }
                 }
                 ModuleMember::Item(item) => self.error(
                     "E_UNSUPPORTED_MODULE_BODY",
-                    "module body items other than output connections are not expanded in v1",
+                    "module body item is parsed but not expanded in v1",
                     item_span(item),
                 ),
             }
         }
+
         self.symbols = outer_symbols;
+        self.constants = outer_constants;
+        self.scope_prefix = outer_prefix;
         for member in &module.members {
             if let ModuleMember::Port {
                 direction: ModulePortDirection::Output,
@@ -688,7 +810,10 @@ impl<'r> Lowerer<'r> {
                 continue;
             };
             let path = path.join("::");
-            if path != "time::Step" && path != "time.Step" {
+            if !matches!(
+                self.packages.constructor(&path),
+                Some(ConstructorKind::TimeStep)
+            ) {
                 self.error(
                     "E_SEQUENCE_STEP",
                     "each sequence step must be a `time::Step` constructor",
@@ -721,13 +846,52 @@ impl<'r> Lowerer<'r> {
         }
     }
 
+    fn scoped_id(&self, name: &str) -> String {
+        if self.scope_prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{}__{name}", self.scope_prefix)
+        }
+    }
+
+    fn constant_value(&mut self, expr: &Expr) -> Option<(Value, Span)> {
+        match expr {
+            Expr::Literal { value, span } => {
+                self.literal_value(value, *span).map(|value| (value, *span))
+            }
+            Expr::Path { segments, span } if segments.len() == 1 => self
+                .constants
+                .get(&segments[0])
+                .cloned()
+                .map(|value| (value, *span)),
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                value,
+                span,
+            } => {
+                let Expr::Literal {
+                    value: Literal::Number { value, unit },
+                    ..
+                } = value.as_ref()
+                else {
+                    return None;
+                };
+                self.literal_value(
+                    &Literal::Number {
+                        value: -*value,
+                        unit: unit.clone(),
+                    },
+                    *span,
+                )
+                .map(|value| (value, *span))
+            }
+            _ => None,
+        }
+    }
+
     fn lower_binding(&mut self, binding: &Binding) {
-        if self.symbols.contains_key(&binding.name)
-            || self
-                .graph
-                .operator(&OperatorId::new(&binding.name))
-                .is_some()
-        {
+        let binding_id = OperatorId::new(self.scoped_id(&binding.name));
+        if self.symbols.contains_key(&binding.name) || self.graph.operator(&binding_id).is_some() {
             self.error(
                 "E_DUPLICATE_BINDING",
                 format!("binding `{}` is declared twice", binding.name),
@@ -754,18 +918,23 @@ impl<'r> Lowerer<'r> {
                     return;
                 }
                 let errors_before = self.error_count();
-                let symbol = self.lower_named_expr(
-                    &binding.expr,
-                    &binding.name,
-                    binding.placement.as_deref(),
-                    matches!(&binding.expr, Expr::Call { .. }),
-                );
+                let symbol = match &binding.expr {
+                    Expr::Construct { .. } => {
+                        self.lower_construct(&binding.expr, Some(&binding.name));
+                        None
+                    }
+                    _ => self.lower_named_expr(
+                        &binding.expr,
+                        self.scoped_id(&binding.name).as_str(),
+                        binding.placement.as_deref(),
+                        matches!(&binding.expr, Expr::Call { .. }),
+                    ),
+                };
                 if let Some(symbol) = symbol {
                     self.symbols.insert(binding.name.clone(), symbol);
                 } else if self.error_count() == errors_before {
-                    // An effect operator has no output port. The binding still
-                    // names an instance for placement/deploy, but exposes no
-                    // signal handle.
+                    // An effect operator or module constructor has no direct
+                    // signal handle under the binding name.
                 }
             }
             BindingKind::Signal => {
@@ -780,10 +949,7 @@ impl<'r> Lowerer<'r> {
                 let Some(schema) = self.type_schema(ty) else {
                     return;
                 };
-                if let Some((literal, span)) = constant_literal(&binding.expr) {
-                    let Some(value) = self.literal_value(&literal, span) else {
-                        return;
-                    };
+                if let Some((value, span)) = self.constant_value(&binding.expr) {
                     let Some(inner) = schema_element(&schema) else {
                         self.error(
                             "E_SIGNAL_TYPE",
@@ -803,7 +969,7 @@ impl<'r> Lowerer<'r> {
                         );
                         return;
                     }
-                    let id = OperatorId::new(&binding.name);
+                    let id = binding_id.clone();
                     let endpoint = Endpoint::new(id.clone(), "out");
                     let params = ParamMap::new().with("initial", value_to_param(&value));
                     self.graph.operators.push(OperatorInstance {
@@ -829,7 +995,7 @@ impl<'r> Lowerer<'r> {
                             op: BinaryOp::Pipe, ..
                         } => self.lower_named_expr(
                             &binding.expr,
-                            &binding.name,
+                            self.scoped_id(&binding.name).as_str(),
                             binding.placement.as_deref(),
                             false,
                         ),
@@ -1567,31 +1733,15 @@ impl<'r> Lowerer<'r> {
     }
 
     fn duration_argument(&mut self, expr: &Expr, span: Span) -> Option<Duration> {
-        match expr {
-            Expr::Literal {
-                value:
-                    Literal::Number {
-                        value,
-                        unit: Some(unit),
-                    },
-                ..
-            } if unit == "ms" || unit == "s" => {
-                let factor = if unit == "ms" {
-                    1_000_000.0
-                } else {
-                    1_000_000_000.0
-                };
-                Some(Duration::from_nanos((*value * factor) as i64))
-            }
-            _ => {
-                self.error(
-                    "E_DURATION",
-                    "expected a duration literal such as `20ms`",
-                    span,
-                );
-                None
-            }
+        if let Some((Value::Duration(duration), _)) = self.constant_value(expr) {
+            return Some(duration);
         }
+        self.error(
+            "E_DURATION",
+            "expected a duration literal such as `20ms`",
+            span,
+        );
+        None
     }
 
     fn lower_module(&mut self, module: &ModuleDecl) {
@@ -1717,7 +1867,6 @@ fn item_span(item: &Item) -> Span {
         Item::Node(value) => value.span,
         Item::Binding(value) => value.span,
         Item::Connection(value) => value.span,
-        Item::Sequence(value) => value.span,
         Item::Module(value) => value.span,
         Item::Unsupported(value) => value.span,
         Item::Deploy(statements) => statements
@@ -1734,33 +1883,6 @@ fn item_span(item: &Item) -> Span {
 fn schema_element(schema: &TypeSchema) -> Option<TypeSchema> {
     match schema {
         TypeSchema::Signal(inner) => Some((**inner).clone()),
-        _ => None,
-    }
-}
-
-fn constant_literal(expr: &Expr) -> Option<(Literal, Span)> {
-    match expr {
-        Expr::Literal { value, span } => Some((value.clone(), *span)),
-        Expr::Unary {
-            op: UnaryOp::Neg,
-            value,
-            span,
-        } => {
-            let Expr::Literal {
-                value: Literal::Number { value, unit },
-                ..
-            } = value.as_ref()
-            else {
-                return None;
-            };
-            Some((
-                Literal::Number {
-                    value: -*value,
-                    unit: unit.clone(),
-                },
-                *span,
-            ))
-        }
         _ => None,
     }
 }

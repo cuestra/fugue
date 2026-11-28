@@ -1,0 +1,6 @@
+// A source package module used by examples/package-user.fugue.
+module Gain {
+    input value: Signal<F64>;
+    output result: Signal<F64>;
+    result <- demo.clamp(value);
+}

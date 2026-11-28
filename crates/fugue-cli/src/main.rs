@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use fugue_compiler::{CompileDiagnostic, CompileOutput, SourceMap, compile_file};
+use fugue_compiler::{
+    CompileDiagnostic, CompileOutput, PackageRegistry, SourceMap, compile_file_with_packages,
+};
 use fugue_io::{OscArg, OscMessage, OscSender, SacnLevel, SacnSender};
 use fugue_ir::{Duration, Endpoint, Graph, Severity, TypeSchema, Value, element_schema};
 use fugue_media::{AUDIO_PLAYER_LABEL, AudioEngine, AudioSummary};
@@ -62,6 +64,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut audio = None;
     let mut audio_gain = 1.0f32;
     let mut asset_root = None;
+    let mut package_specs = Vec::new();
     let mut index = 1usize;
     while index < args.len() {
         let arg = &args[index];
@@ -144,6 +147,16 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                         .clone(),
                 );
             }
+            "--package" => {
+                index += 1;
+                let spec = args
+                    .get(index)
+                    .ok_or_else(|| "`--package` needs NAME=FILE".to_owned())?;
+                if !spec.contains('=') {
+                    return Err(format!("package `{spec}` must be NAME=FILE"));
+                }
+                package_specs.push(spec.clone());
+            }
             "-" => path = Some("-".to_owned()),
             other if other.starts_with('-') => {
                 return Err(format!("unknown option `{other}`"));
@@ -160,7 +173,17 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         path.clone()
     };
     let registry = builtin_registry(registry_name.as_deref());
-    let output = compile_file("fugue", file, &source, &registry);
+    let mut packages = PackageRegistry::stdlib();
+    for spec in &package_specs {
+        let (name, path) = spec
+            .split_once('=')
+            .expect("package syntax was checked before reading");
+        let package_source = read_source(path)?;
+        packages
+            .register_source_package(name, &package_source)
+            .map_err(|error| format!("package `{name}`: {error}"))?;
+    }
+    let output = compile_file_with_packages("fugue", file, &source, &registry, &packages);
 
     match command.as_str() {
         "check" => {
@@ -1111,7 +1134,7 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--deny-warnings] [--registry demo]\n  fugue inspect FILE [--registry demo]\n  fugue build FILE [--json] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.",
+        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE] [--deny-warnings] [--registry demo]\n  fugue inspect FILE [--package NAME=FILE] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package (NAME=FILE) before compiling.",
         env!("CARGO_PKG_VERSION")
     );
 }

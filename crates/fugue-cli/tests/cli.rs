@@ -123,6 +123,34 @@ node foh;
 }
 
 #[test]
+fn check_loads_source_package_modules() {
+    let scratch = std::env::temp_dir().join(format!(
+        "fugue-cli-package-{}-{}",
+        std::process::id(),
+        Instant::now().elapsed().as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let package = scratch.join("lib.fugue");
+    std::fs::write(
+        &package,
+        "module Gain { input value: Signal<F64>; output result: Signal<F64>; result <- demo.clamp(value); }\n",
+    )
+    .unwrap();
+    let main = scratch.join("main.fugue");
+    std::fs::write(
+        &main,
+        "import lib;\nsignal level: Signal<F64> = 0.0;\nlet g = lib::Gain { value: level; };\nlet out = demo.clamp(g.result);\n",
+    )
+    .unwrap();
+    let spec = format!("lib={}", package.to_str().unwrap());
+    let (code, stdout, stderr) = run(&["check", main.to_str().unwrap(), "--package", &spec], None);
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+}
+
+#[test]
 fn run_reports_initial_outputs_and_effects() {
     let basic = example_path("basic-level.fugue");
     let (code, stdout, stderr) = run(&["run", &basic], None);

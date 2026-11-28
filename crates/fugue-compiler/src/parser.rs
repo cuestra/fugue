@@ -3,8 +3,7 @@
 use crate::ast::{
     ActionStmt, Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl, Connection,
     ConstructField, DeployStmt, Expr, ImportDecl, Item, Literal, ModuleDecl, ModuleMember,
-    ModuleParam, ModulePortDirection, NodeDecl, Program, SequenceAction, SequenceClause,
-    SequenceDecl, TypeExpr, UnaryOp, UnsupportedDecl,
+    ModuleParam, ModulePortDirection, NodeDecl, Program, TypeExpr, UnaryOp, UnsupportedDecl,
 };
 use crate::lexer::{Token, TokenKind, lex};
 use crate::source::Span;
@@ -132,7 +131,8 @@ impl Parser {
                 span,
             }))
         } else if self.eat_ident("sequence") {
-            Ok(Item::Sequence(self.parse_sequence()?))
+            Err(self
+                .error_here("`sequence` syntax was removed; use a `time::Sequence` constructor"))
         } else if self.eat_ident("module") {
             Ok(Item::Module(self.parse_module()?))
         } else if self.eat_ident("scene") {
@@ -348,47 +348,6 @@ impl Parser {
             ty,
             expr,
             span: start.join(end),
-        })
-    }
-
-    fn parse_sequence(&mut self) -> Result<SequenceDecl, ParseError> {
-        let start = self.previous_span();
-        let name = self.expect_ident()?;
-        self.expect_punct(TokenKind::LBrace)?;
-        let mut clauses = Vec::new();
-        while !self.eat_punct(TokenKind::RBrace) {
-            if self.at_eof() {
-                return Err(self.error_here("unterminated sequence block"));
-            }
-            if !self.eat_ident("at") {
-                return Err(self.error_here("expected `at` clause in sequence"));
-            }
-            let clause_start = self.previous_span();
-            let offset = self.parse_expr()?;
-            self.expect_punct(TokenKind::LBrace)?;
-            let mut actions = Vec::new();
-            while !self.eat_punct(TokenKind::RBrace) {
-                if self.at_eof() {
-                    return Err(self.error_here("unterminated `at` clause"));
-                }
-                let action_start = self.peek().span;
-                let expr = self.parse_expr()?;
-                let end = self.expect_semicolon()?;
-                actions.push(SequenceAction {
-                    expr,
-                    span: action_start.join(end),
-                });
-            }
-            clauses.push(SequenceClause {
-                offset,
-                actions,
-                span: clause_start.join(self.previous_span()),
-            });
-        }
-        Ok(SequenceDecl {
-            name,
-            clauses,
-            span: start.join(self.previous_span()),
         })
     }
 

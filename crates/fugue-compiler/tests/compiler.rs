@@ -1,6 +1,6 @@
 //! Resolver and v1 lowering diagnostics.
 
-use fugue_compiler::compile;
+use fugue_compiler::{PackageRegistry, compile, compile_with_packages};
 use fugue_ir::Severity;
 use fugue_sdk::Registry;
 
@@ -59,8 +59,13 @@ fn unknown_operators_and_bindings_are_diagnosed() {
 }
 
 #[test]
+fn unknown_packages_are_diagnosed() {
+    assert!(errors("import missing;\n").contains(&"E_UNKNOWN_PACKAGE"));
+}
+
+#[test]
 fn duplicate_modules_are_diagnosed() {
-    let found = errors("import audio;\nimport audio;\n");
+    let found = errors("import time;\nimport time;\n");
     assert!(found.contains(&"E_DUPLICATE_MODULE"), "{found:?}");
 }
 
@@ -156,6 +161,79 @@ let out = test.inc1(c.result);
 }
 
 #[test]
+fn source_package_modules_are_available_after_import() {
+    let mut packages = PackageRegistry::stdlib();
+    packages
+        .register_source_package(
+            "lib",
+            r#"
+module Gain {
+    input value: Signal<F64>;
+    output result: Signal<F64>;
+    let scaled = test.mul2(value);
+    result <- scaled;
+}
+"#,
+        )
+        .unwrap();
+    let source = r#"
+import lib;
+signal level: Signal<F64> = 0.0;
+let g = lib::Gain { value: level; };
+let out = test.inc1(g.result);
+"#;
+    let output = compile_with_packages("package", source, &registry(), &packages);
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert!(
+        graph
+            .operator(&fugue_ir::OperatorId::new("g__scaled"))
+            .is_some()
+    );
+    assert!(graph.operator(&fugue_ir::OperatorId::new("out")).is_some());
+}
+
+#[test]
+fn parameterized_modules_and_body_bindings_expand_with_stable_ids() {
+    let source = r#"
+module Level(initial: F64) {
+    signal value: Signal<F64> = initial;
+    output result: Signal<F64>;
+    result <- value;
+}
+module Double {
+    input value: Signal<F64>;
+    output result: Signal<F64>;
+    let scaled = test.mul2(value);
+    result <- scaled;
+}
+
+signal level: Signal<F64> = 0.0;
+let a = Level { initial: 0.4; };
+let b = Double { value: a.result; };
+let c = Double { value: b.result; };
+"#;
+    let output = compile("modules", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert!(
+        graph
+            .operator(&fugue_ir::OperatorId::new("a__value"))
+            .is_some()
+    );
+    assert!(
+        graph
+            .operator(&fugue_ir::OperatorId::new("b__scaled"))
+            .is_some()
+    );
+    assert!(
+        graph
+            .operator(&fugue_ir::OperatorId::new("c__scaled"))
+            .is_some()
+    );
+}
+
+#[test]
 fn duplicate_module_names_and_ports_are_diagnosed() {
     let source = r#"
 module M {
@@ -170,22 +248,15 @@ module M { }
 }
 
 #[test]
-fn sequences_lower_to_scheduled_input_writes() {
-    let source = r#"
-signal rms: Signal<F64> = 0.0;
-sequence look {
-    at 0s { rms.emit(0.05); }
-    at 2s { rms.emit(0.30); }
-    at 11s { rms.emit(value: 0.15); }
-}
-"#;
-    let output = compile("sequence", source, &registry());
-    assert!(!output.has_errors(), "{:?}", output.diagnostics);
-    assert_eq!(output.schedules.len(), 3);
-    assert_eq!(output.schedules[0].at, fugue_ir::Duration::from_secs(0));
-    assert_eq!(output.schedules[1].at, fugue_ir::Duration::from_secs(2));
-    assert_eq!(output.schedules[2].at, fugue_ir::Duration::from_secs(11));
-    assert_eq!(output.schedules[2].value, fugue_ir::Value::F64(0.15));
+fn old_sequence_syntax_is_removed() {
+    let output = compile(
+        "sequence",
+        "signal rms: Signal<F64> = 0.0;\nsequence look { at 0s { rms.emit(0.1); } }\n",
+        &registry(),
+    );
+    assert!(output.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == "E_PARSE" && diagnostic.message.contains("time::Sequence")
+    }));
 }
 
 #[test]
