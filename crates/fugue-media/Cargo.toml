@@ -13,6 +13,7 @@ cpal-backend = ["dep:cpal"]
 [dependencies]
 cpal = { version = "0.18.2", optional = true }
 blake3 = { version = "1.8", default-features = false, features = ["std", "pure"] }
+fugue-ir = { workspace = true }
 fugue-sdk = { workspace = true }
 fugue-clock = { workspace = true }
 serde = { version = "1", features = ["derive"] }

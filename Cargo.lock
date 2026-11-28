@@ -434,6 +434,7 @@ dependencies = [
  "cpal",
  "fugue-clock",
  "fugue-io",
+ "fugue-ir",
  "fugue-sdk",
  "serde",
  "serde_json",

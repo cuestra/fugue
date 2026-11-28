@@ -7,6 +7,7 @@
 //! WAV only when asked.
 
 mod buffer;
+mod control;
 mod decode;
 mod device;
 mod dsp;
@@ -20,6 +21,9 @@ mod cpal_backend;
 use std::fmt;
 
 pub use buffer::{AudioBuffer, AudioFormat, DecodedAudio};
+pub use control::{
+    AUDIO_PLAYER_KIND, AUDIO_PLAYER_LABEL, AUDIO_PLAYER_VERSION, register_audio_operators,
+};
 #[cfg(feature = "cpal-backend")]
 pub use cpal_backend::{CpalOutput, CpalStats};
 pub use decode::{DecodeLimits, decode_asset, decode_bytes, decode_file};

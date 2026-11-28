@@ -970,11 +970,55 @@ impl<'r> Lowerer<'r> {
             return None;
         }
         let output = outputs.first().cloned();
+        let mut params = ParamMap::new();
+        if kind == "audio.player" {
+            let mut asset = None;
+            for arg in args {
+                if arg.name.as_deref() != Some("asset") {
+                    continue;
+                }
+                if asset.is_some() {
+                    self.error(
+                        "E_DUPLICATE_ASSET_ARGUMENT",
+                        "asset is specified twice",
+                        arg.span,
+                    );
+                    continue;
+                }
+                let Expr::Path { segments, .. } = &arg.value else {
+                    self.error(
+                        "E_ASSET_ARGUMENT",
+                        "audio.player `asset` must name an asset declaration",
+                        arg.span,
+                    );
+                    continue;
+                };
+                let name = segments.join(".");
+                if !self.assets.iter().any(|asset| asset.name == name) {
+                    self.error(
+                        "E_UNKNOWN_ASSET",
+                        format!("unknown audio asset `{name}`"),
+                        arg.span,
+                    );
+                } else {
+                    asset = Some(name);
+                }
+            }
+            let Some(asset) = asset else {
+                self.error(
+                    "E_AUDIO_PLAYER_ASSET",
+                    "audio.player requires `asset: <name>`",
+                    callee.span(),
+                );
+                return None;
+            };
+            params.insert("asset", asset);
+        }
         self.graph.operators.push(OperatorInstance {
             id: id.clone(),
             kind: descriptor.kind.clone(),
             version: descriptor.version.clone(),
-            params: ParamMap::new(),
+            params,
             ports: descriptor.ports.clone(),
             execution: descriptor.execution.clone(),
             capabilities: descriptor.capabilities.clone(),
@@ -1016,6 +1060,9 @@ impl<'r> Lowerer<'r> {
                     "positional arguments must precede named arguments",
                     arg.span,
                 );
+                continue;
+            }
+            if kind == "audio.player" && arg.name.as_deref() == Some("asset") {
                 continue;
             }
             if let Some(name) = &arg.name {

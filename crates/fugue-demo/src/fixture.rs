@@ -28,6 +28,7 @@ pub fn registry() -> Registry {
     registry
         .register_fn1::<f64, f64, _>("demo.clamp", "0.1.0", |value| value.clamp(0.0, 1.0))
         .unwrap();
+    fugue_media::register_audio_operators(&mut registry).expect("audio operators register once");
     registry
         .register(
             OperatorDescriptor::new(

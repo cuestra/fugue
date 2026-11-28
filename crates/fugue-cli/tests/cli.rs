@@ -98,6 +98,28 @@ fn audio_lighting_example_checks_and_plans() {
 }
 
 #[test]
+fn audio_player_graph_emits_asset_gain_and_play_effect() {
+    let source = r#"
+asset track: Audio = "/tmp/tone.wav";
+
+node foh;
+
+@foh signal level: Signal<F64> = 0.6;
+@foh signal playing: Signal<Bool> = true;
+
+@foh let music = audio.player(asset: track);
+@foh music.gain <- level;
+@foh music.play <- playing;
+"#;
+    let (code, stdout, stderr) = run(&["run", "-", "--virtual"], Some(source));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("music [audio.player]"), "{stdout}");
+    assert!(stdout.contains("asset=\"track\""), "{stdout}");
+    assert!(stdout.contains("gain=0.6"), "{stdout}");
+    assert!(stdout.contains("play=true"), "{stdout}");
+}
+
+#[test]
 fn run_reports_initial_outputs_and_effects() {
     let basic = example_path("basic-level.fugue");
     let (code, stdout, stderr) = run(&["run", &basic], None);
