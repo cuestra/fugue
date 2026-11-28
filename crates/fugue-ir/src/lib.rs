@@ -36,4 +36,4 @@ pub use value::Value;
 /// Version of the IR schema. Bump when the canonical representation changes in
 /// a way that older readers cannot handle; readers must reject versions they do
 /// not understand rather than guessing (DESIGN.md §4).
-pub const IR_SCHEMA_VERSION: u32 = 4;
+pub const IR_SCHEMA_VERSION: u32 = 5;

@@ -422,11 +422,12 @@ on changed(value) {
 ```
 
 The compiler resolves `changed` to its event endpoint and lowers each action to
-`HandlerAction { target, arguments }`. A target is either
+`HandlerAction { target, arguments }`. A target is
 `HandlerActionTarget::Input { endpoint }`, whose single `value` argument is a
-constant or event payload, or `HandlerActionTarget::Effect { operator, action,
-label, fixed }`, a typed effect plan. The handler list is part of `Graph`, so it
-travels with the graph artifact. The planner accepts a handler only when its
+constant or event payload; `HandlerActionTarget::Effect { operator, action,
+label, fixed }`, a typed effect plan; or the scheduling targets described
+below. The handler list is part of `Graph`, so it travels with the graph
+artifact. The planner accepts a handler only when its
 event and every action target are on the same node; cross-node handlers are not
 implemented.
 
@@ -439,19 +440,39 @@ stable handler id. Effect actions become ordinary `EffectRecord`s with the
 target operator, action label, fixed fields and resolved arguments; they do not
 invoke native closures.
 
-`time::Sequence` uses the same `HandlerAction` plan, but the compiler emits a
-scheduled action with a relative `at` time instead of a handler. The executor
-stores future actions alongside scheduled inputs; when logical time reaches the
-action's instant, it applies input writes and queues effect plans as an ordinary
-cause. Scheduled effect actions are recorded in the trace and replayed at their
-tags.
+A handler action may also be `HandlerActionTarget::Schedule { scope, delay,
+actions }` or `HandlerActionTarget::CancelScope { scope }`. The runtime stores
+future action batches alongside scheduled inputs and waits until logical time
+reaches their instant before applying them. A batch scheduled relative to tag
+`T` is due at `T + delay`; when due, its nested input writes and effect plans are
+applied as an ordinary cause. `CancelScope` removes only pending batches with
+the matching scope. It does not roll back committed effects, and an action
+already due in the current cause set is not retroactively removed.
+
+The scheduler chooses the earliest of clock ticks, scheduled inputs and pending
+action batches. Actions still waiting in the future remain cancellable until
+their instant is selected. This is why a stop event at a later tag can cancel
+an action that would otherwise run before the next clock tick. Scheduled
+batches are recorded in the trace with their scope and replayed at their tags;
+cancelled batches never enter the trace.
 
 Source `Sequence` is in `lib/std/time`. Its `expand` block is elaboration-time:
 it takes a `List<Step>`, checks each `Step` record's `at: Duration` and
 `action: Action` fields, binds the item under a scoped name, and clones the
 body. No runtime loop or list exists. Records and action values are elaboration
-values; action targets are resolved when a plan is constructed. The core
-`time::Schedule` constructor emits one `ScheduledAction` per expanded step.
+values; action targets are resolved when a plan is constructed.
+
+`Sequence` requires `start` and `stop` events and one module instance supplies
+both. Every expanded step installs a `start` handler calling
+`time::schedule_after(step.at, step.action)`. A separate `start` handler calls
+`time::cancel_scope()` first, so a new start cancels the previous invocation
+(last-start-wins restart policy) before scheduling its own steps. A `stop`
+handler calls `time::cancel_scope()` and leaves committed effects alone.
+
+The independent core constructor `time::Schedule { at, action }` still emits a
+direct `ScheduledAction`. It remains useful for one-shot timers and
+compile-time-known schedules, but `Sequence` itself now uses runtime start/stop
+handlers.
 
 `time::every(period)` adds a timer clock and a `fugue.core.clock_event` operator
 with an `OnClock` trigger. It emits `Unit` once per tick. The clock is an

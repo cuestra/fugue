@@ -4,7 +4,7 @@
 // the audio lifecycle without opening a device. Build with
 // `--features cpal-backend` to hear it on the default CPAL output.
 //
-// The sequence runs in real time by default (about 3 seconds); add `--virtual`
+// The sequence runs in real time by default (about 4 seconds); add `--virtual`
 // for a fast deterministic run.
 
 import time;
@@ -20,7 +20,12 @@ node foh;
 @foh music.gain <- level;
 @foh music.play <- playing;
 
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(4s);
+
 let playback = time::Sequence {
+    start: start;
+    stop: stop;
     steps: [
         time::Step { at: 0s; action: action { playing.emit(true); }; },
         time::Step { at: 2s; action: action { level.emit(0.2); }; },

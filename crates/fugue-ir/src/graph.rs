@@ -420,6 +420,14 @@ pub enum HandlerActionTarget {
         label: String,
         fixed: Vec<(String, Value)>,
     },
+    /// Schedule a nested action batch relative to the current tag.
+    Schedule {
+        scope: String,
+        delay: Duration,
+        actions: Vec<HandlerAction>,
+    },
+    /// Cancel pending actions belonging to one sequence/invocation scope.
+    CancelScope { scope: String },
 }
 
 impl std::fmt::Display for HandlerActionTarget {
@@ -429,6 +437,10 @@ impl std::fmt::Display for HandlerActionTarget {
             HandlerActionTarget::Effect {
                 operator, action, ..
             } => write!(f, "{operator}.{action}"),
+            HandlerActionTarget::Schedule { scope, delay, .. } => {
+                write!(f, "schedule {delay} in {scope}")
+            }
+            HandlerActionTarget::CancelScope { scope } => write!(f, "cancel {scope}"),
         }
     }
 }

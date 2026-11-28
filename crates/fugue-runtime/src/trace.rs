@@ -40,8 +40,11 @@ pub enum TraceCause {
     External { endpoint: Endpoint, value: Value },
     /// A tick of a periodic control clock.
     Tick { clock: ClockId },
-    /// A sequence action applied at its scheduled tag.
-    Action { action: HandlerAction },
+    /// Sequence actions applied at their scheduled tag.
+    Action {
+        scope: Option<String>,
+        actions: Vec<HandlerAction>,
+    },
 }
 
 /// One applied cause and the tag it ran at.

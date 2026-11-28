@@ -3,9 +3,9 @@
 **Status:** implemented as the Core 0.5 package/module slice plus the Core 0.6A
 event/handler, Core 0.6B payload/timer, Core 0.6C typed-action, Core 0.6D
 scheduled-action, Core 0.6E one-shot/stateful-module, Core 0.6F
-compile-time-expansion, Core 0.6G typed-elaboration and Core 0.6H
-records/action-value slices. This is still a subset of the full DESIGN §21 /
-LANGUAGE_SPEC §14 package model.
+compile-time-expansion, Core 0.6G typed-elaboration, Core 0.6H
+records/action-value and Core 0.6I runtime-sequence slices. This is still a
+subset of the full DESIGN §21 / LANGUAGE_SPEC §14 package model.
 
 ## Implemented
 
@@ -52,7 +52,12 @@ The parser supports generic construction and finite list literals:
 ```fugue
 import time;
 
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(3s);
+
 let look = time::Sequence {
+    start: start;
+    stop: stop;
     steps: [
         time::Step {
             at: 0s;
@@ -62,11 +67,15 @@ let look = time::Sequence {
 };
 ```
 
-Constructor lookup goes through `PackageRegistry`. The built-in `time` package
-registers:
+Constructor lookup goes through `PackageRegistry`. The source `lib/std/time`
+package provides:
 
-- `time::Sequence { steps: [...] }`
+- `time::Sequence { steps: List<Step>; start: Event<Unit>; stop: Event<Unit>; }`
 - `time::Step { at: Duration; action: Action; }`
+
+The core `time` package also retains the lower-level
+`time::Schedule { at: Duration; action: Action; }` constructor for directly
+scheduled finite actions.
 
 Unknown constructors diagnose with `E_UNKNOWN_CONSTRUCTOR`. Source packages can
 be registered with `PackageRegistry::register_source_package`; imported package
@@ -181,11 +190,21 @@ Modules can unroll a finite compile-time list inside the module body:
 
 ```fugue
 module Sequence(steps: List<Step>) {
+    input start: Event<Unit>;
+    input stop: Event<Unit>;
+
+    on start {
+        time::cancel_scope();
+    }
+
     expand (index, step) in steps {
-        let scheduled = time::Schedule {
-            at: step.at;
-            action: step.action;
-        };
+        on start {
+            time::schedule_after(delay: step.at, action: step.action);
+        }
+    }
+
+    on stop {
+        time::cancel_scope();
     }
 }
 ```
@@ -195,8 +214,14 @@ with a scoped `__stepN` identity suffix and an optional numeric index constant.
 Each `time::Step` supplies `at: Duration` and `action: Action` fields; both are
 checked as elaboration values before expansion. `List<Step>` is a compile-time
 type, not a wire type. Lists cannot depend on signals, events or other runtime
-values, and runtime collection changes cannot create topology. General
-compile-time record types remain deferred.
+values, and runtime collection changes cannot create topology.
+
+`time::schedule_after(delay, action)` queues a finite action batch relative to
+the current tag. `time::cancel_scope()` removes pending actions belonging to
+the current module instance. The source `Sequence` uses both: a `start` event
+schedules every step relative to that start, a second `start` cancels the
+previous invocation, and `stop` cancels only pending work. Actions already
+committed are not rolled back.
 
 A handler may also issue a typed effect action. Operators publish named actions
 with parameter schemas and fixed payload fields; `demo.command` exposes
@@ -214,33 +239,42 @@ label, fixed payload and typed captures. The runtime resolves constants or the
 event payload after commit and queues an ordinary `EffectRecord`; it does not
 call a native closure. `audio.player` also exposes `play()` and `pause()`.
 Both handler and sequence effect actions are supported. Non-constant general
-action expressions and module handlers remain deferred.
-`examples/effect-action.fugue` is the executable example.
+action expressions remain deferred. `examples/effect-action.fugue` is the
+executable example.
 
 ### Actions
 
 `action { ... }` captures a finite statement list. In this slice actions support
-only deterministic host-input writes:
+deterministic host-input writes and typed effect actions:
 
 ```fugue
 action { rms.emit(0.05); }
 ```
 
-Sequence actions lower into `ScheduledAction` metadata; handler actions become
-`Graph.handlers` entries executed by the runtime. Both use the same action plan:
-a host-input write or a named effect action declared by an operator. Scheduled
-actions are applied at their relative instant, and effect actions queue an
+Handlers become `Graph.handlers` entries executed by the runtime. A handler
+action plan is a host-input write or a named effect action declared by an
+operator. A handler may also schedule a nested batch with
+`time::schedule_after(delay, action)` or cancel a module instance's pending
+batch with `time::cancel_scope()`.
+
+`time::Schedule` still lowers directly into `ScheduledAction` metadata for
+one-shot timers and direct schedules. Scheduled actions and handler actions
+share the same plan and apply at their relative instant; effect actions queue an
 `EffectRecord` after that tag commits.
 
 ### Stdlib time
 
 `lib/std/time` is a source package. Its `Sequence` module is the user-facing
-constructor; `expand` unrolls the step list and the core `time::Schedule`
-constructor records each scheduled action. `time::Step` is a source record in
-this package. Use `import time;` before `time::Sequence`.
+constructor; `expand` unrolls the step list into per-step `start` handlers and
+the runtime schedules each action with `time::schedule_after`. Starting again
+cancels the previous invocation; `stop` cancels pending actions for that
+instance. `time::Step` is a source record in this package. Use `import time;`
+before `time::Sequence`, and supply both event fields.
 
 `fugue run` turns their actions into scheduled input writes or effect plans, and
-auto-advances to the last step when no explicit `--advance` is supplied.
+auto-advances to the last scheduled input when no explicit `--advance` is
+supplied. Use an explicit stop event or `--advance` for sequences that should
+not run to their final start/stop timer.
 
 The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 `time::Sequence`.
@@ -256,6 +290,8 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - `examples/timer-event.fugue` runs a periodic event source under virtual time;
 - `examples/effect-action.fugue` lowers a typed handler action to an effect plan;
 - `examples/sequence-action.fugue` schedules typed effect actions;
+- `examples/sequence-cancel.fugue` stops before later steps and leaves no trace
+  of the cancelled actions;
 - `examples/stateful-counter.fugue` runs a one-shot timer through module state;
 - existing control, audio and CLI tests remain green.
 
@@ -266,7 +302,7 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - version pinning, dependency resolution, package digests and package artifact
   discovery;
 - generic constructors from arbitrary packages;
-- non-constant general handler expressions, general compile-time records and
-  module handlers;
+- non-constant general handler expressions, record defaults and optional
+  fields, and runtime records/actions;
 - `Stream`/UI/spatial package libraries;
 - registry introspection and native package manifests.

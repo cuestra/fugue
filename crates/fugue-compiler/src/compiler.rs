@@ -390,6 +390,7 @@ struct Lowerer<'r> {
     use_aliases: BTreeMap<String, String>,
     schedules: Vec<ScheduledAction>,
     scope_prefix: String,
+    schedule_scope: Option<String>,
     constants: BTreeMap<String, Value>,
     elab_values: BTreeMap<String, ElabValue>,
     module_values: BTreeMap<String, ElabValue>,
@@ -418,6 +419,7 @@ impl<'r> Lowerer<'r> {
             use_aliases: BTreeMap::new(),
             schedules: Vec::new(),
             scope_prefix: String::new(),
+            schedule_scope: None,
             constants: BTreeMap::new(),
             elab_values: BTreeMap::new(),
             module_values: BTreeMap::new(),
@@ -658,6 +660,58 @@ impl<'r> Lowerer<'r> {
             return None;
         };
 
+        let builtin_path = self.apply_use_path(&segments.join("::"));
+        if builtin_path == "time::schedule_after" {
+            if args.len() != 2 {
+                self.error(
+                    "E_ACTION_ARGUMENT",
+                    "`time::schedule_after` takes `delay` and `action`",
+                    *span,
+                );
+                return None;
+            }
+            let delay_arg = args
+                .iter()
+                .find(|arg| arg.name.as_deref() == Some("delay"))
+                .or_else(|| args.first())?;
+            let action_arg = args
+                .iter()
+                .find(|arg| arg.name.as_deref() == Some("action"))
+                .or_else(|| args.get(1))?;
+            let delay = self.duration_argument(&delay_arg.value, delay_arg.span)?;
+            let actions =
+                self.lower_action_items(site, &action_arg.value, action_arg.span, payload);
+            let scope = self
+                .schedule_scope
+                .clone()
+                .unwrap_or_else(|| "global".to_owned());
+            return Some(HandlerAction {
+                target: HandlerActionTarget::Schedule {
+                    scope,
+                    delay,
+                    actions,
+                },
+                arguments: Vec::new(),
+            });
+        }
+        if builtin_path == "time::cancel_scope" {
+            if !args.is_empty() {
+                self.error(
+                    "E_ACTION_ARGUMENT",
+                    "`time::cancel_scope` takes no arguments",
+                    *span,
+                );
+                return None;
+            }
+            let scope = self
+                .schedule_scope
+                .clone()
+                .unwrap_or_else(|| "global".to_owned());
+            return Some(HandlerAction {
+                target: HandlerActionTarget::CancelScope { scope },
+                arguments: Vec::new(),
+            });
+        }
         if segments.len() >= 2 && segments.last().map(String::as_str) == Some("emit") {
             let target = segments[..segments.len() - 1].join(".");
             let endpoint = self
@@ -1544,12 +1598,14 @@ impl<'r> Lowerer<'r> {
         let outer_elab = std::mem::take(&mut self.elab_values);
         let outer_values = std::mem::take(&mut self.module_values);
         let outer_expand = std::mem::take(&mut self.expand_values);
+        let outer_schedule_scope = std::mem::take(&mut self.schedule_scope);
         let outer_prefix = std::mem::take(&mut self.scope_prefix);
         self.scope_prefix = if outer_prefix.is_empty() {
             instance.to_owned()
         } else {
             format!("{outer_prefix}__{instance}")
         };
+        self.schedule_scope = Some(self.scope_prefix.clone());
         self.symbols = locals;
         self.constants = module_constants;
         self.module_values = module_values;
@@ -1615,6 +1671,7 @@ impl<'r> Lowerer<'r> {
         self.elab_values = outer_elab;
         self.module_values = outer_values;
         self.expand_values = outer_expand;
+        self.schedule_scope = outer_schedule_scope;
         self.scope_prefix = outer_prefix;
         for member in &module.members {
             if let ModuleMember::Port {

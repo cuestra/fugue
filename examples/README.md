@@ -8,11 +8,12 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `clocked-edge.fugue` | A clock declaration and a `deploy { edge ... }` refinement of consistency, deadline and clock on one node. |
 | `two-node-latest.fugue` | Explicit placement on two nodes and an explicit latest edge with a deadline. |
 | `audio-lighting.fugue` | The milestone-4 control graph: an audio RMS source, a control clamp, and an sACN lighting effect across audio/control/lighting nodes. |
-| `sequence-look.fugue` | An 11-second `time::Sequence` of scheduled input writes driving the audio/lighting graph. |
+| `sequence-look.fugue` | An 11-second `time::Sequence` of scheduled input writes driving the audio/lighting graph; it stops at 12s. |
 | `events.fugue` | A `demo.changes` event source and an `on(value)` handler that forwards the event payload to a host input. |
 | `timer-event.fugue` | A `time::every(500ms)` event source and an `on` handler. |
 | `effect-action.fugue` | A typed `demo.command` handler action lowered to an effect plan. |
 | `sequence-action.fugue` | A `time::Sequence` that schedules typed effect actions. |
+| `sequence-cancel.fugue` | A `time::Sequence` stopped at 1s: later steps never run or enter the trace. |
 | `stateful-counter.fugue` | A `time::after` one-shot driving a module state cell. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
@@ -30,6 +31,7 @@ cargo run -q -p fugue-cli --bin fugue -- run examples/basic-level.fugue --input 
 cargo run -q -p fugue-cli --bin fugue -- run examples/events.fugue --input level=0.5 --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/effect-action.fugue --input level=0.5 --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-action.fugue --virtual
+cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-cancel.fugue --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/timer-event.fugue --advance 1.1s --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/stateful-counter.fugue --virtual
 # sequence examples require `import time;`
@@ -44,7 +46,7 @@ cargo run -q -p fugue-cli --features cpal-backend --bin fugue -- \
 `check` exits zero with no output for a valid file. `inspect` and `build` print a
 graph summary and a deployment-plan revision. `run` executes locally in virtual
 time in one executor, prints output values and recorded effects, and does not
-enforce placement. `sequence-look.fugue` runs to its final 11s cue in real time;
+enforce placement. `sequence-look.fugue` runs to its final 11s cue and stop timer in real time;
 add `--virtual` to execute it instantly. `--sacn` and `--osc` transmit effects to
 local UDP sinks. `audio-player.fugue` uses the graph-driven audio path; build
 with `--features cpal-backend` to hear it. `events.fugue` runs a payload-carrying
@@ -52,7 +54,9 @@ event and `on(value)` handler; `--input level=0.5` changes the source value.
 `timer-event.fugue` fires `time::every(500ms)` and needs `--advance` so virtual
 time reaches its ticks. `effect-action.fugue` turns `fixture.set(level: 255)`
 into a typed effect plan rather than a host-input write. `sequence-action.fugue`
-applies those effect plans at relative sequence times. `stateful-counter.fugue`
+applies those effect plans at relative sequence times. `sequence-cancel.fugue`
+stops before later steps; cancelled actions do not appear in the effects or
+trace. `stateful-counter.fugue`
 shows a one-shot timer updating a module state cell. Clocked cross-node edges
 are not part of the current distributed profile, so the clock example stays on
 one node.

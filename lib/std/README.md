@@ -29,13 +29,24 @@ use std::{Constant, Identity as Id};
 
 `lib/std/time` is the source time package. Its `Sequence` module is the
 user-facing finite-sequence constructor; it uses elaboration-time `expand` to
-unroll steps and the core `time::Schedule` constructor to record each action.
-`time::Step` is a source record in `lib/std/time/sequence.fugue`.
+unroll steps into per-step `start` handlers and schedules each action relative
+to the start event. Starting again cancels the previous invocation, and the
+`stop` event cancels pending actions for that instance. `time::Step` is a source
+record in `lib/std/time/sequence.fugue`.
+
 Use it after importing the package:
 
 ```fugue
 import time;
-let look = time::Sequence { steps: [...] };
+
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(3s);
+
+let look = time::Sequence {
+    start: start;
+    stop: stop;
+    steps: [...];
+};
 ```
 
 Manifest discovery, version pinning and more standard modules are next.

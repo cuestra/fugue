@@ -280,6 +280,79 @@ fn sequence_effect_actions_run_in_virtual_time() {
 }
 
 #[test]
+fn sequence_stop_cancels_pending_actions() {
+    let path = example_path("sequence-cancel.fugue");
+    let (code, stdout, stderr) = run(&["run", &path, "--virtual"], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        stdout.contains("last tag: epoch0@1000000000ns.1"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("level=0.1"), "{stdout}");
+    assert!(!stdout.contains("level=0.2"), "{stdout}");
+    assert!(!stdout.contains("level=0.3"), "{stdout}");
+}
+
+#[test]
+fn sequence_start_time_is_relative_to_the_start_event() {
+    let source = r#"
+import time;
+
+let fixture = demo.command();
+event start: Event<Unit> = time::after(2s);
+event stop: Event<Unit> = time::after(3s);
+
+let look = time::Sequence {
+    start: start;
+    stop: stop;
+    steps: [
+        time::Step { at: 0s; action: action { fixture.set(level: 0.10); }; },
+        time::Step { at: 2s; action: action { fixture.set(level: 0.20); }; },
+    ];
+};
+"#;
+    let (code, stdout, stderr) = run(&["run", "-", "--virtual"], Some(source));
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        stdout.contains("epoch0@2000000000ns.4 channel=1 level=0.1"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("level=0.2"), "{stdout}");
+    assert!(
+        stdout.contains("last tag: epoch0@3000000000ns.1"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn sequence_restart_cancels_the_previous_invocation() {
+    let source = r#"
+import time;
+
+let fixture = demo.command();
+event start: Event<Unit> = time::every(1s);
+event stop: Event<Unit> = time::after(100s);
+
+let look = time::Sequence {
+    start: start;
+    stop: stop;
+    steps: [
+        time::Step { at: 0s; action: action { fixture.set(level: 0.10); }; },
+        time::Step { at: 2500ms; action: action { fixture.set(level: 0.20); }; },
+    ];
+};
+"#;
+    let (code, stdout, stderr) = run(&["run", "-", "--virtual", "--advance", "4s"], Some(source));
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("level=0.1"), "{stdout}");
+    assert!(!stdout.contains("level=0.2"), "{stdout}");
+    assert!(
+        stdout.contains("last tag: epoch0@4000000000ns.4"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn one_shot_timer_updates_stateful_module_and_output() {
     let path = example_path("stateful-counter.fugue");
     let (code, stdout, stderr) = run(&["run", &path, "--virtual"], None);
@@ -345,7 +418,7 @@ fn audio_player_example_sequence_controls_gain_and_play() {
     assert_eq!(code, 0, "stderr: {stderr}");
     assert!(stdout.contains("audio: players=1"), "{stdout}");
     assert!(stdout.contains("source_frames=96000"), "{stdout}");
-    assert!(stdout.contains("commits: 4"), "{stdout}");
+    assert!(stdout.contains("commits: 11"), "{stdout}");
     assert!(stdout.contains("gain=0.2"), "{stdout}");
     assert!(stdout.contains("play=false"), "{stdout}");
 }
@@ -368,10 +441,10 @@ fn run_sequence_auto_advances_past_ten_seconds() {
     let path = example_path("sequence-look.fugue");
     let (code, stdout, stderr) = run(&["run", &path, "--virtual"], None);
     assert_eq!(code, 0, "stderr: {stderr}");
-    assert!(stdout.contains("schedules: 4"), "{stdout}");
-    assert!(stdout.contains("commits: 5"), "{stdout}");
+    assert!(stdout.contains("schedules: 2"), "{stdout}");
+    assert!(stdout.contains("commits: 13"), "{stdout}");
     assert!(
-        stdout.contains("last tag: epoch0@11000000000ns.0"),
+        stdout.contains("last tag: epoch0@12000000000ns.1"),
         "{stdout}"
     );
     assert!(stdout.contains("level.out = 0.15"), "{stdout}");

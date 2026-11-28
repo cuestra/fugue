@@ -1,7 +1,7 @@
-// An 11-second virtual-time sequence using the stdlib time constructor API.
+// A 12-second virtual-time sequence using the stdlib time constructor API.
 //
-// `fugue run` auto-advances to the final step, so this executes entirely in
-// the local executor without sleeping or touching audio/lighting hardware.
+// `fugue run` auto-advances through the stop timer, so this executes entirely
+// in the local executor without sleeping or touching audio/lighting hardware.
 // Use `--virtual` for instant deterministic execution.
 
 import time;
@@ -14,7 +14,12 @@ node lighting;
 @control let level = demo.clamp(rms);
 @lighting let fixture = demo.sacn(level);
 
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(12s);
+
 let look = time::Sequence {
+    start: start;
+    stop: stop;
     steps: [
         time::Step { at: 0s;  action: action { rms.emit(0.05); }; },
         time::Step { at: 2s;  action: action { rms.emit(0.30); }; },

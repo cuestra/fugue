@@ -121,12 +121,13 @@ deferred.
 ### `run`
 
 Builds the graph and executes it locally. By default it runs in **real time**:
-clock deadlines and sequence cues are spaced with wall-clock sleeps. It starts
-the graph, applies any `--input` writes, schedules sequence actions, runs to the
-final cue (or `--advance`), then prints the latest value of every output port and
-every queued effect. If a sequence is present and `--advance` is omitted, the
-run ends at the final cue. Use `--virtual` for fast, deterministic execution
-without sleeping.
+clock deadlines and scheduled cues are spaced with wall-clock sleeps. It starts
+the graph, applies any `--input` writes, schedules compiler-known actions (for
+example the `time::after` start/stop events), runs to the final scheduled action
+(or `--advance`), then prints the latest value of every output port and every
+queued effect. Runtime `time::Sequence` steps are scheduled by their `start`
+handler; an explicit `stop` event or `--advance` bounds how far they can run.
+Use `--virtual` for fast, deterministic execution without sleeping.
 
 ```sh
 fugue run examples/audio-lighting.fugue
@@ -134,7 +135,7 @@ fugue run examples/audio-lighting.fugue --input rms=0.6 --advance 100ms
 fugue run examples/basic-level.fugue --input level=2 --json
 fugue run examples/events.fugue --input level=0.5 --virtual
 fugue run examples/timer-event.fugue --advance 1.1s --virtual
-fugue run examples/sequence-look.fugue             # real-time, 11 seconds
+fugue run examples/sequence-look.fugue             # real-time, 12 seconds
 fugue run examples/sequence-look.fugue --virtual   # instant replay
 fugue run examples/audio-lighting.fugue --virtual --sacn 127.0.0.1:5568
 fugue run examples/audio-lighting.fugue --virtual --osc 127.0.0.1:9000
@@ -155,10 +156,13 @@ Behavior:
   `Duration`, `Unit`);
 * `--advance` sets the logical end time; in real-time mode it is the wall-clock
   duration as well. `--virtual` executes the same schedule without sleeping;
-* when a sequence has future cues and no `--advance` is given, `run` runs to the
-  final cue automatically; an explicit shorter `--advance` stops earlier;
+* when compiler-known scheduled actions exist and no `--advance` is given,
+  `run` goes to the last one automatically; an explicit shorter `--advance`
+  stops earlier;
 * sequence actions may write host inputs or queue effect plans; effects are
-  printed and sent through the configured OSC/sACN sinks after their tag commits;
+  printed and sent through the configured OSC/sACN sinks after their tag commits.
+  Starting a sequence again cancels its pending steps; `stop` cancels only
+  uncommitted future steps;
 * periodic timer events from `time::every` and one-shot events from `time::after`
   fire only when logical time reaches them; use `--advance` to run them. An
   `on` handler's host-input write commits in the next microstep at the same
@@ -242,7 +246,7 @@ faithfully.
 | `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` is periodic and `time::after(delay)` is one-shot; `T` must be a supported scalar |
 | `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; body `state`, `on` handlers and `expand` blocks are expanded |
 | `expand (index, item) in list` | elaboration-time unroll of a finite `List<Step>`; items and fields are type-checked |
-| `time::Sequence { steps: [...] }` | source `lib/std/time` module over `List<Step>`; each step record becomes a core `time::Schedule` action |
+| `time::Sequence { steps: [...]; start: Event<Unit>; stop: Event<Unit>; }` | source `lib/std/time` module over `List<Step>`; each `start` schedules the steps relative to that event and `stop` cancels pending steps |
 | `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directory packages read `fugue.toml` and `[exports].modules` |
 | `action { <input>.emit(literal); }` | captured as a finite action plan; sequences and handlers both lower host input writes |
 | `on event[(payload)] { <input>.emit(value); }` | lowered to `Graph.handlers`; `value` may be a literal or the captured event payload |
@@ -320,8 +324,8 @@ with a span, warnings with and without `--deny-warnings`, and usage errors.
 * Full stream/DSP audio graphs, mixing, sample-accurate automation and
   resampling; the current graph path is one effect-driven player. Canonical
   assets in `Graph` remain A.7 work in `docs/AUDIO_GRAPH.md`. Sequence actions
-  beyond deterministic input writes and finite effect plans (fades, cancellation,
-  dynamic targets) remain deferred.
+  beyond deterministic input writes and finite effect plans (fades, dynamic
+  targets, pause and seek) remain deferred.
 * Scene/spatial declarations, bind/observe, GDTF/MVR (milestone 7).
 * Explicit output/capture bindings, export inference and textual delayed edges.
 * `fugue deploy` and a live REPL/editor/language server.

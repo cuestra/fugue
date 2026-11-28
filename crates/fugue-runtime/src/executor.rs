@@ -153,8 +153,11 @@ enum CauseKind {
         handler: usize,
         payload: Option<Value>,
     },
-    /// A finite action scheduled by a sequence.
-    ScheduledAction { action: HandlerAction },
+    /// A finite action batch scheduled by a handler or sequence.
+    ScheduledAction {
+        scope: Option<String>,
+        actions: Vec<HandlerAction>,
+    },
 }
 
 impl Cause {
@@ -185,12 +188,12 @@ impl Cause {
         }
     }
 
-    fn scheduled_action(sequence: u64, action: HandlerAction) -> Self {
+    fn scheduled_action(sequence: u64, scope: Option<String>, actions: Vec<HandlerAction>) -> Self {
         Self {
             priority: 0,
             origin: fugue_ir::OriginId::new("schedule"),
             sequence,
-            kind: CauseKind::ScheduledAction { action },
+            kind: CauseKind::ScheduledAction { scope, actions },
         }
     }
 }
@@ -299,8 +302,9 @@ pub struct Executor {
     /// Timestamped host writes waiting for their instant:
     /// (instant, sequence, slot, value, priority).
     pending_inputs: Vec<(i64, u64, usize, Value, i32)>,
-    /// Timestamped sequence actions waiting for their instant.
-    pending_actions: Vec<(i64, u64, HandlerAction)>,
+    /// Timestamped action batches waiting for their instant:
+    /// (instant, sequence, scope, actions).
+    pending_actions: Vec<(i64, u64, Option<String>, Vec<HandlerAction>)>,
     dirty_queue: Vec<usize>,
     // observable state
     epoch: Epoch,
@@ -639,6 +643,10 @@ impl Executor {
                             });
                         };
                         let _ = (operator_index, label, fixed);
+                        actions.push(action.clone());
+                    }
+                    HandlerActionTarget::Schedule { .. }
+                    | HandlerActionTarget::CancelScope { .. } => {
                         actions.push(action.clone());
                     }
                 }
@@ -1338,7 +1346,7 @@ impl Executor {
         self.validate_scheduled_action(&action)?;
         self.host_sequence += 1;
         self.pending_actions
-            .push((at.as_nanos(), self.host_sequence, action));
+            .push((at.as_nanos(), self.host_sequence, None, vec![action]));
         Ok(())
     }
 
@@ -1398,6 +1406,12 @@ impl Executor {
                     return Err(ExecError::HandlerPayload { handler });
                 }
             }
+            HandlerActionTarget::Schedule { actions, .. } => {
+                for action in actions {
+                    self.validate_scheduled_action(action)?;
+                }
+            }
+            HandlerActionTarget::CancelScope { .. } => {}
         }
         Ok(())
     }
@@ -1521,32 +1535,46 @@ impl Executor {
             }
         }
 
-        let pending = std::mem::take(&mut self.pending_inputs);
-        for (at_ns, sequence, slot, value, priority) in pending {
-            if at_ns <= target {
-                causes_at
-                    .entry(at_ns)
-                    .or_default()
-                    .push(Cause::external(slot, value, sequence, priority));
-            } else {
-                self.pending_inputs
-                    .push((at_ns, sequence, slot, value, priority));
-            }
-        }
+        loop {
+            let next_cause = causes_at.keys().next().copied();
+            let next_input = self
+                .pending_inputs
+                .iter()
+                .map(|(at_ns, ..)| *at_ns)
+                .filter(|at_ns| *at_ns <= target)
+                .min();
+            let next_action = self
+                .pending_actions
+                .iter()
+                .map(|(at_ns, ..)| *at_ns)
+                .filter(|at_ns| *at_ns <= target)
+                .min();
+            let instant = [next_cause, next_input, next_action]
+                .into_iter()
+                .flatten()
+                .min();
+            let Some(instant) = instant else {
+                break;
+            };
 
-        let pending = std::mem::take(&mut self.pending_actions);
-        for (at_ns, sequence, action) in pending {
-            if at_ns <= target {
-                causes_at
-                    .entry(at_ns)
-                    .or_default()
-                    .push(Cause::scheduled_action(sequence, action));
-            } else {
-                self.pending_actions.push((at_ns, sequence, action));
+            let mut causes = causes_at.remove(&instant).unwrap_or_default();
+            let pending_inputs = std::mem::take(&mut self.pending_inputs);
+            for (at_ns, sequence, slot, value, priority) in pending_inputs {
+                if at_ns <= instant {
+                    causes.push(Cause::external(slot, value, sequence, priority));
+                } else {
+                    self.pending_inputs
+                        .push((at_ns, sequence, slot, value, priority));
+                }
             }
-        }
-
-        for (instant, causes) in causes_at {
+            let pending_actions = std::mem::take(&mut self.pending_actions);
+            for (at_ns, sequence, scope, actions) in pending_actions {
+                if at_ns <= instant {
+                    causes.push(Cause::scheduled_action(sequence, scope, actions));
+                } else {
+                    self.pending_actions.push((at_ns, sequence, scope, actions));
+                }
+            }
             self.run_causes(instant, causes)?;
         }
 
@@ -1663,12 +1691,12 @@ impl Executor {
             CauseKind::Handler { handler, payload } => {
                 let id = self.handlers[*handler].id.clone();
                 let actions = self.handlers[*handler].actions.clone();
-                let slots = self.apply_actions(&actions, payload.as_ref(), &id)?;
+                let slots = self.apply_actions(&actions, payload.as_ref(), &id, None)?;
                 self.mark_dirty_from_slots(&slots);
             }
-            CauseKind::ScheduledAction { action } => {
+            CauseKind::ScheduledAction { scope, actions } => {
                 let id = HandlerId::new("schedule");
-                let slots = self.apply_actions(std::slice::from_ref(action), None, &id)?;
+                let slots = self.apply_actions(actions, None, &id, scope.as_deref())?;
                 self.mark_dirty_from_slots(&slots);
             }
         }
@@ -1681,6 +1709,7 @@ impl Executor {
         actions: &[HandlerAction],
         event_payload: Option<&Value>,
         handler: &HandlerId,
+        inherited_scope: Option<&str>,
     ) -> Result<Vec<usize>, ExecError> {
         let mut slots = Vec::new();
         for action in actions {
@@ -1739,6 +1768,25 @@ impl Executor {
                             payload,
                         },
                     ));
+                }
+                HandlerActionTarget::Schedule {
+                    scope,
+                    delay,
+                    actions: nested,
+                } => {
+                    let scope = inherited_scope.unwrap_or(scope).to_owned();
+                    let at = self.current_instant().saturating_add(delay.as_nanos());
+                    self.host_sequence = self.host_sequence.saturating_add(1);
+                    self.pending_actions.push((
+                        at,
+                        self.host_sequence,
+                        Some(scope),
+                        nested.clone(),
+                    ));
+                }
+                HandlerActionTarget::CancelScope { scope } => {
+                    self.pending_actions
+                        .retain(|(_, _, pending_scope, _)| pending_scope.as_deref() != Some(scope));
                 }
             }
         }
@@ -1970,8 +2018,9 @@ impl Executor {
             CauseKind::Tick { clock } => TraceCause::Tick {
                 clock: clock.clone(),
             },
-            CauseKind::ScheduledAction { action } => TraceCause::Action {
-                action: action.clone(),
+            CauseKind::ScheduledAction { scope, actions } => TraceCause::Action {
+                scope: scope.clone(),
+                actions: actions.clone(),
             },
             // Handlers are deterministic consequences of a recorded cause;
             // replay re-runs them from the same event, so storing them would
@@ -2036,9 +2085,11 @@ impl Executor {
                     }
                     Cause::tick(clock.clone())
                 }
-                TraceCause::Action { action } => {
-                    Cause::scheduled_action(u64::from(tag.microstep), action.clone())
-                }
+                TraceCause::Action { scope, actions } => Cause::scheduled_action(
+                    u64::from(tag.microstep),
+                    scope.clone(),
+                    actions.clone(),
+                ),
             };
 
             match self.execute_tag(tag.logical_ns, tag.microstep, &cause) {

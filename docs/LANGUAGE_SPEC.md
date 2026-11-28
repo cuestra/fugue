@@ -96,20 +96,25 @@ Cycles of instantaneous dependencies are rejected. Feedback requires an explicit
 
 Logical time orders computation; presentation time determines when external output is intended to occur. A clock maps logical or media time to a physical time domain with measured uncertainty. PTP, monotonic clocks, audio sample clocks and display clocks are distinct domains. `show.now()` is an explicit clock read in an effect handler, recorded for replay. Clock corrections MUST NOT silently move already committed logical time backwards.
 
-```rust
+```fugue
 import time;
+
+event go: Event<Unit> = time::after(200ms);
+event end: Event<Unit> = time::after(10s);
+
 let finale = time::Sequence {
+    start: go;
+    stop: end;
     steps: [
-        time::step(0s, action { music.play(); film.play(); }),
-        time::step(2s, action { wash.fade(to: 1.0, over: 3s); })
+        time::Step { at: 0s; action: action { music.play(); film.play(); }; },
+        time::Step { at: 2s; action: action { wash.fade(to: 1.0, over: 3s); }; },
     ];
 };
-on go { finale.start(at: show.now() + 200ms); }
 ```
 
 `time::every(period)` creates a periodic `Event<Unit>` source. It is a timer event source, not an implicit signal-to-event conversion.
 
-The standard-library Sequence is a reusable finite relative schedule built on core timers and deferred actions. Each start creates an invocation identity; relative actions inherit its base presentation timestamp. In the initial sequence library overlapping invocations are rejected unless the target explicitly supports them. Equal offsets use source order for command identity, not a guarantee of simultaneous physical effects. Stop/cancel prevents future uncommitted actions; it cannot undo effects already performed. Pause/seek of an entire sequence is deferred; media players support their own explicit controls.
+The standard-library Sequence is a reusable finite relative schedule built on core timers and deferred actions. Each start creates an invocation identity; relative actions inherit its base logical timestamp. In the initial sequence library a new start cancels pending actions from the previous invocation (last-start-wins), so overlapping invocations do not run concurrently. Equal offsets use source order for command identity, not a guarantee of simultaneous physical effects. Stop/cancel prevents future uncommitted actions; it cannot undo effects already performed or an action already due at the same tag. Pause/seek of an entire sequence is deferred; media players support their own explicit controls.
 
 Late commands require a declared policy: reject, execute immediately, or catch up where the operator supports seeking. Default is reject with a diagnostic. Animation is a time-indexed signal evaluated on a consumer clock; endpoints and interpolation curve are explicit. Synchronisation claims are conditional on clock uncertainty, buffering and device latency; no hard real-time guarantee is implied.
 

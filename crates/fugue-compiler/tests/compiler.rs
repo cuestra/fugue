@@ -161,12 +161,16 @@ fn audio_asset_declarations_lower_to_compiler_assets() {
 }
 
 #[test]
-fn time_sequence_constructor_lowers_actions_to_schedules() {
+fn time_sequence_constructor_lowers_action_handlers() {
     let source = r#"
 import time;
 signal rms: Signal<F64> = 0.0;
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(3s);
 
 let look = time::Sequence {
+    start: start;
+    stop: stop;
     steps: [
         time::Step {
             at: 0s;
@@ -182,15 +186,40 @@ let look = time::Sequence {
     let output = compile_with_packages("sequence", source, &registry(), &time_packages());
     assert!(!output.has_errors(), "{:?}", output.diagnostics);
     assert_eq!(output.schedules.len(), 2);
-    assert_eq!(output.schedules[1].at, fugue_ir::Duration::from_secs(2));
-    assert_eq!(output.schedules[1].action.target.to_string(), "rms.out");
-    assert_eq!(
-        output.schedules[1].action.arguments,
-        vec![(
-            "value".to_owned(),
-            fugue_ir::HandlerActionValue::Constant(fugue_ir::Value::F64(0.30))
-        )]
-    );
+    let graph = output.graph.as_ref().unwrap();
+    assert_eq!(graph.handlers.len(), 4);
+    match &graph.handlers[1].actions[0].target {
+        fugue_ir::HandlerActionTarget::Schedule {
+            scope,
+            delay,
+            actions,
+        } => {
+            assert_eq!(scope, "look");
+            assert_eq!(*delay, fugue_ir::Duration::from_secs(0));
+            assert_eq!(actions[0].target.to_string(), "rms.out");
+            assert_eq!(
+                actions[0].arguments,
+                vec![(
+                    "value".to_owned(),
+                    fugue_ir::HandlerActionValue::Constant(fugue_ir::Value::F64(0.05))
+                )]
+            );
+        }
+        other => panic!("expected schedule target, got {other}"),
+    }
+    match &graph.handlers[2].actions[0].target {
+        fugue_ir::HandlerActionTarget::Schedule { delay, actions, .. } => {
+            assert_eq!(*delay, fugue_ir::Duration::from_secs(2));
+            assert_eq!(
+                actions[0].arguments,
+                vec![(
+                    "value".to_owned(),
+                    fugue_ir::HandlerActionValue::Constant(fugue_ir::Value::F64(0.30))
+                )]
+            );
+        }
+        other => panic!("expected schedule target, got {other}"),
+    }
 }
 
 #[test]
@@ -198,7 +227,12 @@ fn sequence_effect_actions_lower_to_scheduled_action_plans() {
     let source = r#"
 import time;
 let fixture = test.command();
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(3s);
+
 let look = time::Sequence {
+    start: start;
+    stop: stop;
     steps: [
         time::Step {
             at: 1s;
@@ -214,22 +248,34 @@ let look = time::Sequence {
         &time_packages(),
     );
     assert!(!output.has_errors(), "{:?}", output.diagnostics);
-    assert_eq!(output.schedules.len(), 1);
-    assert_eq!(output.schedules[0].at, fugue_ir::Duration::from_secs(1));
-    match &output.schedules[0].action.target {
-        fugue_ir::HandlerActionTarget::Effect { action, label, .. } => {
-            assert_eq!(action, "set");
-            assert_eq!(label, "test.command");
+    assert_eq!(output.schedules.len(), 2);
+    let graph = output.graph.as_ref().unwrap();
+    assert_eq!(graph.handlers.len(), 3);
+    match &graph.handlers[1].actions[0].target {
+        fugue_ir::HandlerActionTarget::Schedule {
+            scope,
+            delay,
+            actions,
+        } => {
+            assert_eq!(scope, "look");
+            assert_eq!(*delay, fugue_ir::Duration::from_secs(1));
+            match &actions[0].target {
+                fugue_ir::HandlerActionTarget::Effect { action, label, .. } => {
+                    assert_eq!(action, "set");
+                    assert_eq!(label, "test.command");
+                }
+                other => panic!("expected effect target, got {other}"),
+            }
+            assert_eq!(
+                actions[0].arguments,
+                vec![(
+                    "level".to_owned(),
+                    fugue_ir::HandlerActionValue::Constant(fugue_ir::Value::F64(0.5))
+                )]
+            );
         }
-        other => panic!("expected effect target, got {other}"),
+        other => panic!("expected schedule target, got {other}"),
     }
-    assert_eq!(
-        output.schedules[0].action.arguments,
-        vec![(
-            "level".to_owned(),
-            fugue_ir::HandlerActionValue::Constant(fugue_ir::Value::F64(0.5))
-        )]
-    );
 }
 
 #[test]

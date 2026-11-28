@@ -147,6 +147,22 @@ impl DeploymentPlan {
                                 hash.str(&format!("{value:?}"));
                             }
                         }
+                        fugue_ir::HandlerActionTarget::Schedule {
+                            scope,
+                            delay,
+                            actions,
+                        } => {
+                            hash.str("schedule");
+                            hash.str(scope);
+                            hash.i64(delay.as_nanos());
+                            for action in actions {
+                                hash.str(&format!("{action:?}"));
+                            }
+                        }
+                        fugue_ir::HandlerActionTarget::CancelScope { scope } => {
+                            hash.str("cancel");
+                            hash.str(scope);
+                        }
                     }
                     for (name, value) in &action.arguments {
                         hash.str(name);
@@ -277,6 +293,41 @@ pub fn plan(graph: &Graph) -> Result<DeploymentPlan, PlanError> {
     build(graph, &nodes, &node_of)
 }
 
+fn check_action_nodes(
+    node_of: &BTreeMap<OperatorId, NodeName>,
+    report: &mut ValidationReport,
+    event_node: &NodeName,
+    handler: &fugue_ir::HandlerId,
+    action: &fugue_ir::HandlerAction,
+) {
+    let operators: Vec<&OperatorId> = match &action.target {
+        fugue_ir::HandlerActionTarget::Input { endpoint } => vec![&endpoint.operator],
+        fugue_ir::HandlerActionTarget::Effect { operator, .. } => vec![operator],
+        fugue_ir::HandlerActionTarget::Schedule { actions, .. } => {
+            for nested in actions {
+                check_action_nodes(node_of, report, event_node, handler, nested);
+            }
+            Vec::new()
+        }
+        fugue_ir::HandlerActionTarget::CancelScope { .. } => Vec::new(),
+    };
+    for operator in operators {
+        let Some(target_node) = node_of.get(operator) else {
+            continue;
+        };
+        if event_node != target_node {
+            report.push(Diagnostic::error(
+                "E_HANDLER_CROSS_NODE",
+                format!(
+                    "handler `{handler}` event is on `{event_node}` but action target `{}` is on \
+                     `{target_node}`; cross-node handlers are not implemented",
+                    action.target
+                ),
+            ));
+        }
+    }
+}
+
 fn check_handlers(
     graph: &Graph,
     node_of: &BTreeMap<OperatorId, NodeName>,
@@ -287,23 +338,7 @@ fn check_handlers(
             continue;
         };
         for action in &handler.actions {
-            let operator = match &action.target {
-                fugue_ir::HandlerActionTarget::Input { endpoint } => &endpoint.operator,
-                fugue_ir::HandlerActionTarget::Effect { operator, .. } => operator,
-            };
-            let Some(target_node) = node_of.get(operator) else {
-                continue;
-            };
-            if event_node != target_node {
-                report.push(Diagnostic::error(
-                    "E_HANDLER_CROSS_NODE",
-                    format!(
-                        "handler `{}` event is on `{event_node}` but action target `{}` is on \
-                         `{target_node}`; cross-node handlers are not implemented",
-                        handler.id, action.target
-                    ),
-                ));
-            }
+            check_action_nodes(node_of, report, event_node, &handler.id, action);
         }
     }
 }

@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use fugue_ir::{
-    Endpoint, ExecutionClass, Handler, HandlerAction, HandlerActionTarget, HandlerActionValue,
-    HandlerId, OperatorId, ParamMap, PortSchema, Trigger, TypeSchema, Value, schema::signal_of,
+    Duration, Endpoint, ExecutionClass, Handler, HandlerAction, HandlerActionTarget,
+    HandlerActionValue, HandlerId, OperatorId, ParamMap, PortSchema, Trigger, TypeSchema, Value,
+    schema::signal_of,
 };
 use fugue_runtime::Executor;
 use fugue_sdk::{
@@ -177,5 +178,67 @@ fn a_committed_event_runs_its_handler_in_a_following_microstep() {
         replayed.latest(result.endpoint()),
         exec.latest(result.endpoint())
     );
+    assert_eq!(replayed.effects(), exec.effects());
+}
+
+#[test]
+fn a_handler_can_schedule_a_batch_and_replay_it() {
+    let registry = registry();
+    let mut builder = GraphBuilder::new("scheduled-handler", &registry);
+    let level = builder.declare_input::<f64>("level", Some(0.0)).unwrap();
+    let changed = builder
+        .instantiate("changed", "test.changes", ParamMap::new())
+        .unwrap();
+    let value = builder.sink::<f64>(&changed, "value").unwrap();
+    builder.connect(&level, &value).unwrap();
+    builder
+        .instantiate("fixture", "test.command", ParamMap::new())
+        .unwrap();
+
+    builder.add_handler(Handler {
+        id: HandlerId::new("on-change"),
+        event: Endpoint::new("changed", "out"),
+        actions: vec![HandlerAction {
+            target: HandlerActionTarget::Schedule {
+                scope: "look".to_owned(),
+                delay: Duration::from_secs(1),
+                actions: vec![HandlerAction {
+                    target: HandlerActionTarget::Effect {
+                        operator: OperatorId::new("fixture"),
+                        action: "set".to_owned(),
+                        label: "test.command".to_owned(),
+                        fixed: vec![("channel".to_owned(), Value::I64(1))],
+                    },
+                    arguments: vec![(
+                        "level".to_owned(),
+                        HandlerActionValue::Constant(Value::F64(0.5)),
+                    )],
+                }],
+            },
+            arguments: Vec::new(),
+        }],
+    });
+    let graph = builder.build().unwrap();
+
+    let mut exec = Executor::new(graph, &registry).unwrap();
+    exec.start_recording();
+    exec.start().unwrap();
+    exec.emit(level.endpoint(), 0.5).unwrap();
+    exec.advance_by(Duration::from_secs(1)).unwrap();
+
+    assert_eq!(exec.effects().len(), 1);
+    assert_eq!(exec.effects()[0].tag.logical_ns, 1_000_000_000);
+    assert_eq!(exec.effects()[0].label, "test.command");
+    assert_eq!(
+        exec.effects()[0].payload,
+        vec![
+            ("channel".to_owned(), Value::I64(1)),
+            ("level".to_owned(), Value::F64(0.5)),
+        ]
+    );
+
+    exec.stop_recording();
+    let trace = exec.trace().expect("recording was started");
+    let replayed = trace.replay(&registry).unwrap();
     assert_eq!(replayed.effects(), exec.effects());
 }

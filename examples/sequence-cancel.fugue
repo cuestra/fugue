@@ -1,0 +1,30 @@
+// A sequence stopped before its remaining steps.
+//
+// The effect scheduled at 1s runs; the later effects at 2s and 4s are
+// cancelled and never enter the trace.
+
+import time;
+
+let fixture = demo.command();
+
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(1s);
+
+let look = time::Sequence {
+    start: start;
+    stop: stop;
+    steps: [
+        time::Step {
+            at: 0s;
+            action: action { fixture.set(level: 0.10); };
+        },
+        time::Step {
+            at: 2s;
+            action: action { fixture.set(level: 0.20); };
+        },
+        time::Step {
+            at: 4s;
+            action: action { fixture.set(level: 0.30); };
+        },
+    ];
+};

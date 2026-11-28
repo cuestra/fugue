@@ -10,7 +10,12 @@ import time;
 
 let fixture = demo.command();
 
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(3s);
+
 let look = time::Sequence {
+    start: start;
+    stop: stop;
     steps: [
         time::Step {
             at: 1s;

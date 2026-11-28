@@ -504,73 +504,78 @@ fn check_handlers(graph: &Graph, report: &mut ValidationReport) {
         }
 
         for action in &handler.actions {
-            match &action.target {
-                crate::graph::HandlerActionTarget::Input { endpoint } => {
-                    let Some(port) = graph.port(endpoint) else {
-                        report.push(Diagnostic::error(
-                            "E_HANDLER_TARGET",
-                            format!(
-                                "handler `{}` targets `{endpoint}`, which is not a declared port",
-                                handler.id
-                            ),
-                        ));
-                        continue;
+            check_handler_action(graph, &handler.id, action, event_payload.as_ref(), report);
+        }
+    }
+}
+
+fn check_handler_action(
+    graph: &Graph,
+    handler: &HandlerId,
+    action: &crate::graph::HandlerAction,
+    event_payload: Option<&TypeSchema>,
+    report: &mut ValidationReport,
+) {
+    match &action.target {
+        crate::graph::HandlerActionTarget::Input { endpoint } => {
+            let Some(port) = graph.port(endpoint) else {
+                report.push(Diagnostic::error(
+                    "E_HANDLER_TARGET",
+                    format!(
+                        "handler `{handler}` targets `{endpoint}`, which is not a declared port"
+                    ),
+                ));
+                return;
+            };
+            if !graph.is_input(endpoint) {
+                report.push(Diagnostic::error(
+                    "E_HANDLER_TARGET",
+                    format!(
+                        "handler `{handler}` targets `{endpoint}`; an input action may only write a host input"
+                    ),
+                ));
+                return;
+            }
+            let Some((_, value)) = action.arguments.iter().find(|(name, _)| name == "value") else {
+                report.push(Diagnostic::error(
+                    "E_HANDLER_TARGET",
+                    format!("handler `{handler}` targets `{endpoint}` without a `value` argument"),
+                ));
+                return;
+            };
+            let expected = element_schema(&port.schema);
+            let offered = match value {
+                crate::graph::HandlerActionValue::Constant(value) => value.schema(),
+                crate::graph::HandlerActionValue::EventPayload => {
+                    let Some(payload) = event_payload else {
+                        return;
                     };
-                    if !graph.is_input(endpoint) {
-                        report.push(Diagnostic::error(
-                            "E_HANDLER_TARGET",
-                            format!(
-                                "handler `{}` targets `{endpoint}`; an input action may only write a host input",
-                                handler.id
-                            ),
-                        ));
-                        continue;
-                    }
-                    let Some((_, value)) =
-                        action.arguments.iter().find(|(name, _)| name == "value")
-                    else {
-                        report.push(Diagnostic::error(
-                            "E_HANDLER_TARGET",
-                            format!(
-                                "handler `{}` targets `{endpoint}` without a `value` argument",
-                                handler.id
-                            ),
-                        ));
-                        continue;
-                    };
-                    let expected = element_schema(&port.schema);
-                    let offered = match value {
-                        crate::graph::HandlerActionValue::Constant(value) => value.schema(),
-                        crate::graph::HandlerActionValue::EventPayload => {
-                            let Some(payload) = &event_payload else {
-                                continue;
-                            };
-                            payload.clone()
-                        }
-                    };
-                    if !expected.is_compatible_with(&offered) {
-                        report.push(Diagnostic::error(
-                            "E_HANDLER_VALUE",
-                            format!(
-                                "handler `{}` writes {offered} to `{endpoint}`, which carries {expected}",
-                                handler.id
-                            ),
-                        ));
-                    }
+                    payload.clone()
                 }
-                crate::graph::HandlerActionTarget::Effect { operator, .. } => {
-                    if graph.operator(operator).is_none() {
-                        report.push(Diagnostic::error(
-                            "E_HANDLER_TARGET",
-                            format!(
-                                "handler `{}` targets unknown operator `{operator}`",
-                                handler.id
-                            ),
-                        ));
-                    }
-                }
+            };
+            if !expected.is_compatible_with(&offered) {
+                report.push(Diagnostic::error(
+                    "E_HANDLER_VALUE",
+                    format!(
+                        "handler `{handler}` writes {offered} to `{endpoint}`, which carries {expected}"
+                    ),
+                ));
             }
         }
+        crate::graph::HandlerActionTarget::Effect { operator, .. } => {
+            if graph.operator(operator).is_none() {
+                report.push(Diagnostic::error(
+                    "E_HANDLER_TARGET",
+                    format!("handler `{handler}` targets unknown operator `{operator}`"),
+                ));
+            }
+        }
+        crate::graph::HandlerActionTarget::Schedule { actions, .. } => {
+            for action in actions {
+                check_handler_action(graph, handler, action, event_payload, report);
+            }
+        }
+        crate::graph::HandlerActionTarget::CancelScope { .. } => {}
     }
 }
 
