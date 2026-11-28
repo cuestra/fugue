@@ -34,7 +34,7 @@ fugue inspect FILE [--registry demo]
 fugue build FILE [--json] [--registry demo]
 fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] \
              [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] \
-             [--audio-gain GAIN] [--json] [--registry demo]
+             [--audio-gain GAIN] [--asset-root DIR] [--json] [--registry demo]
 fugue --version
 fugue help
 ```
@@ -140,11 +140,16 @@ Behavior:
 * effects are also printed locally. `run` is a local executor probe, not a
   deployment command; the audio path is a direct file output, not yet a
   text-graph asset/player integration;
-* `--audio FILE` decodes a file and plays it on the default CPAL output when
-  built with `--features cpal-backend`; it requires real-time mode, and the file
-  duration extends the default run end when `--advance` is omitted. `--audio-gain`
-  defaults to `1.0`. On Linux the feature build needs ALSA development headers
-  and `pkg-config`; no audio device is opened by CI tests;
+* `--audio FILE` decodes a sidecar file and plays it on the default CPAL output
+  when built with `--features cpal-backend`; it requires real-time mode, and the
+  file duration extends the default run end when `--advance` is omitted.
+  `--audio-gain` defaults to `1.0`. It cannot be combined with graph
+  `audio.player` nodes. On Linux the feature build needs ALSA development
+  headers and `pkg-config`; no audio device is opened by CI tests;
+* graph `audio.player` nodes use `--asset-root DIR` (or the source file's
+  directory) to resolve relative asset paths. Asset bytes are verified through
+  `AssetStore`; without `cpal-backend` the lifecycle and effect report still
+  run, but no device is opened;
 * placement is not enforced: every operator runs in one local executor. Use
   `inspect`/`build` for the deployment plan and the distributed host APIs for
   real multi-node execution;

@@ -5,13 +5,14 @@
 //! graph summary. It does not implement a live editor or deployment control.
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
 use fugue_compiler::{CompileDiagnostic, CompileOutput, SourceMap, compile_file};
 use fugue_io::{OscArg, OscMessage, OscSender, SacnLevel, SacnSender};
 use fugue_ir::{Duration, Endpoint, Graph, Severity, TypeSchema, Value, element_schema};
+use fugue_media::{AUDIO_PLAYER_LABEL, AudioEngine, AudioSummary};
 use fugue_runtime::{EffectRecord, ExecError, Executor, RuntimeDiagnostic};
 use fugue_sdk::Registry;
 
@@ -24,6 +25,7 @@ struct RunOptions {
     osc: Option<String>,
     audio: Option<String>,
     audio_gain: f32,
+    asset_root: Option<String>,
     json: bool,
 }
 
@@ -59,6 +61,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut osc = None;
     let mut audio = None;
     let mut audio_gain = 1.0f32;
+    let mut asset_root = None;
     let mut index = 1usize;
     while index < args.len() {
         let arg = &args[index];
@@ -133,6 +136,14 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     return Err(format!("invalid --audio-gain `{raw}`"));
                 }
             }
+            "--asset-root" => {
+                index += 1;
+                asset_root = Some(
+                    args.get(index)
+                        .ok_or_else(|| "`--asset-root` needs a directory".to_owned())?
+                        .clone(),
+                );
+            }
             "-" => path = Some("-".to_owned()),
             other if other.starts_with('-') => {
                 return Err(format!("unknown option `{other}`"));
@@ -198,6 +209,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     osc,
                     audio,
                     audio_gain,
+                    asset_root,
                     json,
                 },
             )
@@ -340,12 +352,20 @@ fn run_graph(
     let Some(graph) = output.graph.as_ref() else {
         return Ok(ExitCode::from(1));
     };
-    let mut sinks = EffectSinks::new(options.sacn.as_deref(), options.osc.as_deref())?;
+    let graph_audio = prepare_graph_audio(output, options)?;
+    if graph_audio.is_some() && options.audio.is_some() {
+        return Err("`--audio` cannot be combined with graph audio.player nodes".to_owned());
+    }
+    let graph_audio_duration = graph_audio
+        .as_ref()
+        .map(|engine| engine.duration_ns())
+        .unwrap_or(0);
     let audio = start_audio(
         options.audio.as_deref(),
         options.audio_gain,
         options.virtual_time,
     )?;
+    let mut sinks = EffectSinks::new(options.sacn.as_deref(), options.osc.as_deref(), graph_audio)?;
     let mut sent_effects = 0usize;
 
     let mut exec = match Executor::new(graph.clone(), registry) {
@@ -420,13 +440,17 @@ fn run_graph(
         .as_ref()
         .map(|audio| current.saturating_add(audio.duration_ns))
         .unwrap_or(current);
+    let graph_audio_end = current.saturating_add(graph_audio_duration);
     let end_ns = match options.advance.as_deref() {
         Some(advance) => {
             let delta =
                 parse_duration(advance).ok_or_else(|| format!("invalid --advance `{advance}`"))?;
             current.saturating_add(delta.as_nanos())
         }
-        None => sequence_end.unwrap_or(current).max(audio_end),
+        None => sequence_end
+            .unwrap_or(current)
+            .max(audio_end)
+            .max(graph_audio_end),
     };
 
     if options.virtual_time {
@@ -458,6 +482,18 @@ fn run_graph(
             audio.print_summary();
         }
     }
+    match sinks.stop_audio() {
+        Ok(Some(summary)) => {
+            if !options.json {
+                print_audio_summary(&summary);
+            }
+        }
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!("fugue run: audio shutdown: {error}");
+            return Ok(ExitCode::from(1));
+        }
+    }
 
     let failed = exec
         .diagnostics()
@@ -474,6 +510,83 @@ fn run_graph(
     } else {
         ExitCode::SUCCESS
     })
+}
+
+fn prepare_graph_audio(
+    output: &CompileOutput,
+    options: &RunOptions,
+) -> Result<Option<AudioEngine>, String> {
+    let Some(graph) = output.graph.as_ref() else {
+        return Ok(None);
+    };
+    let players: Vec<_> = graph
+        .operators
+        .iter()
+        .filter(|operator| operator.kind == "audio.player")
+        .collect();
+    if players.is_empty() {
+        return Ok(None);
+    }
+
+    let base = options
+        .asset_root
+        .as_deref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let file = &output.source_map.file;
+            if file.starts_with('<') {
+                std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+            } else {
+                Path::new(file)
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .to_path_buf()
+            }
+        });
+    let store_root = std::env::temp_dir().join("fugue-asset-store");
+    let mut engine = AudioEngine::open(&store_root)
+        .map_err(|error| format!("cannot open audio asset store: {error}"))?;
+    for player in players {
+        let asset_name = player
+            .params
+            .string("asset")
+            .ok_or_else(|| format!("audio.player `{}` has no asset parameter", player.id))?;
+        let asset = output
+            .assets
+            .iter()
+            .find(|asset| asset.name == asset_name)
+            .ok_or_else(|| {
+                format!(
+                    "audio.player `{}` references unknown asset `{asset_name}`",
+                    player.id
+                )
+            })?;
+        let path = if Path::new(&asset.path).is_absolute() {
+            PathBuf::from(&asset.path)
+        } else {
+            base.join(&asset.path)
+        };
+        engine
+            .prepare_player(player.id.as_str(), asset_name, path, 0.0, false)
+            .map_err(|error| {
+                format!(
+                    "cannot prepare audio.player `{}` from `{}`: {error}",
+                    player.id, asset.path
+                )
+            })?;
+    }
+    Ok(Some(engine))
+}
+
+fn print_audio_summary(summary: &AudioSummary) {
+    println!(
+        "audio: players={} source_frames={} callbacks={} underruns={} stream_errors={}",
+        summary.players,
+        summary.source_frames,
+        summary.callbacks,
+        summary.underruns,
+        summary.stream_errors
+    );
 }
 
 struct AudioOutput {
@@ -612,10 +725,15 @@ fn send_new_effects(
 struct EffectSinks {
     sacn: Option<SacnSender>,
     osc: Option<OscSender>,
+    audio: Option<AudioEngine>,
 }
 
 impl EffectSinks {
-    fn new(sacn: Option<&str>, osc: Option<&str>) -> Result<Self, String> {
+    fn new(
+        sacn: Option<&str>,
+        osc: Option<&str>,
+        audio: Option<AudioEngine>,
+    ) -> Result<Self, String> {
         let sacn = sacn
             .map(|target| {
                 SacnSender::new(target, [0x46; 16], "fugue-cli")
@@ -628,10 +746,24 @@ impl EffectSinks {
                     .map_err(|error| format!("cannot open OSC sink `{target}`: {error}"))
             })
             .transpose()?;
-        Ok(Self { sacn, osc })
+        Ok(Self { sacn, osc, audio })
     }
 
     fn send(&mut self, effect: &EffectRecord) -> Result<(), String> {
+        if effect.label == AUDIO_PLAYER_LABEL {
+            if let Some(audio) = &mut self.audio {
+                let gain = effect_f64(effect, "gain")? as f32;
+                let play = effect_bool(effect, "play")?;
+                audio
+                    .apply(effect.operator.as_str(), gain, play)
+                    .map_err(|error| format!("audio player `{}`: {error}", effect.operator))?;
+            } else {
+                return Err(format!(
+                    "audio.player effect from `{}` has no prepared audio engine",
+                    effect.operator
+                ));
+            }
+        }
         if let Some(sacn) = &self.sacn
             && effect.label == "sacn"
         {
@@ -653,6 +785,17 @@ impl EffectSinks {
         }
         Ok(())
     }
+
+    fn stop_audio(&mut self) -> Result<Option<AudioSummary>, String> {
+        self.audio
+            .as_mut()
+            .map(|audio| {
+                audio
+                    .stop()
+                    .map_err(|error| format!("cannot stop audio engine: {error}"))
+            })
+            .transpose()
+    }
 }
 
 fn effect_i64(effect: &EffectRecord, name: &str) -> Result<i64, String> {
@@ -662,6 +805,24 @@ fn effect_i64(effect: &EffectRecord, name: &str) -> Result<i64, String> {
         .find(|(key, _)| key == name)
         .and_then(|(_, value)| value.as_i64())
         .ok_or_else(|| format!("effect `{}` lacks integer field `{name}`", effect.label))
+}
+
+fn effect_f64(effect: &EffectRecord, name: &str) -> Result<f64, String> {
+    effect
+        .payload
+        .iter()
+        .find(|(key, _)| key == name)
+        .and_then(|(_, value)| value.as_f64())
+        .ok_or_else(|| format!("effect `{}` lacks numeric field `{name}`", effect.label))
+}
+
+fn effect_bool(effect: &EffectRecord, name: &str) -> Result<bool, String> {
+    effect
+        .payload
+        .iter()
+        .find(|(key, _)| key == name)
+        .and_then(|(_, value)| value.as_bool())
+        .ok_or_else(|| format!("effect `{}` lacks boolean field `{name}`", effect.label))
 }
 
 fn osc_message(effect: &EffectRecord) -> OscMessage {
@@ -946,7 +1107,7 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--deny-warnings] [--registry demo]\n  fugue inspect FILE [--registry demo]\n  fugue build FILE [--json] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.",
+        "fugue {}\n\nUsage:\n  fugue check FILE [--deny-warnings] [--registry demo]\n  fugue inspect FILE [--registry demo]\n  fugue build FILE [--json] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.",
         env!("CARGO_PKG_VERSION")
     );
 }

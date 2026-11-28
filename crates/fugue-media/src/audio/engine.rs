@@ -150,6 +150,16 @@ impl AudioEngine {
             .map(|player| player.asset_name.as_str())
     }
 
+    /// Longest prepared source duration, used to extend a local run when no
+    /// explicit end time or sequence cue is supplied.
+    pub fn duration_ns(&self) -> i64 {
+        self.players
+            .values()
+            .map(|player| player.player.decoded().duration_ns())
+            .max()
+            .unwrap_or(0)
+    }
+
     pub fn summary(&self) -> AudioSummary {
         #[allow(unused_mut)]
         let mut summary = AudioSummary {

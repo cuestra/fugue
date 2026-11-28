@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
+use fugue_media::{AudioBuffer, AudioFormat, encode_wav};
+
 fn example_path(name: &str) -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples")
@@ -241,6 +243,49 @@ fn run_sends_osc_effect_messages_to_a_loopback_sink() {
 }
 
 #[cfg(not(feature = "cpal-backend"))]
+fn write_test_wav(path: &std::path::Path) {
+    let format = AudioFormat::new(48_000, 1);
+    let mut audio = AudioBuffer::silent(format, 480);
+    audio.channel_mut(0).unwrap().fill(0.25);
+    std::fs::write(path, encode_wav(&audio).unwrap()).unwrap();
+}
+
+#[cfg(not(feature = "cpal-backend"))]
+#[test]
+fn run_graph_audio_loads_an_asset_and_manages_its_lifecycle_without_a_device() {
+    let scratch = std::env::temp_dir().join(format!(
+        "fugue-cli-audio-{}-{}",
+        std::process::id(),
+        Instant::now().elapsed().as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    write_test_wav(&scratch.join("tone.wav"));
+    let source = r#"
+asset track: Audio = "tone.wav";
+
+node foh;
+
+@foh signal level: Signal<F64> = 0.6;
+@foh signal playing: Signal<Bool> = true;
+@foh let music = audio.player(asset: track);
+@foh music.gain <- level;
+@foh music.play <- playing;
+"#;
+    let root = scratch.to_str().unwrap();
+    let (code, stdout, stderr) = run(
+        &["run", "-", "--virtual", "--asset-root", root],
+        Some(source),
+    );
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("audio: players=1"), "{stdout}");
+    assert!(stdout.contains("source_frames=480"), "{stdout}");
+    assert!(stdout.contains("music [audio.player]"), "{stdout}");
+    assert!(stdout.contains("gain=0.6"), "{stdout}");
+    assert!(stdout.contains("play=true"), "{stdout}");
+}
+
 #[test]
 fn run_audio_requires_the_cpal_feature() {
     let path = example_path("basic-level.fugue");
