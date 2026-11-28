@@ -449,12 +449,17 @@ tags.
 `time::every(period)` adds a timer clock and a `fugue.core.clock_event` operator
 with an `OnClock` trigger. It emits `Unit` once per tick. The clock is an
 ordinary declared clock, so virtual-time advancement and replay use the same
-timer path as other clock-triggered operators.
+timer path as other clock-triggered operators. `time::after(delay)` instead
+creates a host-driven `Event<Unit>` source and schedules one Unit input action
+at the delay. It therefore reuses scheduled actions, not a synthetic periodic
+clock.
 
 The handler slice supports constant or event-payload host-input writes and
-typed effect actions declared by operator descriptors. It does not evaluate
-general action expressions, lower effect actions scheduled by a sequence, or
-support handlers declared inside a module. Those remain future work; the
-implemented subset is covered by `crates/fugue-runtime/tests/events.rs`,
-`examples/events.fugue`, `examples/timer-event.fugue` and
-`examples/effect-action.fugue`.
+typed effect actions declared by operator descriptors. Module `state`
+declarations lower to private host-driven signal cells; module `on` handlers
+can update them with constant `emit` actions. General state expressions,
+conditional/stateful operator bodies and handlers with non-constant expressions
+remain future work. The implemented subset is covered by
+`crates/fugue-runtime/tests/events.rs`, `examples/events.fugue`,
+`examples/timer-event.fugue`, `examples/effect-action.fugue` and
+`examples/stateful-counter.fugue`.

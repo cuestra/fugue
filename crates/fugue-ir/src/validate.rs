@@ -677,7 +677,8 @@ fn check_connectivity(graph: &Graph, report: &mut ValidationReport) {
     }
 
     for input in &graph.inputs {
-        let read = graph.outgoing(input).next().is_some();
+        let read = graph.outgoing(input).next().is_some()
+            || graph.handlers.iter().any(|handler| &handler.event == input);
         if !read {
             report.push(Diagnostic::warning(
                 "W_EXTERNAL_INPUT_UNEXPORTED",

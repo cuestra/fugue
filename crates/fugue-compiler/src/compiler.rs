@@ -562,7 +562,7 @@ impl<'r> Lowerer<'r> {
 
         if segments.len() >= 2 && segments.last().map(String::as_str) == Some("emit") {
             let target = segments[..segments.len() - 1].join(".");
-            if let Some(endpoint) = self
+            let endpoint = self
                 .graph
                 .inputs
                 .iter()
@@ -570,7 +570,13 @@ impl<'r> Lowerer<'r> {
                     endpoint.to_string() == target || endpoint.operator.as_str() == target
                 })
                 .cloned()
-            {
+                .or_else(|| {
+                    let symbol = self.symbols.get(&target)?;
+                    self.graph
+                        .is_input(&symbol.endpoint)
+                        .then(|| symbol.endpoint.clone())
+                });
+            if let Some(endpoint) = endpoint {
                 if args.len() != 1 {
                     self.error(
                         site.action_code(),
@@ -880,6 +886,82 @@ impl<'r> Lowerer<'r> {
         Some(Symbol { endpoint, schema })
     }
 
+    fn lower_time_after(
+        &mut self,
+        name: &str,
+        args: &[Arg],
+        placement: Option<&str>,
+        span: Span,
+    ) -> Option<Symbol> {
+        if args.len() != 1 {
+            self.error(
+                "E_EVENT_PERIOD",
+                "`time::after` takes exactly one delay argument",
+                span,
+            );
+            return None;
+        }
+        let arg = &args[0];
+        if arg.name.as_deref().is_some_and(|name| name != "delay") {
+            self.error(
+                "E_EVENT_PERIOD",
+                "`time::after` accepts only the named argument `delay`",
+                arg.span,
+            );
+            return None;
+        }
+        let delay = self.duration_argument(&arg.value, arg.span)?;
+        if delay.as_nanos() < 0 {
+            self.error(
+                "E_EVENT_PERIOD",
+                "`time::after` needs a non-negative delay",
+                arg.span,
+            );
+            return None;
+        }
+        if let Some(node) = placement
+            && !self.nodes.contains(node)
+        {
+            self.error(
+                "E_UNKNOWN_NODE",
+                format!("placement names undeclared node `{node}`"),
+                span,
+            );
+            return None;
+        }
+        let id = OperatorId::new(name);
+        let endpoint = Endpoint::new(id.clone(), "out");
+        let schema = TypeSchema::event(TypeSchema::Unit);
+        self.graph.operators.push(OperatorInstance {
+            id,
+            kind: SOURCE_KIND.to_owned(),
+            version: CORE_VERSION.to_owned(),
+            params: ParamMap::new(),
+            ports: vec![PortSchema::output("out", schema.clone())],
+            execution: ExecutionClass::Pure,
+            capabilities: Vec::new(),
+            placement: placement.map(NodeName::new),
+            externally_driven: true,
+            label: None,
+            source: None,
+        });
+        self.graph.inputs.push(endpoint.clone());
+        self.schedules.push(ScheduledAction {
+            sequence: format!("{name}.after"),
+            at: delay,
+            action: HandlerAction {
+                target: HandlerActionTarget::Input {
+                    endpoint: endpoint.clone(),
+                },
+                arguments: vec![(
+                    "value".to_owned(),
+                    HandlerActionValue::Constant(Value::Unit),
+                )],
+            },
+        });
+        Some(Symbol { endpoint, schema })
+    }
+
     fn lower_construct(&mut self, expr: &Expr, name: Option<&str>) -> Option<Symbol> {
         let Expr::Construct { path, fields, span } = expr else {
             return None;
@@ -911,6 +993,71 @@ impl<'r> Lowerer<'r> {
                 None
             }
         }
+    }
+
+    fn lower_module_state(&mut self, name: &str, ty: &TypeExpr, expr: &Expr, span: Span) {
+        if self.symbols.contains_key(name) {
+            self.error(
+                "E_DUPLICATE_BINDING",
+                format!("module state `{name}` is declared twice"),
+                span,
+            );
+            return;
+        }
+        let Some(schema) = self.type_schema(ty) else {
+            return;
+        };
+        if !schema.is_scalar() {
+            self.error(
+                "E_UNSUPPORTED_STATE_TYPE",
+                "module state must be a scalar type in v1",
+                ty.span(),
+            );
+            return;
+        }
+        let Some((initial, value_span)) = self.constant_value(expr) else {
+            self.error(
+                "E_MODULE_STATE",
+                "module state initial value must be a constant in v1",
+                expr.span(),
+            );
+            return;
+        };
+        if !schema.is_compatible_with(&initial.schema()) {
+            self.error(
+                "E_TYPE_MISMATCH",
+                format!(
+                    "module state `{name}` is {schema} but initial value is {}",
+                    initial.schema()
+                ),
+                value_span,
+            );
+            return;
+        }
+        let id = OperatorId::new(self.scoped_id(name));
+        let endpoint = Endpoint::new(id.clone(), "out");
+        let signal_schema = TypeSchema::signal(schema.clone());
+        self.graph.operators.push(OperatorInstance {
+            id,
+            kind: SOURCE_KIND.to_owned(),
+            version: CORE_VERSION.to_owned(),
+            params: ParamMap::new().with("initial", value_to_param(&initial)),
+            ports: vec![PortSchema::output("out", signal_schema.clone())],
+            execution: ExecutionClass::Pure,
+            capabilities: Vec::new(),
+            placement: None,
+            externally_driven: true,
+            label: None,
+            source: None,
+        });
+        self.graph.inputs.push(endpoint.clone());
+        self.symbols.insert(
+            name.to_owned(),
+            Symbol {
+                endpoint,
+                schema: signal_schema,
+            },
+        );
     }
 
     fn lower_module_instance(
@@ -1004,16 +1151,23 @@ impl<'r> Lowerer<'r> {
         };
         self.symbols = locals;
         self.constants = module_constants;
+        for member in &module.members {
+            if let ModuleMember::State {
+                name,
+                ty,
+                expr,
+                span,
+            } = member
+            {
+                self.lower_module_state(name, ty, expr, *span);
+            }
+        }
 
         let mut outputs: BTreeMap<String, Symbol> = BTreeMap::new();
         for member in &module.members {
             match member {
                 ModuleMember::Port { .. } => {}
-                ModuleMember::State { span, .. } => self.error(
-                    "E_UNSUPPORTED_MODULE_STATE",
-                    "module state is parsed but not expanded in v1",
-                    *span,
-                ),
+                ModuleMember::State { .. } => {}
                 ModuleMember::Item(Item::Binding(binding)) => self.lower_binding(binding),
                 ModuleMember::Item(Item::Connection(connection)) => {
                     if let Expr::Path { segments, .. } = &connection.target
@@ -1043,6 +1197,7 @@ impl<'r> Lowerer<'r> {
                         self.lower_connection(connection);
                     }
                 }
+                ModuleMember::Item(Item::Handler(handler)) => self.lower_handler(handler),
                 ModuleMember::Item(item) => self.error(
                     "E_UNSUPPORTED_MODULE_BODY",
                     "module body item is parsed but not expanded in v1",
@@ -1346,6 +1501,31 @@ impl<'r> Lowerer<'r> {
                     && self.apply_use_path(&segments.join("::")) == "time::every"
                 {
                     if let Some(symbol) = self.lower_time_every(
+                        &binding.name,
+                        args,
+                        binding.placement.as_deref(),
+                        *span,
+                    ) {
+                        if !schema.is_compatible_with(&symbol.schema) {
+                            self.error(
+                                "E_TYPE_MISMATCH",
+                                format!(
+                                    "declared event type is {schema} but producer is {}",
+                                    symbol.schema
+                                ),
+                                binding.span,
+                            );
+                        } else {
+                            self.symbols.insert(binding.name.clone(), symbol);
+                        }
+                    }
+                    return;
+                }
+                if let Expr::Call { callee, args, span } = &binding.expr
+                    && let Expr::Path { segments, .. } = callee.as_ref()
+                    && self.apply_use_path(&segments.join("::")) == "time::after"
+                {
+                    if let Some(symbol) = self.lower_time_after(
                         &binding.name,
                         args,
                         binding.placement.as_deref(),

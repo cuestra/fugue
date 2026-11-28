@@ -1,9 +1,9 @@
 # Core language slice: modules, constructors, events, actions and time
 
 **Status:** implemented as the Core 0.5 package/module slice plus the Core 0.6A
-event/handler, Core 0.6B payload/timer, Core 0.6C typed-action and Core 0.6D
-scheduled-action slices. This is still a subset of the full DESIGN §21 /
-LANGUAGE_SPEC §14 package model.
+event/handler, Core 0.6B payload/timer, Core 0.6C typed-action, Core 0.6D
+scheduled-action and Core 0.6E one-shot/stateful-module slices. This is still a
+subset of the full DESIGN §21 / LANGUAGE_SPEC §14 package model.
 
 ## Implemented
 
@@ -37,8 +37,11 @@ Input fields become module inputs; parameter fields become compile-time constant
 a connection to an output port becomes the module output. Module ports, duplicate
 names and input/parameter arity are validated.
 
-Module body `let` and `signal` declarations are expanded. Module `state` remains
-deferred. Module placement is not yet propagated to generated operators.
+Module body `let`, `signal`, `state` and `on` declarations are expanded. A
+module state declaration lowers to a private host-driven signal cell with its
+initial value; a module handler can update it with `state.emit(constant)`. More
+general state expressions, conditional/stateful operator bodies and module
+placement propagation remain deferred.
 
 ### Constructors and lists
 
@@ -135,6 +138,11 @@ advances to timer events only when an explicit `--advance` is supplied.
 `examples/events.fugue` and `examples/timer-event.fugue` are the executable
 examples.
 
+`time::after(delay)` is a one-shot timer event source. It creates an externally
+driven event source and one scheduled Unit write at the delay, so it uses the
+same deterministic sequence-action path as other scheduled actions.
+`examples/stateful-counter.fugue` combines `time::after` with a stateful module.
+
 A handler may also issue a typed effect action. Operators publish named actions
 with parameter schemas and fixed payload fields; `demo.command` exposes
 `set(level: F64)`:
@@ -189,11 +197,13 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - `examples/timer-event.fugue` runs a periodic event source under virtual time;
 - `examples/effect-action.fugue` lowers a typed handler action to an effect plan;
 - `examples/sequence-action.fugue` schedules typed effect actions;
+- `examples/stateful-counter.fugue` runs a one-shot timer through module state;
 - existing control, audio and CLI tests remain green.
 
 ## Deferred
 
-- module state, stateful-module runtime semantics and placement propagation;
+- general state expressions, conditional/stateful operator bodies and placement
+  propagation;
 - version pinning, dependency resolution, package digests and package artifact
   discovery;
 - generic constructors from arbitrary packages;

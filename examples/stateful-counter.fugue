@@ -1,0 +1,22 @@
+// A one-shot timer driving a stateful module.
+//
+// `time::after` emits once at 1s. The module's state cell starts at 0 and its
+// handler updates it to 1 on the event; the output is the clamped state.
+//
+// Run from the repository root:
+//   fugue run examples/stateful-counter.fugue --virtual
+
+module Counter {
+    input tick: Event<Unit>;
+    state count: F64 = 0.0;
+    output result: Signal<F64>;
+    result <- count;
+
+    on tick {
+        count.emit(1.0);
+    }
+}
+
+event go: Event<Unit> = time::after(1s);
+let counter = Counter { tick: go; };
+let out = demo.clamp(counter.result);

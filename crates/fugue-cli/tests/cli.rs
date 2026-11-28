@@ -280,6 +280,17 @@ fn sequence_effect_actions_run_in_virtual_time() {
 }
 
 #[test]
+fn one_shot_timer_updates_stateful_module_and_output() {
+    let path = example_path("stateful-counter.fugue");
+    let (code, stdout, stderr) = run(&["run", &path, "--virtual"], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("commits: 3"), "{stdout}");
+    assert!(stdout.contains("schedules: 1"), "{stdout}");
+    assert!(stdout.contains("counter__count.out = 1"), "{stdout}");
+    assert!(stdout.contains("out.out = 1"), "{stdout}");
+}
+
+#[test]
 fn run_reports_initial_outputs_and_effects() {
     let basic = example_path("basic-level.fugue");
     let (code, stdout, stderr) = run(&["run", &basic], None);

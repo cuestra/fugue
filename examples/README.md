@@ -13,6 +13,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `timer-event.fugue` | A `time::every(500ms)` event source and an `on` handler. |
 | `effect-action.fugue` | A typed `demo.command` handler action lowered to an effect plan. |
 | `sequence-action.fugue` | A `time::Sequence` that schedules typed effect actions. |
+| `stateful-counter.fugue` | A `time::after` one-shot driving a module state cell. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
 | `stdlib.fugue` | Uses `std::{Constant, Identity}` from the `lib/std` source package through a `use` directive. |
@@ -30,6 +31,7 @@ cargo run -q -p fugue-cli --bin fugue -- run examples/events.fugue --input level
 cargo run -q -p fugue-cli --bin fugue -- run examples/effect-action.fugue --input level=0.5 --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-action.fugue --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/timer-event.fugue --advance 1.1s --virtual
+cargo run -q -p fugue-cli --bin fugue -- run examples/stateful-counter.fugue --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue --virtual --sacn 127.0.0.1:5568
@@ -49,6 +51,7 @@ event and `on(value)` handler; `--input level=0.5` changes the source value.
 `timer-event.fugue` fires `time::every(500ms)` and needs `--advance` so virtual
 time reaches its ticks. `effect-action.fugue` turns `fixture.set(level: 255)`
 into a typed effect plan rather than a host-input write. `sequence-action.fugue`
-applies those effect plans at relative sequence times. Clocked cross-node edges
+applies those effect plans at relative sequence times. `stateful-counter.fugue`
+shows a one-shot timer updating a module state cell. Clocked cross-node edges
 are not part of the current distributed profile, so the clock example stays on
 one node.

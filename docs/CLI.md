@@ -159,9 +159,10 @@ Behavior:
   final cue automatically; an explicit shorter `--advance` stops earlier;
 * sequence actions may write host inputs or queue effect plans; effects are
   printed and sent through the configured OSC/sACN sinks after their tag commits;
-* timer events from `time::every` fire only when logical time reaches a tick, so
-  use `--advance` to run them; an `on` handler's host-input write commits in the
-  next microstep at the same instant;
+* periodic timer events from `time::every` and one-shot events from `time::after`
+  fire only when logical time reaches them; use `--advance` to run them. An
+  `on` handler's host-input write commits in the next microstep at the same
+  instant;
 * all output ports are observed so a graph without explicit exports still
   shows useful values, including host inputs;
 * `--sacn HOST:PORT` sends effects with label `sacn` as E1.31 packets; payload
@@ -236,15 +237,15 @@ faithfully.
 | `deploy { edge ... fallback ... }` | parsed, warning, not lowered |
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; duplicate names and non-Audio kinds diagnose |
 | `audio.player(asset: NAME)` | lowered as an effect operator; `gain`/`play` inputs and `audio.player` effects |
-| `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` creates a timer source; `T` must be a supported scalar |
-| `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; state/placement propagation deferred |
+| `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` is periodic and `time::after(delay)` is one-shot; `T` must be a supported scalar |
+| `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; body `state` and `on` handlers are expanded |
 | `time::Sequence { steps: [...] }` | package-registered standard-library constructor; lowers `time::Step` offsets to scheduled input or effect actions |
 | `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directory packages read `fugue.toml` and `[exports].modules` |
 | `action { <input>.emit(literal); }` | captured as a finite action plan; sequences and handlers both lower host input writes |
 | `on event[(payload)] { <input>.emit(value); }` | lowered to `Graph.handlers`; `value` may be a literal or the captured event payload |
 | `on event { <operator>.<action>(...); }` | lowered to a typed effect action plan when the operator descriptor exposes the action; it runs after the event tag commits |
 | `list` literals | parsed; currently consumed by `time::Sequence` |
-| other constructor/action targets, module `state`, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |
+| other constructor/action targets, general state expressions, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |
 | `deploy { bind; observe; }` | `E_UNSUPPORTED_DEPLOY` |
 | units other than `ms`/`s` | `E_UNSUPPORTED_UNIT` |
 | `output(...)`, capture and export | not lowered; exports remain empty in v1 |

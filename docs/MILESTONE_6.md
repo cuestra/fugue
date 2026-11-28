@@ -192,7 +192,7 @@ The first lowering target is the control graph that the current IR can express:
 | `node` / `@node` placement | lowered |
 | `clock` with `ms`/`s` period | lowered |
 | `let` / `signal` with scalar/`Signal` types | lowered for supported scalar/time types |
-| `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` creates a timer event source |
+| `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` is periodic and `time::after(delay)` is one-shot |
 | `on event[(payload)] { <host-input>.emit(value); }` | lowered to `Graph.handlers`; the action value may be a literal or the payload |
 | `on event { <operator>.<action>(...); }` | lowered to a typed effect-action plan declared by the operator descriptor |
 | `time::Sequence` / `time::Step` | `at` offsets lower actions to scheduled input writes or effect plans |
@@ -200,9 +200,9 @@ The first lowering target is the control graph that the current IR can express:
 | connections / `deploy { place; edge }` | lowered |
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; other kinds unsupported |
 | `audio.player(asset: NAME)` | lowered as one effect-driven player with gain/play inputs |
-| `module` | parameterized modules expand input/output ports, body `let`/`signal` declarations and stable IDs |
+| `module` | parameterized modules expand input/output ports, body `let`/`signal`/`state`/handler declarations and stable IDs |
 | `action { ... }` | lowered to scheduled input writes or effect plans |
-| other constructors/action targets, module `state`, placement propagation | parsed; lowering deferred |
+| other constructors/action targets, general state expressions, placement propagation | parsed; lowering deferred |
 | `deploy { bind; observe; }` | parsed; spatial lowering deferred |
 | `scene` / spatial objects | parsed; lowering deferred |
 | units other than time | parsed; `E_UNSUPPORTED_UNIT` |
@@ -344,9 +344,9 @@ stable.
 * `crates/fugue-cli/tests/cli.rs` covers check, fmt, inspect, build, local run,
   real-time pacing, inputs, virtual-time advance, an 11-second sequence,
   scheduled effect actions, sACN and OSC loopback sinks, JSON summaries, spans,
-  warning policy, payload-bearing events, timer events, typed effect actions and
-  exit codes.
-* The closeout run is 214 integration tests and 2 doctests, with
+  warning policy, payload-bearing events, timer events, typed effect actions,
+  one-shot timers and stateful modules and exit codes.
+* The closeout run is 216 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 
@@ -356,9 +356,8 @@ stable.
   discovery.
 * Full unit/dimension algebra and dimensioned wire schemas; v1 supports
   dimensionless scalars and `Duration`/time only.
-* Assets, media operators, non-constant general handler expressions and
-  dynamic sequence actions in textual lowering; sequence actions are limited to
-  deterministic input writes and finite effect plans.
+* Assets, media operators, non-constant general handler expressions, general
+  state expressions and dynamic sequence actions in textual lowering.
 * Scene/spatial declarations, bind/observe and GDTF/MVR (milestone 7).
 * `fugue deploy`, full audio stream/DSP graphs, canonical Graph assets (A.7),
   module state/placement propagation, package versioning and a live REPL/editor.

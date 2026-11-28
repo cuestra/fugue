@@ -272,6 +272,39 @@ on changed(value) {
 }
 
 #[test]
+fn one_shot_timers_and_module_state_lower() {
+    let source = r#"
+module Counter {
+    input tick: Event<Unit>;
+    state count: F64 = 0.0;
+    output result: Signal<F64>;
+    result <- count;
+
+    on tick {
+        count.emit(1.0);
+    }
+}
+
+event go: Event<Unit> = time::after(1s);
+let counter = Counter { tick: go; };
+let out = test.inc1(counter.result);
+"#;
+    let output = compile("stateful-counter", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert_eq!(graph.handlers.len(), 1);
+    assert_eq!(graph.handlers[0].event.to_string(), "go.out");
+    assert!(
+        graph
+            .operator(&fugue_ir::OperatorId::new("counter__count"))
+            .is_some()
+    );
+    assert_eq!(output.schedules.len(), 1);
+    assert_eq!(output.schedules[0].at, fugue_ir::Duration::from_secs(1));
+    assert_eq!(output.schedules[0].action.target.to_string(), "go.out");
+}
+
+#[test]
 fn time_every_lowers_to_a_clock_event_source() {
     let source = r#"
 event beat: Event<Unit> = time::every(500ms);
