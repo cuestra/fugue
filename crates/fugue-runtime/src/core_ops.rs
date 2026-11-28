@@ -1,10 +1,9 @@
 //! Built-in core operators.
 //!
 //! DESIGN.md §5 lowers remote edges to paired send/receive operators, and the
-//! plan ships operator *artifacts*. For slice 1 there is exactly one built-in
-//! operator the runtime must own itself: effect capture, which turns a
-//! committed value into a queued effect and is the skeleton of every adapter
-//! to come (OSC, sACN, audio).
+//! plan ships operator *artifacts*. The runtime owns a small set of built-ins:
+//! effect capture (the skeleton of every adapter), the host-driven source, and
+//! the periodic clock event source used by `time::every`.
 //!
 //! Host-driven inputs need no operator at all: their port is written by the
 //! host (or a test), so there is nothing to evaluate.
@@ -25,6 +24,9 @@ pub const CAPTURE_KIND: &str = "fugue.core.capture";
 /// Kind of the host-driven input source instance.
 pub const SOURCE_KIND: &str = "fugue.core.source";
 
+/// Kind of the periodic event source created by `time::every`.
+pub const CLOCK_EVENT_KIND: &str = fugue_sdk::builder::CLOCK_EVENT_KIND;
+
 pub const CORE_VERSION: &str = "0.1.0";
 
 /// Factories the runtime provides itself, before consulting the registry.
@@ -37,7 +39,30 @@ pub fn builtin(kind: &str) -> Option<Factory> {
             });
             Some(factory)
         }
+        CLOCK_EVENT_KIND => {
+            let factory: Factory =
+                Arc::new(|_params: &ParamMap| Ok(Box::new(ClockEvent) as Box<dyn ControlOperator>));
+            Some(factory)
+        }
         _ => None,
+    }
+}
+
+/// Emits one `Unit` event each time its `OnClock` trigger runs. The clock and
+/// period live in the graph, not in the operator.
+pub struct ClockEvent;
+
+impl ControlOperator for ClockEvent {
+    fn evaluate(
+        &mut self,
+        _ctx: &EvalContext,
+        _inputs: &InputSnapshot<'_>,
+        outputs: &mut OutputBatch<'_>,
+        _effects: &mut EffectBatch<'_>,
+    ) -> Result<(), OperatorError> {
+        outputs
+            .set("out", ())
+            .map_err(|error| OperatorError::new(error.to_string()))
     }
 }
 

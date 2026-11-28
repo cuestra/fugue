@@ -36,6 +36,9 @@ pub const SOURCE_KIND: &str = "fugue.core.source";
 /// Kind used for the built-in effect capture operator. The implementation
 /// lives in the runtime; the builder only describes the instance.
 pub const CAPTURE_KIND: &str = "fugue.core.capture";
+/// Kind of the built-in periodic event source. The compiler creates instances
+/// with an `OnClock` trigger; the runtime supplies the operator.
+pub const CLOCK_EVENT_KIND: &str = "fugue.core.clock_event";
 pub const CORE_VERSION: &str = "0.1.0";
 
 /// A typed handle to a producer port. Not a value: you cannot read a signal at

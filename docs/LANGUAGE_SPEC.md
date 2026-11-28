@@ -28,7 +28,7 @@ node stage;
 on go { p.play(at: show.now() + 200ms); }
 ```
 
-The handler emits a timestamped command to the player, rather than executing a remote Rust function synchronously. A deployment MUST validate clock availability, endpoint bindings and assets before arming.
+The handler emits a timestamped command to the player, rather than executing a remote Rust function synchronously. A deployment MUST validate clock availability, endpoint bindings and assets before arming. The optional identifier in `on event(payload)` binds the occurrence payload for the handler's action expressions; an unbound handler may only use elaboration-time values.
 
 ## 3. Lexical and syntactic structure
 
@@ -45,7 +45,7 @@ node       = "node" ident ";" ;
 placement  = "@" ident ;
 binding    = [ placement ] ("let" | "signal" | "event") ident [ ":" type ] "=" expr ";" ;
 connection = [ placement ] expr "<-" expr ";" ;
-handler    = "on" expr "{" { action } "}" ;
+handler    = "on" path [ "(" ident ")" ] "{" { action } "}" ;
 action     = call ";" ;
 module     = "module" ident "(" [ parameter { "," parameter } ] ")" "{" { declaration | port | state } "}" ;
 parameter  = ident ":" type ;
@@ -102,6 +102,8 @@ let finale = time::Sequence {
 };
 on go { finale.start(at: show.now() + 200ms); }
 ```
+
+`time::every(period)` creates a periodic `Event<Unit>` source. It is a timer event source, not an implicit signal-to-event conversion.
 
 The standard-library Sequence is a reusable finite relative schedule built on core timers and deferred actions. Each start creates an invocation identity; relative actions inherit its base presentation timestamp. In the initial sequence library overlapping invocations are rejected unless the target explicitly supports them. Equal offsets use source order for command identity, not a guarantee of simultaneous physical effects. Stop/cancel prevents future uncommitted actions; it cannot undo effects already performed. Pause/seek of an entire sequence is deferred; media players support their own explicit controls.
 

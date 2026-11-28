@@ -46,8 +46,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fugue_ir::{
-    Consistency, Duration, Endpoint, Epoch, ExecutionClass, Graph, HandlerId, OperatorId,
-    ParamValue, Severity, Tag, TypeSchema, Value, element_schema, validate,
+    Consistency, Duration, Endpoint, Epoch, ExecutionClass, Graph, HandlerActionValue, HandlerId,
+    OperatorId, ParamValue, Severity, Tag, TypeSchema, Value, element_schema, validate,
 };
 use fugue_sdk::{
     ControlOperator, EffectBatch, EvalContext, InputIndex, InputPortRef, InputSnapshot,
@@ -148,7 +148,10 @@ enum CauseKind {
     /// A tick of a periodic control clock.
     Tick { clock: fugue_ir::ClockId },
     /// Actions of an `on` handler whose event committed.
-    Handler { handler: usize },
+    Handler {
+        handler: usize,
+        payload: Option<Value>,
+    },
 }
 
 impl Cause {
@@ -170,12 +173,12 @@ impl Cause {
         }
     }
 
-    fn handler(id: &HandlerId, handler: usize, sequence: u64) -> Self {
+    fn handler(id: &HandlerId, handler: usize, sequence: u64, payload: Option<Value>) -> Self {
         Self {
             priority: 0,
             origin: fugue_ir::OriginId::new(format!("handler:{id}")),
             sequence,
-            kind: CauseKind::Handler { handler },
+            kind: CauseKind::Handler { handler, payload },
         }
     }
 }
@@ -205,7 +208,7 @@ struct OpSlot {
 struct HandlerSlot {
     id: HandlerId,
     event_slot: usize,
-    actions: Vec<(usize, Value)>,
+    actions: Vec<(usize, HandlerActionValue)>,
 }
 
 #[derive(Clone, Debug)]
@@ -550,15 +553,15 @@ impl Executor {
                     endpoint: handler.event.clone(),
                 });
             };
-            let event_ok = graph
-                .port(&handler.event)
-                .is_some_and(|port| matches!(port.schema, TypeSchema::Event(_)));
-            if !event_ok {
+            let Some(TypeSchema::Event(event_payload)) =
+                graph.port(&handler.event).map(|port| &port.schema)
+            else {
                 return Err(ExecError::HandlerEvent {
                     handler: handler.id.clone(),
                     endpoint: handler.event.clone(),
                 });
-            }
+            };
+            let event_payload = (**event_payload).clone();
             let mut actions = Vec::with_capacity(handler.actions.len());
             for action in &handler.actions {
                 if !graph.is_input(&action.target) {
@@ -583,11 +586,15 @@ impl Executor {
                     });
                 };
                 let expected = element_schema(&target_schema.schema);
-                if !expected.is_compatible_with(&action.value.schema()) {
+                let offered = match &action.value {
+                    HandlerActionValue::Constant(value) => value.schema(),
+                    HandlerActionValue::EventPayload => event_payload.clone(),
+                };
+                if !expected.is_compatible_with(&offered) {
                     return Err(ExecError::HandlerTarget {
                         handler: handler.id.clone(),
                         endpoint: action.target.clone(),
-                        detail: format!("expected {expected}, found {}", action.value.schema()),
+                        detail: format!("expected {expected}, found {offered}"),
                     });
                 }
                 actions.push((target_slot, action.value.clone()));
@@ -1510,10 +1517,19 @@ impl Executor {
                     self.mark_dirty_op_and_downstream(index);
                 }
             }
-            CauseKind::Handler { handler } => {
+            CauseKind::Handler { handler, payload } => {
+                let id = self.handlers[*handler].id.clone();
                 let actions = self.handlers[*handler].actions.clone();
                 let slots: Vec<usize> = actions.iter().map(|(slot, _)| *slot).collect();
                 for (slot, value) in actions {
+                    let value = match value {
+                        HandlerActionValue::Constant(value) => value,
+                        HandlerActionValue::EventPayload => {
+                            payload.clone().ok_or_else(|| ExecError::HandlerPayload {
+                                handler: id.clone(),
+                            })?
+                        }
+                    };
                     self.slots.staged[slot] = Some(value);
                     self.slots.staged_dirty[slot] = true;
                 }
@@ -1653,10 +1669,12 @@ impl Executor {
         let mut causes = Vec::with_capacity(triggered.len());
         for index in triggered {
             self.handler_sequence = self.handler_sequence.saturating_add(1);
+            let payload = self.slots.committed[self.handlers[index].event_slot].clone();
             causes.push(Cause::handler(
                 &self.handlers[index].id,
                 index,
                 self.handler_sequence,
+                payload,
             ));
         }
 

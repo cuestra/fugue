@@ -1,0 +1,16 @@
+// A periodic event source and an `on` handler.
+//
+// `time::every` emits a Unit event every 500ms. The handler writes the host
+// input `out` on every occurrence.
+//
+// Run from the repository root:
+//   fugue run examples/timer-event.fugue --advance 1.1s --virtual
+
+event beat: Event<Unit> = time::every(500ms);
+
+signal out: Signal<F64> = 0.0;
+let result = demo.clamp(out);
+
+on beat {
+    out.emit(1.0);
+}

@@ -94,6 +94,8 @@ pub struct Connection {
 #[derive(Clone, Debug, PartialEq)]
 pub struct HandlerDecl {
     pub event: Expr,
+    /// Optional `on event(payload) { ... }` binding for the event payload.
+    pub payload: Option<String>,
     pub actions: Vec<ActionStmt>,
     pub span: Span,
 }

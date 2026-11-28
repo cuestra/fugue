@@ -21,7 +21,7 @@ pub mod executor;
 pub mod scheduler;
 pub mod trace;
 
-pub use core_ops::{CAPTURE_KIND, Capture, SOURCE_KIND};
+pub use core_ops::{CAPTURE_KIND, CLOCK_EVENT_KIND, Capture, ClockEvent, SOURCE_KIND};
 pub use error::{ExecError, RuntimeDiagnostic};
 pub use executor::{CommitRecord, EffectRecord, Executor, ExecutorLimits, RemoteUpdate};
 pub use scheduler::Scheduler;

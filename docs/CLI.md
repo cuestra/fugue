@@ -118,6 +118,8 @@ without sleeping.
 fugue run examples/audio-lighting.fugue
 fugue run examples/audio-lighting.fugue --input rms=0.6 --advance 100ms
 fugue run examples/basic-level.fugue --input level=2 --json
+fugue run examples/events.fugue --input level=0.5 --virtual
+fugue run examples/timer-event.fugue --advance 1.1s --virtual
 fugue run examples/sequence-look.fugue             # real-time, 11 seconds
 fugue run examples/sequence-look.fugue --virtual   # instant replay
 fugue run examples/audio-lighting.fugue --virtual --sacn 127.0.0.1:5568
@@ -141,6 +143,9 @@ Behavior:
   duration as well. `--virtual` executes the same schedule without sleeping;
 * when a sequence has future cues and no `--advance` is given, `run` runs to the
   final cue automatically; an explicit shorter `--advance` stops earlier;
+* timer events from `time::every` fire only when logical time reaches a tick, so
+  use `--advance` to run them; an `on` handler's host-input write commits in the
+  next microstep at the same instant;
 * all output ports are observed so a graph without explicit exports still
   shows useful values, including host inputs;
 * `--sacn HOST:PORT` sends effects with label `sacn` as E1.31 packets; payload
@@ -215,12 +220,12 @@ faithfully.
 | `deploy { edge ... fallback ... }` | parsed, warning, not lowered |
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; duplicate names and non-Audio kinds diagnose |
 | `audio.player(asset: NAME)` | lowered as an effect operator; `gain`/`play` inputs and `audio.player` effects |
-| `event name: Event<T> = operator(...)` | lowered as an event source operator; `T` must be a supported scalar |
+| `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` creates a timer source; `T` must be a supported scalar |
 | `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; state/placement propagation deferred |
 | `time::Sequence { steps: [...] }` | package-registered standard-library constructor; lowers `time::Step` offsets and actions to scheduled host input writes |
 | `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directory packages read `fugue.toml` and `[exports].modules` |
 | `action { <input>.emit(literal); }` | captured as a finite action plan; v1 lowers input writes |
-| `on event { <host-input>.emit(literal); }` | lowered to `Graph.handlers`; runs after the event's tag commits |
+| `on event[(payload)] { <host-input>.emit(value); }` | lowered to `Graph.handlers`; `value` may be a literal or the captured event payload; runs after the event's tag commits |
 | `list` literals | parsed; currently consumed by `time::Sequence` |
 | other constructor/action targets, module `state`, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |
 | `deploy { bind; observe; }` | `E_UNSUPPORTED_DEPLOY` |

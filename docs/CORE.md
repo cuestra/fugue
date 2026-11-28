@@ -1,8 +1,8 @@
 # Core language slice: modules, constructors, events, actions and time
 
 **Status:** implemented as the Core 0.5 package/module slice plus the Core 0.6A
-event/handler slice. This is still a subset of the full DESIGN §21 /
-LANGUAGE_SPEC §14 package model.
+event/handler and Core 0.6B payload/timer slices. This is still a subset of the
+full DESIGN §21 / LANGUAGE_SPEC §14 package model.
 
 ## Implemented
 
@@ -111,20 +111,32 @@ event changed: Event<F64> = demo.changes(level);
 signal out: Signal<F64> = 0.0;
 let result = demo.clamp(out);
 
-on changed {
-    out.emit(1.0);
+on changed(value) {
+    out.emit(value);
 }
 ```
 
-`demo.changes` emits one event when its input value changes. The handler runs
-after the event's tag commits and writes the host input `out` in a following
-microstep. Event payloads are stored like signal payloads but do not hold a
-previous value: a tag that does not write the event port is `NoChange`, not a
-second occurrence.
+`demo.changes` emits one event when its input value changes. The optional
+handler binding captures the event payload; an action value may be the payload
+or an elaboration-time constant. The handler runs after the event's tag
+commits and writes the host input `out` in a following microstep. Payload slots
+retain the last value like signals, but a tag that does not write the event port
+is `NoChange`, not a second occurrence.
 
-The first handler slice accepts only `<host-input>.emit(constant)` actions.
-Event-payload capture, non-constant action expressions and handlers inside
-modules remain deferred. `examples/events.fugue` is the executable example.
+`time::every` is a second event source:
+
+```fugue
+event beat: Event<Unit> = time::every(500ms);
+```
+
+It creates a timer clock and a clock-triggered event operator. `fugue run`
+advances to timer events only when an explicit `--advance` is supplied.
+`examples/events.fugue` and `examples/timer-event.fugue` are the executable
+examples.
+
+The handler slice still accepts only `<host-input>.emit(value)` actions.
+Non-constant expressions, effect-command actions and handlers inside modules
+remain deferred.
 
 ### Actions
 
@@ -155,7 +167,8 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - `examples/audio-player.fugue` and `examples/sequence-look.fugue` use
   `time::Sequence`;
 - `fugue run --virtual` executes the time sequence deterministically;
-- `examples/events.fugue` runs an event source and handler under virtual time;
+- `examples/events.fugue` runs a payload-carrying event and handler;
+- `examples/timer-event.fugue` runs a periodic event source under virtual time;
 - existing control, audio and CLI tests remain green.
 
 ## Deferred
@@ -165,6 +178,6 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
   discovery;
 - generic constructors from arbitrary packages;
 - action targets beyond deterministic input writes;
-- event-payload capture, non-constant handler expressions and module handlers;
+- non-constant handler expressions, effect-command actions and module handlers;
 - `Stream`/UI/spatial package libraries;
 - registry introspection and native package manifests.

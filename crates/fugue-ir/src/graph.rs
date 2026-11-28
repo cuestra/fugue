@@ -398,13 +398,22 @@ pub struct ModuleRequirement {
     pub version: String,
 }
 
+/// The value carried by one handler action.
+#[derive(Clone, Debug, PartialEq)]
+pub enum HandlerActionValue {
+    /// A value known at elaboration time.
+    Constant(Value),
+    /// The payload of the triggering `Event<T>`.
+    EventPayload,
+}
+
 /// One input write requested by an `on` handler. Handler actions are finite,
 /// typed plans, not native closures (LANGUAGE_SPEC.md §14).
 #[derive(Clone, Debug, PartialEq)]
 pub struct HandlerAction {
     /// A host-driven graph input.
     pub target: Endpoint,
-    pub value: Value,
+    pub value: HandlerActionValue,
 }
 
 /// A source-level `on event { ... }` handler. The executor runs its actions

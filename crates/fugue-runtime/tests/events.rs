@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use fugue_ir::{
-    Endpoint, ExecutionClass, Handler, HandlerAction, HandlerId, ParamMap, PortSchema, Trigger,
-    TypeSchema, Value, schema::signal_of,
+    Endpoint, ExecutionClass, Handler, HandlerAction, HandlerActionValue, HandlerId, ParamMap,
+    PortSchema, Trigger, TypeSchema, Value, schema::signal_of,
 };
 use fugue_runtime::Executor;
 use fugue_sdk::{
@@ -92,7 +92,7 @@ fn a_committed_event_runs_its_handler_in_a_following_microstep() {
         event: Endpoint::new("changed", "out"),
         actions: vec![HandlerAction {
             target: out.endpoint().clone(),
-            value: Value::F64(1.0),
+            value: HandlerActionValue::EventPayload,
         }],
     });
     let graph = builder.build().unwrap();
@@ -108,16 +108,17 @@ fn a_committed_event_runs_its_handler_in_a_following_microstep() {
         exec.latest(&Endpoint::new("changed", "out")),
         Some(&Value::F64(0.5))
     );
-    assert_eq!(exec.latest(result.endpoint()), Some(&Value::F64(1.0)));
+    assert_eq!(exec.latest(result.endpoint()), Some(&Value::F64(0.5)));
     assert_eq!(exec.commits().len(), 3, "initial, event and handler tags");
 
     // Repeating an equal value is not an event, so the handler does not run.
     exec.emit(level.endpoint(), 0.5).unwrap();
     assert_eq!(exec.commits().len(), 4);
-    assert_eq!(exec.latest(result.endpoint()), Some(&Value::F64(1.0)));
+    assert_eq!(exec.latest(result.endpoint()), Some(&Value::F64(0.5)));
 
     exec.emit(level.endpoint(), 0.75).unwrap();
     assert_eq!(exec.commits().len(), 6, "second event and its handler");
+    assert_eq!(exec.latest(result.endpoint()), Some(&Value::F64(0.75)));
 
     exec.stop_recording();
     let trace = exec.trace().expect("recording was started");

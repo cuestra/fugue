@@ -4,11 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fugue_ir::{
     ClockDecl, ClockId, Consistency, Direction, Duration, Edge, EdgeId, Endpoint, ExecutionClass,
-    Graph, Handler, HandlerAction, HandlerId, ModuleName, NodeName, OperatorId, OperatorInstance,
-    ParamMap, PortSchema, QueuePolicy, Severity, TypeSchema, Value,
+    Graph, Handler, HandlerAction, HandlerActionValue, HandlerId, ModuleName, NodeName, OperatorId,
+    OperatorInstance, ParamMap, PortSchema, QueuePolicy, Severity, Trigger, TypeSchema, Value,
 };
 use fugue_sdk::Registry;
-use fugue_sdk::builder::{CORE_VERSION, SOURCE_KIND};
+use fugue_sdk::builder::{CLOCK_EVENT_KIND, CORE_VERSION, SOURCE_KIND};
 
 use crate::ast::{
     Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl as AstClock, Connection,
@@ -539,7 +539,8 @@ impl<'r> Lowerer<'r> {
         site: ActionSite,
         expr: &Expr,
         span: Span,
-    ) -> Option<(Endpoint, Value)> {
+        payload: Option<(&str, &TypeSchema)>,
+    ) -> Option<(Endpoint, HandlerActionValue)> {
         let label = site.label();
         let Expr::Call { callee, args, span } = expr else {
             self.error(
@@ -597,13 +598,32 @@ impl<'r> Lowerer<'r> {
             );
             return None;
         }
-        let Some((value, value_span)) = self.constant_value(&arg.value) else {
-            self.error(
-                site.value_code(),
-                format!("{label} values must be constants in v1"),
-                arg.span,
-            );
-            return None;
+        let (value, offered, value_span) = if let Some((payload_name, payload_schema)) = payload
+            && let Expr::Path { segments, span } = &arg.value
+            && segments.len() == 1
+            && segments[0] == payload_name
+        {
+            (
+                HandlerActionValue::EventPayload,
+                (*payload_schema).clone(),
+                *span,
+            )
+        } else {
+            let Some((value, value_span)) = self.constant_value(&arg.value) else {
+                self.error(
+                    site.value_code(),
+                    match site {
+                        ActionSite::Sequence => "sequence values must be constants in v1",
+                        ActionSite::Handler => {
+                            "handler values must be constants or the event payload in v1"
+                        }
+                    },
+                    arg.span,
+                );
+                return None;
+            };
+            let schema = value.schema();
+            (HandlerActionValue::Constant(value), schema, value_span)
         };
         let schema = self.graph.port(&endpoint).map(|port| port.schema.clone());
         let Some(schema) = schema else {
@@ -614,7 +634,7 @@ impl<'r> Lowerer<'r> {
             );
             return None;
         };
-        let Some(payload) = schema_payload(&schema) else {
+        let Some(payload_schema) = schema_payload(&schema) else {
             self.error(
                 site.target_code(),
                 format!("input `{endpoint}` is not a Signal<T> or Event<T>"),
@@ -622,18 +642,95 @@ impl<'r> Lowerer<'r> {
             );
             return None;
         };
-        if !payload.is_compatible_with(&value.schema()) {
+        if !payload_schema.is_compatible_with(&offered) {
             self.error(
                 "E_TYPE_MISMATCH",
-                format!(
-                    "{label} value is {} but input expects {payload}",
-                    value.schema()
-                ),
+                format!("{label} value is {offered} but input expects {payload_schema}"),
                 value_span,
             );
             return None;
         }
         Some((endpoint, value))
+    }
+
+    fn lower_time_every(
+        &mut self,
+        name: &str,
+        args: &[Arg],
+        placement: Option<&str>,
+        span: Span,
+    ) -> Option<Symbol> {
+        if args.len() != 1 {
+            self.error(
+                "E_EVENT_PERIOD",
+                "`time::every` takes exactly one period argument",
+                span,
+            );
+            return None;
+        }
+        let arg = &args[0];
+        if arg.name.as_deref().is_some_and(|name| name != "period") {
+            self.error(
+                "E_EVENT_PERIOD",
+                "`time::every` accepts only the named argument `period`",
+                arg.span,
+            );
+            return None;
+        }
+        let period = self.duration_argument(&arg.value, arg.span)?;
+        if period.as_nanos() <= 0 {
+            self.error(
+                "E_EVENT_PERIOD",
+                "`time::every` needs a positive period",
+                arg.span,
+            );
+            return None;
+        }
+        if let Some(node) = placement
+            && !self.nodes.contains(node)
+        {
+            self.error(
+                "E_UNKNOWN_NODE",
+                format!("placement names undeclared node `{node}`"),
+                span,
+            );
+            return None;
+        }
+        let clock = ClockId::new(format!("{name}.every"));
+        if !self.clocks.insert(clock.clone()) {
+            self.error(
+                "E_DUPLICATE_CLOCK",
+                format!("clock `{clock}` is declared twice"),
+                span,
+            );
+            return None;
+        }
+        self.graph.clocks.push(ClockDecl {
+            id: clock.clone(),
+            kind: "timer".to_owned(),
+            period: Some(period),
+            domain: None,
+        });
+        let id = OperatorId::new(name);
+        let endpoint = Endpoint::new(id.clone(), "out");
+        let schema = TypeSchema::event(TypeSchema::Unit);
+        let placement = placement.map(NodeName::new);
+        self.graph.operators.push(OperatorInstance {
+            id,
+            kind: CLOCK_EVENT_KIND.to_owned(),
+            version: CORE_VERSION.to_owned(),
+            params: ParamMap::new().with("period", period),
+            ports: vec![PortSchema::output("out", schema.clone())],
+            execution: ExecutionClass::Stateful {
+                trigger: Trigger::OnClock(clock),
+            },
+            capabilities: Vec::new(),
+            placement,
+            externally_driven: false,
+            label: None,
+            source: None,
+        });
+        Some(Symbol { endpoint, schema })
     }
 
     fn lower_construct(&mut self, expr: &Expr, name: Option<&str>) -> Option<Symbol> {
@@ -893,8 +990,11 @@ impl<'r> Lowerer<'r> {
             };
             for statement in statements {
                 if let Some((endpoint, value)) =
-                    self.lower_action(ActionSite::Sequence, &statement.expr, statement.span)
+                    self.lower_action(ActionSite::Sequence, &statement.expr, statement.span, None)
                 {
+                    let HandlerActionValue::Constant(value) = value else {
+                        unreachable!("a sequence action has no event payload to capture");
+                    };
                     self.schedules.push(ScheduledInput {
                         sequence: sequence.to_owned(),
                         at,
@@ -1096,6 +1196,31 @@ impl<'r> Lowerer<'r> {
                         "an event source must be typed Event<T>",
                         ty.span(),
                     );
+                    return;
+                }
+                if let Expr::Call { callee, args, span } = &binding.expr
+                    && let Expr::Path { segments, .. } = callee.as_ref()
+                    && self.apply_use_path(&segments.join("::")) == "time::every"
+                {
+                    if let Some(symbol) = self.lower_time_every(
+                        &binding.name,
+                        args,
+                        binding.placement.as_deref(),
+                        *span,
+                    ) {
+                        if !schema.is_compatible_with(&symbol.schema) {
+                            self.error(
+                                "E_TYPE_MISMATCH",
+                                format!(
+                                    "declared event type is {schema} but producer is {}",
+                                    symbol.schema
+                                ),
+                                binding.span,
+                            );
+                        } else {
+                            self.symbols.insert(binding.name.clone(), symbol);
+                        }
+                    }
                     return;
                 }
                 let symbol = match &binding.expr {
@@ -1960,11 +2085,22 @@ impl<'r> Lowerer<'r> {
             );
             return;
         }
+        let payload_schema = match &symbol.schema {
+            TypeSchema::Event(inner) => (**inner).clone(),
+            _ => unreachable!("event schema was checked above"),
+        };
+        let payload = handler
+            .payload
+            .as_deref()
+            .map(|name| (name, &payload_schema));
         let mut actions = Vec::new();
         for statement in &handler.actions {
-            let Some((target, value)) =
-                self.lower_action(ActionSite::Handler, &statement.expr, statement.span)
-            else {
+            let Some((target, value)) = self.lower_action(
+                ActionSite::Handler,
+                &statement.expr,
+                statement.span,
+                payload,
+            ) else {
                 continue;
             };
             if actions

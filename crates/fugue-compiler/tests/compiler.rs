@@ -166,8 +166,8 @@ signal level: Signal<F64> = 0.0;
 event changed: Event<F64> = test.changes(level);
 signal out: Signal<F64> = 0.0;
 let result = test.inc1(out);
-on changed {
-    out.emit(1.0);
+on changed(value) {
+    out.emit(value);
 }
 "#;
     let output = compile("events", source, &event_registry());
@@ -178,7 +178,36 @@ on changed {
     assert_eq!(handler.event.to_string(), "changed.out");
     assert_eq!(handler.actions.len(), 1);
     assert_eq!(handler.actions[0].target.to_string(), "out.out");
-    assert_eq!(handler.actions[0].value, fugue_ir::Value::F64(1.0));
+    assert_eq!(
+        handler.actions[0].value,
+        fugue_ir::HandlerActionValue::EventPayload
+    );
+}
+
+#[test]
+fn time_every_lowers_to_a_clock_event_source() {
+    let source = r#"
+event beat: Event<Unit> = time::every(500ms);
+signal out: Signal<F64> = 0.0;
+let result = test.inc1(out);
+on beat {
+    out.emit(1.0);
+}
+"#;
+    let output = compile("timer", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert_eq!(graph.clocks.len(), 1);
+    assert_eq!(graph.clocks[0].kind, "timer");
+    assert_eq!(
+        graph.clocks[0].period,
+        Some(fugue_ir::Duration::from_millis(500))
+    );
+    let source = graph
+        .operator(&fugue_ir::OperatorId::new("beat"))
+        .expect("timer source");
+    assert_eq!(source.kind, fugue_sdk::builder::CLOCK_EVENT_KIND);
+    assert_eq!(graph.handlers.len(), 1);
 }
 
 #[test]

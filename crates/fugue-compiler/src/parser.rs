@@ -251,7 +251,22 @@ impl Parser {
 
     fn parse_handler(&mut self) -> Result<HandlerDecl, ParseError> {
         let start = self.previous_span();
-        let event = self.parse_expr()?;
+        let event_start = self.peek().span;
+        let mut segments = vec![self.expect_ident()?];
+        while self.eat_punct(TokenKind::ColonColon) {
+            segments.push(self.expect_ident()?);
+        }
+        let event = Expr::Path {
+            segments,
+            span: event_start.join(self.previous_span()),
+        };
+        let payload = if self.eat_punct(TokenKind::LParen) {
+            let name = self.expect_ident()?;
+            self.expect_punct(TokenKind::RParen)?;
+            Some(name)
+        } else {
+            None
+        };
         self.expect_punct(TokenKind::LBrace)?;
         let mut actions = Vec::new();
         while !self.eat_punct(TokenKind::RBrace) {
@@ -268,6 +283,7 @@ impl Parser {
         }
         Ok(HandlerDecl {
             event,
+            payload,
             actions,
             span: start.join(self.previous_span()),
         })

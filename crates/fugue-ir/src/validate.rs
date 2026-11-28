@@ -475,6 +475,7 @@ fn check_handlers(graph: &Graph, report: &mut ValidationReport) {
             ));
         }
 
+        let mut event_payload = None;
         match graph.port(&handler.event) {
             None => report.push(Diagnostic::error(
                 "E_HANDLER_EVENT",
@@ -495,7 +496,11 @@ fn check_handlers(graph: &Graph, report: &mut ValidationReport) {
                     ),
                 ));
             }
-            Some(_) => {}
+            Some(port) => {
+                if let TypeSchema::Event(inner) = &port.schema {
+                    event_payload = Some((**inner).clone());
+                }
+            }
         }
 
         for action in &handler.actions {
@@ -520,14 +525,21 @@ fn check_handlers(graph: &Graph, report: &mut ValidationReport) {
                 continue;
             }
             let expected = element_schema(&port.schema);
-            if !expected.is_compatible_with(&action.value.schema()) {
+            let offered = match &action.value {
+                crate::graph::HandlerActionValue::Constant(value) => value.schema(),
+                crate::graph::HandlerActionValue::EventPayload => {
+                    let Some(payload) = &event_payload else {
+                        continue;
+                    };
+                    payload.clone()
+                }
+            };
+            if !expected.is_compatible_with(&offered) {
                 report.push(Diagnostic::error(
                     "E_HANDLER_VALUE",
                     format!(
-                        "handler `{}` writes {} to `{}`, which carries {expected}",
-                        handler.id,
-                        action.value.schema(),
-                        action.target
+                        "handler `{}` writes {offered} to `{}`, which carries {expected}",
+                        handler.id, action.target
                     ),
                 ));
             }

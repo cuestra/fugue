@@ -105,6 +105,12 @@ impl DeploymentPlan {
                 hash.str(&operator.version);
                 hash.str(operator.placement.as_ref().map_or("", |n| n.as_str()));
             }
+            for clock in &node.graph.clocks {
+                hash.str(clock.id.as_str());
+                hash.str(&clock.kind);
+                hash.i64(clock.period.map_or(-1, |period| period.as_nanos()));
+                hash.str(clock.domain.as_deref().unwrap_or(""));
+            }
             for edge in &node.graph.edges {
                 hash.str(edge.id.as_str());
                 hash.str(edge.from.operator.as_str());

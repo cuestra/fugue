@@ -34,8 +34,8 @@ The slice must show:
 * loading native operator modules from shared libraries or network artifacts;
   the CLI uses a built-in registry and the compiler API accepts a `Registry`;
 * full unit/dimension algebra beyond `Duration`/time in the v1 lowering;
-* assets beyond the Audio/player subset, video/media operators, event-payload
-  capture, non-constant handler actions, most sequence actions, scenes,
+* assets beyond the Audio/player subset, video/media operators, non-constant
+  handler actions, effect-command actions, most sequence actions, scenes,
   bind/observe and the spatial profile in the lowering path; their syntax may
   parse, but they produce `E_UNSUPPORTED_*` diagnostics until the relevant IR
   exists;
@@ -193,8 +193,8 @@ The first lowering target is the control graph that the current IR can express:
 | `node` / `@node` placement | lowered |
 | `clock` with `ms`/`s` period | lowered |
 | `let` / `signal` with scalar/`Signal` types | lowered for supported scalar/time types |
-| `event name: Event<T> = operator(...)` | lowered as an event source; the produced `Event<T>` port may feed handlers |
-| `on event { <host-input>.emit(literal); }` | lowered to `Graph.handlers`, executed after the event tag commits |
+| `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` creates a timer event source |
+| `on event[(payload)] { <host-input>.emit(value); }` | lowered to `Graph.handlers`; the action value may be a literal or the payload |
 | calls, member calls, pipelines | resolved and lowered |
 | connections / `deploy { place; edge }` | lowered |
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; other kinds unsupported |
@@ -341,9 +341,9 @@ stable.
   graphs and revisions, including a clock and refined edge policy.
 * `crates/fugue-cli/tests/cli.rs` covers check, inspect, build, local run,
   real-time pacing, inputs, virtual-time advance, an 11-second sequence, sACN
-  and OSC loopback sinks, JSON summaries, spans, warning policy, events and
-  exit codes.
-* The closeout run is 204 integration tests and 2 doctests, with
+  and OSC loopback sinks, JSON summaries, spans, warning policy, payload-bearing
+  events, timer events and exit codes.
+* The closeout run is 206 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 
@@ -353,7 +353,7 @@ stable.
   discovery.
 * Full unit/dimension algebra and dimensioned wire schemas; v1 supports
   dimensionless scalars and `Duration`/time only.
-* Assets, media operators, event-payload capture and non-constant handler
+* Assets, media operators, non-constant handler actions and effect-command
   actions in textual lowering; sequence actions beyond deterministic input
   writes remain deferred.
 * Scene/spatial declarations, bind/observe and GDTF/MVR (milestone 7).

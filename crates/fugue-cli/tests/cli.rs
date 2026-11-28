@@ -205,6 +205,17 @@ fn event_handler_example_runs_in_virtual_time() {
     assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
     assert!(stdout.contains("commits: 3"), "{stdout}");
     assert!(stdout.contains("changed.out = 0.5"), "{stdout}");
+    assert!(stdout.contains("out.out = 0.5"), "{stdout}");
+    assert!(stdout.contains("result.out = 0.5"), "{stdout}");
+}
+
+#[test]
+fn timer_event_example_ticks_in_virtual_time() {
+    let path = example_path("timer-event.fugue");
+    let (code, stdout, stderr) = run(&["run", &path, "--advance", "1.1s", "--virtual"], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("commits: 5"), "{stdout}");
+    assert!(stdout.contains("beat.out = ()"), "{stdout}");
     assert!(stdout.contains("out.out = 1"), "{stdout}");
     assert!(stdout.contains("result.out = 1"), "{stdout}");
 }

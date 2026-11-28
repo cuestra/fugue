@@ -57,6 +57,11 @@ pub enum ExecError {
         endpoint: Endpoint,
         detail: String,
     },
+    /// A handler asked for the triggering event payload, but the event
+    /// committed without one.
+    HandlerPayload {
+        handler: HandlerId,
+    },
     /// The endpoint is not a writable graph input.
     NotAnInput {
         endpoint: Endpoint,
@@ -224,6 +229,9 @@ impl fmt::Display for ExecError {
                 f,
                 "handler `{handler}` target `{endpoint}` is invalid: {detail}"
             ),
+            ExecError::HandlerPayload { handler } => {
+                write!(f, "handler `{handler}` has no triggering event payload")
+            }
             ExecError::NotAnInput { endpoint } => {
                 write!(f, "`{endpoint}` is not a declared graph input")
             }

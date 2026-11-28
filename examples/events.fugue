@@ -1,7 +1,7 @@
 // An event source and an `on` handler.
 //
-// `demo.changes` emits an event when `level` changes. The handler writes the
-// host input `out`, and the clamp reads that input.
+// `demo.changes` emits an event when `level` changes. The handler forwards the
+// event payload to the host input `out`, and the clamp reads that input.
 //
 // Run from the repository root:
 //   fugue run examples/events.fugue --input level=0.5 --virtual
@@ -12,6 +12,6 @@ event changed: Event<F64> = demo.changes(level);
 signal out: Signal<F64> = 0.0;
 let result = demo.clamp(out);
 
-on changed {
-    out.emit(1.0);
+on changed(value) {
+    out.emit(value);
 }

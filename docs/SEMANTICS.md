@@ -411,18 +411,19 @@ not hold and compare a previous value the way a signal does. Operators that
 produce events decide when to write; `demo.changes` is the first such operator.
 
 An `on` handler names an `Event<T>` output endpoint and carries a finite list of
-host-input writes:
+host-input writes. It may bind the occurrence payload:
 
 ```fugue
 event changed: Event<F64> = demo.changes(level);
-on changed {
-    out.emit(1.0);
+on changed(value) {
+    out.emit(value);
 }
 ```
 
 The compiler resolves `changed` to its event endpoint and lowers each action to
-`HandlerAction { target, value }`. The handler list is part of `Graph`, so it
-travels with the graph artifact. The planner accepts a handler only when its
+`HandlerAction { target, value }`, where `value` is either
+`HandlerActionValue::Constant` or `HandlerActionValue::EventPayload`. The
+handler list is part of `Graph`, so it travels with the graph artifact. The planner accepts a handler only when its
 event and every action target are on the same node; cross-node handlers are not
 implemented.
 
@@ -433,8 +434,14 @@ commits as the next microstep at the same logical instant. Handler writes are
 therefore visible only after the event tag has committed, and independent
 handlers are ordered by their stable handler id.
 
-The first slice deliberately limits handlers to constant host-input writes. It
-does not capture the event payload for an action expression, execute arbitrary
-effect targets, or support handlers declared inside a module. Those remain
-future work; the implemented subset is covered by
-`crates/fugue-runtime/tests/events.rs` and `examples/events.fugue`.
+`time::every(period)` adds a timer clock and a `fugue.core.clock_event` operator
+with an `OnClock` trigger. It emits `Unit` once per tick. The clock is an
+ordinary declared clock, so virtual-time advancement and replay use the same
+timer path as other clock-triggered operators.
+
+The first slice deliberately limits handlers to constant or event-payload
+host-input writes. It does not execute arbitrary effect targets, evaluate
+general action expressions, or support handlers declared inside a module. Those
+remain future work; the implemented subset is covered by
+`crates/fugue-runtime/tests/events.rs`, `examples/events.fugue` and
+`examples/timer-event.fugue`.
