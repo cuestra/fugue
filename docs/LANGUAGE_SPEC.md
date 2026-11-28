@@ -94,6 +94,7 @@ Cycles of instantaneous dependencies are rejected. Feedback requires an explicit
 Logical time orders computation; presentation time determines when external output is intended to occur. A clock maps logical or media time to a physical time domain with measured uncertainty. PTP, monotonic clocks, audio sample clocks and display clocks are distinct domains. `show.now()` is an explicit clock read in an effect handler, recorded for replay. Clock corrections MUST NOT silently move already committed logical time backwards.
 
 ```rust
+import time;
 let finale = time::Sequence {
     steps: [
         time::step(0s, action { music.play(); film.play(); }),

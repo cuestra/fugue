@@ -4,6 +4,8 @@
 // the local executor without sleeping or touching audio/lighting hardware.
 // Use `--virtual` for instant deterministic execution.
 
+import time;
+
 node audio;
 node control;
 node lighting;

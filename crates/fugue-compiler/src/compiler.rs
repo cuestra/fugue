@@ -49,8 +49,8 @@ impl CompileDiagnostic {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConstructorKind {
-    TimeSequence,
     TimeStep,
+    TimeSchedule,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -67,10 +67,10 @@ impl PackageRegistry {
         registry.packages.insert("time".to_owned());
         registry
             .constructors
-            .insert("time::Sequence".to_owned(), ConstructorKind::TimeSequence);
+            .insert("time::Step".to_owned(), ConstructorKind::TimeStep);
         registry
             .constructors
-            .insert("time::Step".to_owned(), ConstructorKind::TimeStep);
+            .insert("time::Schedule".to_owned(), ConstructorKind::TimeSchedule);
         registry
     }
 
@@ -107,9 +107,9 @@ impl PackageRegistry {
 
     pub fn register_time_constructors(&mut self) {
         self.constructors
-            .insert("time::Sequence".to_owned(), ConstructorKind::TimeSequence);
-        self.constructors
             .insert("time::Step".to_owned(), ConstructorKind::TimeStep);
+        self.constructors
+            .insert("time::Schedule".to_owned(), ConstructorKind::TimeSchedule);
     }
 
     fn constructor(&self, path: &str) -> Option<ConstructorKind> {
@@ -368,6 +368,7 @@ struct Lowerer<'r> {
     schedules: Vec<ScheduledAction>,
     scope_prefix: String,
     constants: BTreeMap<String, Value>,
+    module_lists: BTreeMap<String, Vec<Expr>>,
     next_edge: u64,
     next_generated: u64,
     next_handler: u64,
@@ -392,6 +393,7 @@ impl<'r> Lowerer<'r> {
             schedules: Vec::new(),
             scope_prefix: String::new(),
             constants: BTreeMap::new(),
+            module_lists: BTreeMap::new(),
             next_edge: 1,
             next_generated: 1,
             next_handler: 1,
@@ -968,7 +970,7 @@ impl<'r> Lowerer<'r> {
         };
         let path = self.apply_use_path(&path.join("::"));
         match self.packages.constructor(&path) {
-            Some(ConstructorKind::TimeSequence) => {
+            Some(ConstructorKind::TimeSchedule) => {
                 self.lower_time_sequence(name.unwrap_or("time::Sequence"), fields, *span);
                 None
             }
@@ -1078,6 +1080,7 @@ impl<'r> Lowerer<'r> {
 
         let mut consumed = BTreeSet::new();
         let mut module_constants = BTreeMap::new();
+        let mut module_lists = BTreeMap::new();
         for parameter in &module.params {
             let Some(field) = fields.iter().find(|field| field.name == parameter.name) else {
                 self.error(
@@ -1091,13 +1094,15 @@ impl<'r> Lowerer<'r> {
                 continue;
             };
             consumed.insert(field.name.clone());
-            if let Some((value, _)) = self.constant_value(&field.value) {
+            if let Expr::List { values, .. } = &field.value {
+                module_lists.insert(parameter.name.clone(), values.clone());
+            } else if let Some((value, _)) = self.constant_value(&field.value) {
                 module_constants.insert(parameter.name.clone(), value);
             } else {
                 self.error(
                     "E_MODULE_PARAMETER",
                     format!(
-                        "module `{}` parameter `{}` must be a constant",
+                        "module `{}` parameter `{}` must be a constant or list",
                         module.name, parameter.name
                     ),
                     field.span,
@@ -1143,6 +1148,7 @@ impl<'r> Lowerer<'r> {
 
         let outer_symbols = std::mem::take(&mut self.symbols);
         let outer_constants = std::mem::take(&mut self.constants);
+        let outer_lists = std::mem::take(&mut self.module_lists);
         let outer_prefix = std::mem::take(&mut self.scope_prefix);
         self.scope_prefix = if outer_prefix.is_empty() {
             instance.to_owned()
@@ -1151,6 +1157,7 @@ impl<'r> Lowerer<'r> {
         };
         self.symbols = locals;
         self.constants = module_constants;
+        self.module_lists = module_lists;
         for member in &module.members {
             if let ModuleMember::State {
                 name,
@@ -1208,6 +1215,7 @@ impl<'r> Lowerer<'r> {
 
         self.symbols = outer_symbols;
         self.constants = outer_constants;
+        self.module_lists = outer_lists;
         self.scope_prefix = outer_prefix;
         for member in &module.members {
             if let ModuleMember::Port {
@@ -1242,15 +1250,29 @@ impl<'r> Lowerer<'r> {
             );
             return;
         };
-        let Expr::List { values, .. } = &steps.value else {
-            self.error(
-                "E_SEQUENCE_STEPS",
-                "`time::Sequence.steps` must be a list",
-                steps.span,
-            );
-            return;
+        let values: Vec<Expr> = match &steps.value {
+            Expr::List { values, .. } => values.clone(),
+            Expr::Path { segments, .. } if segments.len() == 1 => {
+                let Some(values) = self.module_lists.get(&segments[0]) else {
+                    self.error(
+                        "E_SEQUENCE_STEPS",
+                        "`time::Sequence.steps` does not name a list parameter",
+                        steps.span,
+                    );
+                    return;
+                };
+                values.clone()
+            }
+            _ => {
+                self.error(
+                    "E_SEQUENCE_STEPS",
+                    "`time::Sequence.steps` must be a list",
+                    steps.span,
+                );
+                return;
+            }
         };
-        for step in values {
+        for step in &values {
             let Expr::Construct { path, fields, span } = step else {
                 self.error(
                     "E_SEQUENCE_STEP",

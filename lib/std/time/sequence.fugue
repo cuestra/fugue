@@ -1,0 +1,11 @@
+// Finite sequence front-end.
+//
+// `time::Schedule` is the core finite-list constructor that expands each
+// `time::Step` into a scheduled action. Keeping the public `Sequence` module in
+// the source package makes the list shape and naming a library concern.
+
+module Sequence(steps: StepList) {
+    let native = time::Schedule {
+        steps: steps;
+    };
+}

@@ -201,7 +201,28 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     if let Ok(directory) = std::env::current_dir() {
         stdlib_candidates.push(directory.join("lib/std"));
     }
+    if let Some(root) = option_env!("CARGO_MANIFEST_DIR") {
+        stdlib_candidates.push(Path::new(root).join("../../lib/std"));
+    }
     if let Some(directory) = stdlib_candidates
+        .into_iter()
+        .find(|directory| directory.join("fugue.toml").is_file())
+    {
+        load_package_dir(&directory, None, &mut packages)?;
+    }
+    let mut time_candidates = Vec::new();
+    if file != "<stdin>" && file != "<source>" {
+        if let Some(parent) = Path::new(&file).parent() {
+            time_candidates.push(parent.join("lib/std/time"));
+        }
+    }
+    if let Ok(directory) = std::env::current_dir() {
+        time_candidates.push(directory.join("lib/std/time"));
+    }
+    if let Some(root) = option_env!("CARGO_MANIFEST_DIR") {
+        time_candidates.push(Path::new(root).join("../../lib/std/time"));
+    }
+    if let Some(directory) = time_candidates
         .into_iter()
         .find(|directory| directory.join("fugue.toml").is_file())
     {

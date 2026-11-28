@@ -27,5 +27,14 @@ import std;
 use std::{Constant, Identity as Id};
 ```
 
-The native `time` package supplies `time::Sequence` and `time::Step`. Manifest
-discovery, version pinning and more standard modules are next.
+`lib/std/time` is the source time package. Its `Sequence` module is the
+user-facing finite-sequence constructor; it wraps the core finite-list
+`time::Schedule` elaboration, while `time::Step` remains a native constructor.
+Use it after importing the package:
+
+```fugue
+import time;
+let look = time::Sequence { steps: [...] };
+```
+
+Manifest discovery, version pinning and more standard modules are next.

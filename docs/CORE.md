@@ -48,6 +48,8 @@ placement propagation remain deferred.
 The parser supports generic construction and finite list literals:
 
 ```fugue
+import time;
+
 let look = time::Sequence {
     steps: [
         time::Step {
@@ -179,7 +181,10 @@ actions are applied at their relative instant, and effect actions queue an
 
 ### Stdlib time
 
-`time::Sequence` and `time::Step` are the first standard-library constructors.
+`lib/std/time` is a source package. Its `Sequence` module is the user-facing
+constructor and wraps the core finite-list `time::Schedule` elaboration;
+`time::Step` remains native. Use `import time;` before `time::Sequence`.
+
 `fugue run` turns their actions into scheduled input writes or effect plans, and
 auto-advances to the last step when no explicit `--advance` is supplied.
 

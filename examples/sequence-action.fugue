@@ -6,6 +6,8 @@
 // Run from the repository root:
 //   fugue run examples/sequence-action.fugue --virtual
 
+import time;
+
 let fixture = demo.command();
 
 let look = time::Sequence {

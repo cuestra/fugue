@@ -32,6 +32,7 @@ cargo run -q -p fugue-cli --bin fugue -- run examples/effect-action.fugue --inpu
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-action.fugue --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/timer-event.fugue --advance 1.1s --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/stateful-counter.fugue --virtual
+# sequence examples require `import time;`
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue --virtual --sacn 127.0.0.1:5568

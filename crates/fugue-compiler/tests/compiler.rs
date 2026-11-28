@@ -76,6 +76,14 @@ fn event_registry() -> Registry {
     registry
 }
 
+fn time_packages() -> PackageRegistry {
+    let mut packages = PackageRegistry::stdlib();
+    packages
+        .register_source_package("time", include_str!("../../../lib/std/time/sequence.fugue"))
+        .unwrap();
+    packages
+}
+
 fn errors(source: &str) -> Vec<&'static str> {
     compile("fixture", source, &registry())
         .diagnostics
@@ -155,6 +163,7 @@ fn audio_asset_declarations_lower_to_compiler_assets() {
 #[test]
 fn time_sequence_constructor_lowers_actions_to_schedules() {
     let source = r#"
+import time;
 signal rms: Signal<F64> = 0.0;
 
 let look = time::Sequence {
@@ -170,7 +179,7 @@ let look = time::Sequence {
     ];
 };
 "#;
-    let output = compile("sequence", source, &registry());
+    let output = compile_with_packages("sequence", source, &registry(), &time_packages());
     assert!(!output.has_errors(), "{:?}", output.diagnostics);
     assert_eq!(output.schedules.len(), 2);
     assert_eq!(output.schedules[1].at, fugue_ir::Duration::from_secs(2));
@@ -187,6 +196,7 @@ let look = time::Sequence {
 #[test]
 fn sequence_effect_actions_lower_to_scheduled_action_plans() {
     let source = r#"
+import time;
 let fixture = test.command();
 let look = time::Sequence {
     steps: [
@@ -197,7 +207,12 @@ let look = time::Sequence {
     ];
 };
 "#;
-    let output = compile("sequence-action", source, &event_registry());
+    let output = compile_with_packages(
+        "sequence-action",
+        source,
+        &event_registry(),
+        &time_packages(),
+    );
     assert!(!output.has_errors(), "{:?}", output.diagnostics);
     assert_eq!(output.schedules.len(), 1);
     assert_eq!(output.schedules[0].at, fugue_ir::Duration::from_secs(1));

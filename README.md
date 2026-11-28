@@ -78,7 +78,7 @@ docs/MILESTONE_6.md    text frontend, CLI, diagnostics and frontend-equivalence 
 docs/CLI.md            implemented text subset, CLI commands, diagnostics and deferrals
 docs/AUDIO_GRAPH.md    implemented A.1–A.6 graph-driven asset, player and CPAL audio profile
 docs/CORE.md           implemented package-backed modules, events, handlers, actions and stdlib time
-lib/std/               TOML-manifested source standard-library package
+lib/std/               TOML-manifested source standard library (signal and time packages)
 docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 ```

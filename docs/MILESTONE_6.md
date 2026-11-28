@@ -3,7 +3,8 @@
 **Status:** implemented 6.1–6.6, with post-closeout local `fugue run`,
 sequence-scheduling, sACN/OSC effect sinks, direct CPAL audio output, a
 graph-driven single-player audio extension, a canonical `fugue fmt`, and a
-first core module/constructor/event/action/stdlib-time slice. **Target:**
+first core module/constructor/event/action/stdlib-time slice. The source time
+package now provides `time::Sequence` in `lib/std/time`. **Target:**
 DESIGN.md §18.6 — "Text parser, CLI and diagnostics. Verify textual and Rust
 frontends produce equivalent IR."
 The implemented source subset, CLI commands and deferrals are in `docs/CLI.md`.
@@ -195,7 +196,7 @@ The first lowering target is the control graph that the current IR can express:
 | `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` is periodic and `time::after(delay)` is one-shot |
 | `on event[(payload)] { <host-input>.emit(value); }` | lowered to `Graph.handlers`; the action value may be a literal or the payload |
 | `on event { <operator>.<action>(...); }` | lowered to a typed effect-action plan declared by the operator descriptor |
-| `time::Sequence` / `time::Step` | `at` offsets lower actions to scheduled input writes or effect plans |
+| `time::Sequence` / `time::Step` | source `lib/std/time` `Sequence` wraps core list elaboration; `at` offsets lower to scheduled input or effect actions |
 | calls, member calls, pipelines | resolved and lowered |
 | connections / `deploy { place; edge }` | lowered |
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; other kinds unsupported |

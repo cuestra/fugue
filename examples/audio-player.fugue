@@ -7,6 +7,8 @@
 // The sequence runs in real time by default (about 3 seconds); add `--virtual`
 // for a fast deterministic run.
 
+import time;
+
 asset track: Audio = "assets/tone.wav";
 
 node foh;
