@@ -1,6 +1,6 @@
 # Fugue — Technical Design
 
-**Version:** 0.3 draft · **Companion:** LANGUAGE_SPEC.md · **Implementation notes:** SEMANTICS.md
+**Version:** 0.3 draft · **Companion:** LANGUAGE_SPEC.md
 
 ## 1. Objectives and decisions
 
@@ -23,7 +23,7 @@ flowchart TD
     R1 <-->|Control and media edges| R2
     CAS[Asset store] --> R1
     CAS --> R2
-    IR --> Scene[Scene descriptors]
+    IR --> Scene[Typed library descriptors]
     Scene --> Viz[Visualizer]
     R1 -->|State telemetry| Viz
     R2 -->|State telemetry| Viz
@@ -37,7 +37,7 @@ Start with five crates: `fugue-ir` (schemas and validation), `fugue-sdk` (typed 
 
 ## 4. Canonical IR
 
-Use a versioned, serializable graph with stable IDs, independent of Rust memory layout. Separate graph intent from resolved deployment plan. A graph may additionally contain an optional scene section referencing typed graph ports. A graph contains module requirements, type schemas, assets, clock declarations, operator instances, edges and exported ports. Each operator records kind/version, parameters, port schemas, execution class and capability requirements. Each edge records endpoints, consistency, clock, queue policy and optional transport constraints. Source locations and editor layout are non-semantic metadata.
+Use a versioned, serializable graph with stable IDs, independent of Rust memory layout. Separate graph intent from resolved deployment plan. A graph may additionally contain generic typed structural descriptors referencing graph ports. Scene, UI, score and venue descriptors are library schemas, not special core IR variants. A graph contains module requirements, type schemas, assets, clock declarations, operator instances, edges and exported ports. Each operator records kind/version, parameters, port schemas, execution class and capability requirements. Each edge records endpoints, consistency, clock, queue policy and optional transport constraints. Source locations and editor layout are non-semantic metadata.
 
 ```json
 {
@@ -49,14 +49,13 @@ Use a versioned, serializable graph with stable IDs, independent of Rust memory 
      "placement":"stage"}
   ],
   "edges": [
-    {"id":"e1", "from":"rms.energy", "to":"wash.level",
-     "consistency":"latest", "timeout_ns":500000000, "delay_ns":null,
-     "queue":{"depth":64, "overflow":"fault"}}
+    {"from":"rms.energy", "to":"wash.level",
+     "policy":"latest", "timeout_ns":500000000}
   ]
 }
 ```
 
-This is an illustrative fragment, not a complete valid graph. Edge records use the language spec's vocabulary rather than a parallel one: `consistency` (never `policy`) carries the choice of §7, an absent or null `delay_ns` means the edge is instantaneous and therefore may not participate in a cycle, a present `delay_ns` makes it explicitly delayed, and `queue` declares the bound and the overflow policy. Endpoints are `operator.port` pairs, matching the source syntax of the language spec §3.4. Use JSON for inspection and authoring initially; choose a canonical binary encoding only after profiling. Compute revision digests over a documented canonical representation, excluding editor metadata. Stable IDs must survive unrelated edits; do not derive them solely from topological order. Version schemas independently from operator implementations. Reject unknown required features.
+This is an illustrative fragment, not a complete valid graph. Use JSON for inspection and authoring initially; choose a canonical binary encoding only after profiling. Compute revision digests over a documented canonical representation, excluding editor metadata. Stable IDs must survive unrelated edits; do not derive them solely from topological order. Version schemas independently from operator implementations. Reject unknown required features.
 
 ## 5. Compilation and deployment planning
 
@@ -135,17 +134,17 @@ Authenticate node identities, authorize deployment and command injection, and re
 
 ### 16.1 Separation of responsibilities
 
-Spatial support is an optional profile of Fugue. The runtime remains authoritative for control state, and the renderer is a subscriber. The scene hierarchy describes spatial relationships; it is not the dependency graph or deployment topology. Transform computations lower to ordinary typed operators, so their placement, progress and failure semantics remain unchanged. Do not require Bevy, a GPU or a physics engine on headless nodes.
+Spatial support is an optional library of Fugue. The runtime remains authoritative for control state, and the renderer is a subscriber. The scene hierarchy describes spatial relationships; it is not the dependency graph or deployment topology. Transform computations lower to ordinary typed operators, so their placement, progress and failure semantics remain unchanged. Do not require Bevy, a GPU or a physics engine on headless nodes.
 
 Add `fugue-spatial` (math and frame operators), `fugue-scene` (schemas and descriptors), `fugue-sim` (virtual devices and scenarios), `fugue-viz` (viewport), and later `fugue-gdtf` and `fugue-mvr` (interchange and fixture mapping). Use glam internally, with stable wire types independent of its layout. Bevy/wgpu is the initial native renderer candidate; browser delivery can use Bevy WASM or Three.js behind the same scene protocol. Rapier is a later optional physics backend. These choices are not benchmarked.
 
 ### 16.2 Scene IR and validation
 
-The scene section is revision-pinned and uses stable object IDs, schema references, parent IDs, geometry asset IDs and property-to-port mappings. Example fragment:
+The spatial library descriptor is revision-pinned and uses stable object IDs, schema references, parent IDs, geometry asset IDs and property-to-port mappings. Example fragment:
 
 ```json
 {
-  "scene": {
+  "structures": [{"schema":"spatial.scene@1", "value": {
     "objects": [
       {"id":"spot", "schema":"lighting.moving_head@1",
        "parent":"stage", "properties": {
@@ -153,7 +152,7 @@ The scene section is revision-pinned and uses stable object IDs, schema referenc
          "intensity":{"port":"level.output"}
        }}
     ]
-  }
+  }}]
 }
 ```
 
@@ -213,10 +212,12 @@ Use unit tests, property tests, virtual-time simulation and integration tests wi
 3. Two-process transport, explicit placement, latest edges and sequenced consistent transactions. Demonstrate failure injection.
 4. Asset cache, audio player, gain/mix/RMS and OSC/sACN adapters. Demonstrate local audio with remote lighting.
 5. Clock mapping, prepare/arm/start protocol and timing instrumentation. Demonstrate coordinated playback on two nodes.
-6. Text parser, CLI and diagnostics. Verify textual and Rust frontends produce equivalent IR.
+6. Text parser, generic constructors, module composition, CLI, formatter and structured diagnostics. Verify textual and Rust frontends produce equivalent IR; expose registry introspection and draft-check tooling.
 7. Spatial schemas, transform operators and headless simulation; add a read-only Bevy viewport and glTF loading. Demonstrate a tracked marker driving a virtual moving head.
 8. Add calibrated GDTF fixture binding, authorized interactive inputs and hybrid visualization; demonstrate the same desired state driving a virtual fixture and sACN hardware.
-9. Optional video, spatial media, sandboxed plugins, decentralised progress and live edits only after profiling and semantic review.
+9. Venue inventory, typed bindings, resource ownership, virtual venue and preflight; add cue list/timeline libraries and editor projections.
+10. Browser UI, headless interaction tests, script anchors and rehearsal presets; integrate agent tools and benchmark generation.
+11. Optional video, spatial media, score following, sandboxed plugins, decentralised progress and live edits only after profiling and semantic review.
 
 Each milestone is a testable vertical slice, not a calendar commitment. Prefer the Rust SDK before the parser so the runtime can be evaluated independently of syntax.
 
@@ -231,10 +232,77 @@ Each milestone is a testable vertical slice, not a calendar commitment. Prefer t
 | IR freezes too early | Versioned experimental schemas and conformance fixtures |
 | Distributed start partially succeeds | Readiness checks, explicit failure reporting and output policies |
 
-Open design work: scene schema evolution, calibration, pose interpolation, browser renderer selection and spatial simulation fidelity; formal progress protocol under multiple sources, schema canonicalization, operator state snapshots, transport security provisioning, media format negotiation, plugin ABI and the planner-facing fields of the deployment grammar (the language spec's §3.4 is explicit but provisional). No implementation or benchmark has been performed for this draft.
+Open design work: scene schema evolution, calibration, pose interpolation, browser renderer selection and spatial simulation fidelity; formal progress protocol under multiple sources, schema canonicalization, operator state snapshots, transport security provisioning, media format negotiation, plugin ABI and deployment grammar. No implementation or benchmark has been performed for this draft.
 
 ## 20. Prior art and reading
 
 Conceptual references (not a current-version dependency audit): [Lingua Franca](https://www.lf-lang.org/) for logical time and distributed reactors; [Timely Dataflow](https://github.com/TimelyDataflow/timely-dataflow) for progress tracking; [GStreamer](https://gstreamer.freedesktop.org/) for media clocks and negotiation; [Faust](https://faust.grame.fr/) for DSP composition; [Antescofo](https://antescofo-doc.ircam.fr/) for live temporal programming; [Halide](https://halide-lang.org/) for separating algorithm and schedule; [Wasmtime](https://wasmtime.dev/) for portable isolated extensions. Study these before committing to a novel runtime algorithm.
 
 Spatial references: [glTF](https://www.khronos.org/gltf/), [GDTF/MVR](https://gdtf-share.com/), [ROS TF2](https://docs.ros.org/en/rolling/Concepts/Intermediate/About-Tf2.html), [Bevy](https://bevy.org/), [Rapier](https://rapier.rs/) and [OpenUSD](https://openusd.org/). These are conceptual references, not verified integration commitments.
+
+
+## 21. Library-first architecture and authoring
+
+Version 0.3 supersedes the earlier specialized scene/sequence syntax and separate universal scene/UI IR proposal. Keep the core small: typed reactive graph, logical time, state, effects, modules, placement and generic structural construction. Package schemas describe domain objects, child slots, event ports, capability requirements and editor metadata. A library validator handles domain constraints; core validation still enforces types, graph invariants and capabilities. Required unknown schemas fail closed. Specialized media backend IRs remain implementation details.
+
+Use a common package manifest and registry for Rust and Fugue packages. Pin package versions and artifact digests. Start with static linking and trusted validators; later isolate executable extensions. A deferred action lowers to a finite effect plan with target and typed captures, not a native closure. Resolve target placement and authorization during planning and invocation. Initially elaborate finite graphs and static structural children; dynamic cue data is allowed only within existing operator contracts. Live structural edits require a new revision and stop/redeploy until migration semantics exist.
+
+| Package family | Responsibility |
+|---|---|
+| std::time, std::state, std::asset | Timers, sequences, state machines, assets |
+| fugue::timeline, fugue::verify | Tracks, interpolation, temporal monitors |
+| fugue::spatial, fugue::ui | Geometry, scene descriptors, panels |
+| fugue::audio, fugue::video | Media operators and native backends |
+| fugue::inventory, fugue::network | Device schemas, discovery and topology |
+| show::control, show::theatre | Cues, scripts, scores and rehearsal |
+| show::venue, show::lighting | Venue composition, fixture patches and calibration |
+
+Package names are illustrative namespaces, not a commitment to one crate per package. Prefer Fugue implementations of cue state machines, sequencing and UI composition; Rust implements drivers, codecs, transports, rendering and simulation infrastructure.
+
+Editor projections are registered against versioned types. A projection describes editable fields, stable IDs, validation and semantic edit operations. Cuestra can present cue list, timeline, script, scene, panel, dataflow and source views of related structures. Edits are atomic against a base revision, validated before commit, and support undo at the authoring layer. Arbitrary computed structures may be read-only projections; never promise lossless source round-tripping. Keep Cuestra's main React/TypeScript application separate from the optional Fugue UI library.
+
+## 22. Deterministic testing and replay
+
+Extend the existing virtual clock executor rather than implement a second interpreter. Inject clock, transport, external inputs, random sources and scheduling through SDK interfaces. Use a deterministic priority queue ordered by tag and stable identity; settle each tag and microsteps before point assertions. Temporal monitors observe committed transactions and schedule deadline checks without altering production effects. Fail on unresolved progress or budget exhaustion. Explicitly distinguish sampled predicates from continuous guarantees.
+
+Candidate modules: fugue-sim (virtual nodes/network/devices), fugue-test (discovery, fixtures, runner), fugue-monitor (temporal assertions), fugue-trace (record/replay), fugue-mock (standard adapters). Begin as modules in existing crates; split when justified. Test fixtures pin graph, package and venue revisions, seed and initial state. Network simulation models reliable delivery, retransmission and expiry separately from packet loss. Simulate clock drift, partitions, device faults and reconnect. Record accepted/executed/presented timestamps separately. Media capture uses bounded buffers and explicit tolerances; HIL tests measure actual output and require explicit authorization.
+
+CLI proposals: `fugue test --filter opening --seed 42 --report junit`, `fugue test --trace traces/`, `fugue viz --replay traces/opening.ftrace`. Failure reports include source/graph ID, tag, expected/actual, node, seed and trace reference. Property-based scenarios use finite generated input sequences and shrink failures. The visualizer can scrub traces, show event histories, dependencies, spatial overlays and media previews. No replay guarantee for uncaptured nondeterministic inputs or incompatible native operators.
+
+Acceptance: deterministic repeated traces; inclusive temporal boundaries; missed transient violations detected; mock command counts; partition recovery and stale-state handling; no real I/O from default tests; bounded media capture; HIL timing reported separately. Implement basic tests alongside milestone 2, not after the UI.
+
+## 23. Reactive UI implementation
+
+Use generic structural descriptors for component trees, stable IDs, property bindings, layout and event ports. First renderer: browser DOM, with a lightweight TypeScript runtime (SolidJS is a candidate, not a language dependency). Serve authenticated panel descriptions and snapshot/delta subscriptions over a browser-compatible transport such as WebSocket; bridge to the existing node protocol. Do not require browser QUIC support or compile arbitrary generated JavaScript. Evaluate only a restricted typed local expression subset. Native Bevy UI is optional later; SceneView uses the spatial renderer or a separately negotiated preview.
+
+Keep per-mount UI state and authenticated session state separate from program state. Input events carry instance ID, revision, command ID and authorization context. Validate target permissions, payload, epoch and expiry at the server/runtime. Coalesce high-rate fader updates only when declared safe; never coalesce GO-like discrete events. Distinguish pending, accepted, executed and confirmed values. On reconnect resnapshot and discard expired commands. Bound subscriber queues; UI must not stall real-time processing. Provide accessible DOM controls, keyboard/touch support, layout primitives and theme tokens. MVP widgets: Row, Column, Grid, Text, Button, Slider, Toggle, Indicator. Later meters, cue lists, timeline, waveform and scene views.
+
+Headless mount tests verify event wiring, local state isolation, permission rejection and disconnect behavior; browser tests cover layout/accessibility. Proposed commands: `fugue ui preview`, `fugue run --serve-ui`. Candidate packages fugue-ui, fugue-ui-web and fugue-ui-test share schemas and registry rather than a second core IR.
+
+## 24. Script, cue and timeline tooling
+
+Normalize imported Fountain, FDX, TEI or PDF into script elements with stable IDs, source spans, speaker, text and hierarchy. Fountain is the initial parser candidate; PDF extraction and MusicXML are later adapters. Store annotations separately from original text and respect licensing. Reconcile revisions using stable source IDs first, then contextual matching; ambiguous changes require review. Scores reference anchors and typed cue/action IDs, not page numbers. Manual GO remains independent of script position. Timeline libraries define seek/event crossing, interpolation, loop and cancellation semantics. Cue lists define ordering, groups, auto-follow and re-trigger policies as library state machines.
+
+Prepare upcoming modules and assets using explicit readiness requests; avoid implicit stop at scene boundaries. Rehearsal uses authored entry presets, compatible snapshots or simulation replay, followed by explicit reconciliation with actual hardware. Never replay historical physical effects. Branching narratives use state machines. Optional speech/music following provides estimated position and confidence for scrolling and preparation, advisory by default. Test cue references, orphaned anchors, entry state, repeated GO, cancellation and cross-scene persistence.
+
+## 25. Venue inventory and resource binding
+
+Maintain independently versioned production, package, venue, deployment and test scenario artifacts. A venue contains stable IDs, endpoints, network scope, node capabilities, device profiles, geometry, patching, routing and calibration. Store credentials as secret references. A deployment pins venue and production digests, resolves typed capability parameters and specifies placement, routing and overrides. Semantic roles can propose bindings; require approval for ambiguous matches. Explicit overlays represent rentals or alternate configurations. Keep observed discovery data separate from configured inventory; do not silently rewrite bindings or authorize discovered devices.
+
+Implement discovery adapters incrementally (Fugue agents and mDNS first; Art-Net, RDM/RDMnet, NMOS, SNMP/LLDP and vendor APIs later). Discovery is scoped and authorized. Validate IP conflicts in network scope, DMX footprints, audio channels, formats, geometry/calibration and node/clock readiness. Preflight reports structural errors separately from live reachability and measured performance. Device IDs are independent of IP addresses; prefer authenticated persistent identity where supported.
+
+Add resource reservation during PREPARE/ARM, with exclusive ownership or explicit arbitration. Use lease epochs/fencing at controllable gateways; for legacy devices that cannot fence stale senders, require operational isolation and fail closed on uncertain ownership. Release resources on stop according to policy; do not assume lease expiry stops physical effects. A virtual venue instantiates mock adapters from the same schemas and denies real network/device access. Calibration and desired/measured state remain distinct. Cuestra can maintain organisation-scoped venues independently of productions and share approved revisions with visiting teams.
+
+Acceptance: bind one production to two different venue configurations without source changes; reject incompatible capabilities, duplicate patch ranges and conflicting ownership; flag discovered mismatches; simulate without physical I/O; preserve revision pins through inventory changes.
+
+## 26. LLM tooling and evaluation
+
+The compiler and simulator are the authority, not the LLM. Generate versioned language reference, grammar, registry JSON and tested examples from compiler/package sources where practical. Start with in-context documentation; retrieval only when needed. Expose structured diagnostics (code, severity, span, graph ID, expected/actual, suggested edits and applicability), canonical formatter and partial inspection. Shared tooling APIs serve CLI, LSP, MCP and Cuestra. Candidate modules fugue-tooling, fugue-mcp and fugue-bench; optional model orchestration remains outside the runtime.
+
+Agent workflow: inspect pinned draft, operator registry and authorized venue context; propose behavioral contract; generate source or semantic graph edits; compile/type-check; validate deployment; simulate and run independent acceptance/regression tests; present diff, preview and unresolved assumptions for approval. Bound repair iterations and resource use. MCP tools expose registry search/describe, inspect show/scene/venue, check, format, draft edits, simulate, test and trace inspection. No live arm/start/device commands by default. Treat imported scripts and package documentation as untrusted data, not agent instructions. Redact secrets and restrict venue/network context to authorized fields.
+
+Grammar-constrained decoding and JSON-schema edits are optional optimizations, not semantic verification. Fine-tuning is deferred. FugueBench should contain version-pinned prompts, initial programs, registry/venue context and independent hidden tests for reactive, temporal, media, distributed, spatial and modification tasks. Measure first-pass compilation, test pass rate, regressions, repair count, latency and token cost. Separate syntactic, semantic, deployment, behavioral, measured operational and intent validity. Generated tests alone do not prove user intent or safety.
+
+## 27. Additional unresolved decisions for v0.3
+
+Formalize generic construction and action capture semantics, user-defined algebraic types, generic parameters and capability interfaces before freezing grammar. Decide canonical structural schema encoding and editor transaction/source mapping. Specify temporal monitor boundaries and continuous sampling contracts, session/command acknowledgement semantics, resource fencing for legacy equipment, script anchor reconciliation and rehearsal state restoration. Benchmark renderer and simulation fidelity. These are proposed designs; no compiler, runtime, dependency audit or hardware validation has been performed. Prioritize the core executor and deterministic tests before domain libraries, then use library implementation as a test of core expressiveness.
