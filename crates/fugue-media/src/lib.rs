@@ -10,12 +10,12 @@ pub mod audio;
 
 pub use asset::{AssetError, AssetId, AssetKind, AssetManifest, AssetStore, VerifiedAsset};
 pub use audio::{
-    AUDIO_PLAYER_KIND, AUDIO_PLAYER_LABEL, AUDIO_PLAYER_VERSION, AudioBuffer, AudioError,
-    AudioFormat, AudioPlayer, BlockStats, DecodeLimits, DecodedAudio, DecodedSource,
-    DeviceRenderer, Gain, MAX_GAIN, MixPolicy, Mixer, OfflineRender, OfflineRenderConfig,
-    PlayerError, PlayerState, RenderReport, RmsMeter, RmsReading, ScheduledStart, StartReport,
-    decode_asset, decode_bytes, decode_file, encode_wav, register_audio_operators, render_offline,
-    write_wav,
+    AUDIO_PLAYER_KIND, AUDIO_PLAYER_LABEL, AUDIO_PLAYER_VERSION, AudioBuffer, AudioEngine,
+    AudioError, AudioFormat, AudioPlayer, AudioSummary, BlockStats, DecodeLimits, DecodedAudio,
+    DecodedSource, DeviceRenderer, Gain, MAX_GAIN, MixPolicy, Mixer, OfflineRender,
+    OfflineRenderConfig, PlayerError, PlayerState, RenderReport, RmsMeter, RmsReading,
+    ScheduledStart, StartReport, decode_asset, decode_bytes, decode_file, encode_wav,
+    register_audio_operators, render_offline, write_wav,
 };
 #[cfg(feature = "cpal-backend")]
 pub use audio::{CpalOutput, CpalStats};
