@@ -66,6 +66,83 @@ pub fn load(file: &str, options: &PackageOptions) -> Result<PackageRegistry, Str
     Ok(registry)
 }
 
+/// A read-only package report for `fugue packages`.
+#[derive(Clone, Debug)]
+pub struct PackageSummary {
+    pub name: String,
+    pub version: String,
+    pub source: String,
+    pub dependencies: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LockState {
+    Missing,
+    Current,
+    Stale(String),
+}
+
+impl LockState {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::Current => "current",
+            Self::Stale(_) => "stale",
+        }
+    }
+
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Missing | Self::Current => None,
+            Self::Stale(detail) => Some(detail),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PackageReport {
+    pub packages: Vec<PackageSummary>,
+    pub lock_path: Option<String>,
+    pub lock_state: LockState,
+}
+
+/// Resolve packages without failing on a stale lock, for introspection.
+pub fn report(file: &str, options: &PackageOptions) -> Result<PackageReport, String> {
+    let candidates = discover(file, options)?;
+    validate_dependencies(&candidates)?;
+    let lock_path = locate_lock(file, options, false);
+    let lock_state = match &lock_path {
+        Some(path) if path.is_file() => {
+            let expected = lock_for(&candidates, path)?;
+            match LockFile::read(path) {
+                Ok(actual) if expected == actual => LockState::Current,
+                Ok(actual) => LockState::Stale(lock_difference(&expected, &actual)),
+                Err(error) => LockState::Stale(error),
+            }
+        }
+        Some(_) | None => LockState::Missing,
+    };
+    let lock_directory = lock_path
+        .as_ref()
+        .and_then(|path| path.parent())
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let packages = candidates
+        .values()
+        .map(|candidate| PackageSummary {
+            name: candidate.name.clone(),
+            version: candidate.version.to_string(),
+            source: relative_source(&candidate.source, lock_directory),
+            dependencies: candidate.dependencies.keys().cloned().collect(),
+        })
+        .collect();
+    Ok(PackageReport {
+        packages,
+        lock_path: lock_path.map(|path| path.to_string_lossy().into_owned()),
+        lock_state,
+    })
+}
+
 /// Resolve packages and write or replace `fugue.lock`.
 pub fn write_lock(file: &str, options: &PackageOptions) -> Result<PathBuf, String> {
     let resolution = resolve(file, options, false)?;

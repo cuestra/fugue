@@ -32,6 +32,8 @@ diagnostic is rendered.
 fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]
 fugue fmt FILE [--check]
 fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]
+fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
+fugue registry [--registry demo] [--json]
 fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]
 fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]
 fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] \
@@ -131,6 +133,34 @@ version = "0.1.0"
 automatically. `--locked` requires the lock to exist and match; a missing or
 stale lock is an error. `fugue lock` is the update command and replaces the lock
 without requiring it to be current.
+
+### `packages`
+
+Reports the source packages discovered for one graph and the state of its lock:
+
+```text
+packages: 2
+lock: fugue.lock (current)
+  std 0.1.0  lib/std
+  time 0.1.0  lib/std/time
+```
+
+`--json` emits the same data for tooling. `--locked` fails when the lock is
+missing or stale.
+
+### `registry`
+
+Lists the native operators available in a registry, including versions,
+execution class, ports, actions, capabilities and summaries. `--json` emits the
+same metadata for editors and automation.
+
+```text
+registry: demo
+operators: 5
+  demo.command@0.1.0  effect
+    action set(level: F64) label=demo.command fixed=channel=1
+    summary: execute a named command action as an effect
+```
 
 ### `inspect`
 
@@ -377,7 +407,7 @@ The CLI integration tests use the built binary through
 `CARGO_BIN_EXE_fugue` and cover valid check/fmt/inspect/build, invalid source
 with a span, warnings with and without `--deny-warnings`, usage errors, package
 dependency and lock updates, and an LSP initialize/diagnostics/formatting round
-trip.
+trip, plus registry and package introspection output.
 
 ## 7. Deferred
 

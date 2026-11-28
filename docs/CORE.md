@@ -115,8 +115,9 @@ The resolver loads `lib/std/fugue.toml` automatically when it is found from the
 working directory or the source file's directory. `--package-root DIR` scans
 package directories, and `--package NAME=FILE|DIR` is the explicit override.
 Modules listed under `[exports]` are parsed into the package; when the list is
-absent, sorted `.fugue` files are used. Version pinning, dependency resolution
-and package digests remain deferred.
+absent, sorted `.fugue` files are used. Manifests carry semver versions and
+optional `[dependencies]`; `fugue lock` pins the resolved package versions and
+relative sources in `fugue.lock`. Package digests remain deferred.
 
 ### Events and handlers
 
@@ -305,4 +306,4 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - non-constant general handler expressions, record defaults and optional
   fields, and runtime records/actions;
 - `Stream`/UI/spatial package libraries;
-- registry introspection and native package manifests.
+- native package manifests and registry-backed package artifacts.

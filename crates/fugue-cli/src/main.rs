@@ -21,7 +21,8 @@ use fugue_ir::{Duration, Endpoint, Graph, Severity, TypeSchema, Value, element_s
 use fugue_media::{AUDIO_PLAYER_LABEL, AudioEngine, AudioSummary};
 use fugue_runtime::{EffectRecord, ExecError, Executor, RuntimeDiagnostic};
 use fugue_sdk::Registry;
-use packages::PackageOptions;
+use packages::{PackageOptions, PackageReport};
+use serde_json::{Value as JsonValue, json};
 
 #[derive(Default)]
 struct RunOptions {
@@ -195,6 +196,14 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         index += 1;
     }
+    if command == "registry" {
+        if path.is_some() {
+            return Err("`registry` takes no source file".to_owned());
+        }
+        let registry = builtin_registry(registry_name.as_deref());
+        print_registry(&registry, registry_name.as_deref().unwrap_or("demo"), json);
+        return Ok(ExitCode::SUCCESS);
+    }
     let path = path.ok_or_else(|| format!("{command} needs a source file"))?;
     if check && command != "fmt" {
         return Err("`--check` is only valid with `fmt`".to_owned());
@@ -205,6 +214,21 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         lockfile,
         locked,
     };
+    if command == "packages" {
+        let report = packages::report(&path, &package_options)?;
+        if package_options.locked && report.lock_state != packages::LockState::Current {
+            let detail = match report.lock_state {
+                packages::LockState::Missing => "no fugue.lock was found".to_owned(),
+                packages::LockState::Stale(detail) => detail,
+                packages::LockState::Current => unreachable!(),
+            };
+            return Err(format!(
+                "`--locked` requires a current fugue.lock: {detail}"
+            ));
+        }
+        print_packages(&report, json);
+        return Ok(ExitCode::SUCCESS);
+    }
     if command == "lock" {
         if path == "-" {
             return Err("`fugue lock` needs a source file, not stdin".to_owned());
@@ -379,6 +403,169 @@ fn revision(output: &CompileOutput) -> Option<u64> {
         .as_ref()
         .and_then(|graph| fugue_dist::plan(graph).ok())
         .map(|plan| plan.revision())
+}
+
+fn print_registry(registry: &Registry, name: &str, json_output: bool) {
+    let mut operators = Vec::new();
+    for (kind, version) in registry.entries() {
+        let Ok(descriptor) = registry.resolve(&kind, Some(&version)) else {
+            continue;
+        };
+        let ports = descriptor
+            .ports
+            .iter()
+            .map(|port| {
+                json!({
+                    "name": port.name,
+                    "direction": format!("{:?}", port.direction).to_lowercase(),
+                    "schema": port.schema.to_string()
+                })
+            })
+            .collect::<Vec<_>>();
+        let actions = descriptor
+            .actions
+            .iter()
+            .map(|action| {
+                json!({
+                    "name": action.name,
+                    "label": action.label,
+                    "parameters": action.parameters.iter().map(|parameter| {
+                        json!({"name": parameter.name, "schema": parameter.schema.to_string()})
+                    }).collect::<Vec<_>>(),
+                    "fixed": action.fixed.iter().map(|(name, value)| {
+                        json!({"name": name, "value": value.to_string()})
+                    }).collect::<Vec<_>>()
+                })
+            })
+            .collect::<Vec<_>>();
+        operators.push(json!({
+            "kind": descriptor.kind,
+            "version": descriptor.version,
+            "execution": execution_label(&descriptor.execution),
+            "ports": ports,
+            "actions": actions,
+            "capabilities": descriptor.capabilities,
+            "summary": descriptor.summary
+        }));
+    }
+    if json_output {
+        println!("{}", json!({"registry": name, "operators": operators}));
+        return;
+    }
+    println!("registry: {name}");
+    println!("operators: {}", operators.len());
+    for operator in &operators {
+        let kind = operator["kind"].as_str().unwrap_or("");
+        let version = operator["version"].as_str().unwrap_or("");
+        let execution = operator["execution"].as_str().unwrap_or("");
+        println!("  {kind}@{version}  {execution}");
+        for port in operator["ports"].as_array().into_iter().flatten() {
+            println!(
+                "    {} {}: {}",
+                port["direction"].as_str().unwrap_or(""),
+                port["name"].as_str().unwrap_or(""),
+                port["schema"].as_str().unwrap_or("")
+            );
+        }
+        for action in operator["actions"].as_array().into_iter().flatten() {
+            let parameters = action["parameters"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|parameter| {
+                    format!(
+                        "{}: {}",
+                        parameter["name"].as_str().unwrap_or(""),
+                        parameter["schema"].as_str().unwrap_or("")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let fixed = action["fixed"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|value| {
+                    format!(
+                        "{}={}",
+                        value["name"].as_str().unwrap_or(""),
+                        value["value"].as_str().unwrap_or("")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            print!(
+                "    action {}({parameters}) label={}",
+                action["name"].as_str().unwrap_or(""),
+                action["label"].as_str().unwrap_or("")
+            );
+            if !fixed.is_empty() {
+                print!(" fixed={fixed}");
+            }
+            println!();
+        }
+        let capabilities = operator["capabilities"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(JsonValue::as_str)
+            .collect::<Vec<_>>();
+        if !capabilities.is_empty() {
+            println!("    capabilities: {}", capabilities.join(", "));
+        }
+        let summary = operator["summary"].as_str().unwrap_or("");
+        if !summary.is_empty() {
+            println!("    summary: {summary}");
+        }
+    }
+}
+
+fn execution_label(execution: &fugue_ir::ExecutionClass) -> String {
+    match execution {
+        fugue_ir::ExecutionClass::Pure => "pure".to_owned(),
+        fugue_ir::ExecutionClass::Stateful { trigger } => {
+            format!("stateful:{trigger:?}").to_lowercase()
+        }
+        fugue_ir::ExecutionClass::Effect => "effect".to_owned(),
+    }
+}
+
+fn print_packages(report: &PackageReport, json_output: bool) {
+    if json_output {
+        let lock = json!({
+            "path": report.lock_path,
+            "state": report.lock_state.label(),
+            "detail": report.lock_state.detail()
+        });
+        let packages = report
+            .packages
+            .iter()
+            .map(|package| {
+                json!({
+                    "name": package.name,
+                    "version": package.version,
+                    "source": package.source,
+                    "dependencies": package.dependencies
+                })
+            })
+            .collect::<Vec<_>>();
+        println!("{}", json!({"packages": packages, "lock": lock}));
+        return;
+    }
+    println!("packages: {}", report.packages.len());
+    match (&report.lock_path, &report.lock_state) {
+        (Some(path), state) => println!("lock: {path} ({})", state.label()),
+        (None, state) => println!("lock: {}", state.label()),
+    }
+    if let Some(detail) = report.lock_state.detail() {
+        println!("  {detail}");
+    }
+    for package in &report.packages {
+        println!("  {} {}  {}", package.name, package.version, package.source);
+        if !package.dependencies.is_empty() {
+            println!("    dependencies: {}", package.dependencies.join(", "));
+        }
+    }
 }
 
 fn print_inspect(output: &CompileOutput) {
@@ -1217,7 +1404,7 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.
+        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue registry [--registry demo] [--json]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.
 lsp serves diagnostics and formatting over Language Server Protocol stdio.",
         env!("CARGO_PKG_VERSION")
     );

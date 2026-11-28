@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
+use serde_json::Value;
+
 #[cfg(not(feature = "cpal-backend"))]
 use fugue_media::{AudioBuffer, AudioFormat, encode_wav};
 
@@ -340,6 +342,54 @@ fn package_dependency_version_mismatch_is_diagnosed() {
     assert_eq!(code, 2, "stderr: {stderr}");
     assert!(stderr.contains("requires `std ^0.2.0`"), "{stderr}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn registry_command_lists_operators_actions_and_json_metadata() {
+    let (code, stdout, stderr) = run(&["registry"], None);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("registry: demo"), "{stdout}");
+    assert!(stdout.contains("demo.command@0.1.0"), "{stdout}");
+    assert!(stdout.contains("action set(level: F64)"), "{stdout}");
+    assert!(stdout.contains("demo.sacn@0.1.0"), "{stdout}");
+
+    let (code, stdout, stderr) = run(&["registry", "--json"], None);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let value: Value = serde_json::from_str(&stdout).unwrap();
+    let operators = value["operators"].as_array().unwrap();
+    let command = operators
+        .iter()
+        .find(|operator| operator["kind"] == "demo.command")
+        .unwrap();
+    let action = command["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["name"] == "set")
+        .unwrap();
+    assert_eq!(action["parameters"][0]["schema"], "F64");
+    assert_eq!(action["label"], "demo.command");
+    assert_eq!(command["execution"], "effect");
+}
+
+#[test]
+fn packages_command_reports_packages_and_lock_state() {
+    let path = example_path("sequence-look.fugue");
+    let (code, stdout, stderr) = run(&["packages", &path], None);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("packages: 2"), "{stdout}");
+    assert!(stdout.contains("fugue.lock (current)"), "{stdout}");
+    assert!(stdout.contains("std 0.1.0"), "{stdout}");
+    assert!(stdout.contains("time 0.1.0"), "{stdout}");
+
+    let (code, stdout, stderr) = run(&["packages", &path, "--json"], None);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let value: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["lock"]["state"], "current");
+    assert_eq!(value["packages"].as_array().unwrap().len(), 2);
+
+    let (code, stdout, stderr) = run(&["packages", &path, "--locked"], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
 }
 
 #[test]
