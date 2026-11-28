@@ -156,6 +156,12 @@ struct Symbol {
     schema: TypeSchema,
 }
 
+struct CallOptions<'a> {
+    piped: Option<Symbol>,
+    placement: Option<&'a str>,
+    allow_effect: bool,
+}
+
 struct Lowerer<'r> {
     registry: &'r Registry,
     graph: Graph,
@@ -328,13 +334,19 @@ impl<'r> Lowerer<'r> {
                     );
                     return;
                 }
+                let errors_before = self.error_count();
                 let symbol = self.lower_named_expr(
                     &binding.expr,
                     &binding.name,
                     binding.placement.as_deref(),
+                    matches!(&binding.expr, Expr::Call { .. }),
                 );
                 if let Some(symbol) = symbol {
                     self.symbols.insert(binding.name.clone(), symbol);
+                } else if self.error_count() == errors_before {
+                    // An effect operator has no output port. The binding still
+                    // names an instance for placement/deploy, but exposes no
+                    // signal handle.
                 }
             }
             BindingKind::Signal => {
@@ -400,6 +412,7 @@ impl<'r> Lowerer<'r> {
                             &binding.expr,
                             &binding.name,
                             binding.placement.as_deref(),
+                            false,
                         ),
                         _ => self.lower_expr(&binding.expr),
                     };
@@ -596,7 +609,7 @@ impl<'r> Lowerer<'r> {
             Expr::Call { .. } => {
                 let id = format!("__expr{}", self.next_generated);
                 self.next_generated += 1;
-                self.lower_call_expr(expr, &id, None)
+                self.lower_call_expr(expr, &id, None, false)
             }
             Expr::Binary {
                 op: BinaryOp::Pipe,
@@ -633,9 +646,10 @@ impl<'r> Lowerer<'r> {
         expr: &Expr,
         instance_id: &str,
         placement: Option<&str>,
+        allow_effect: bool,
     ) -> Option<Symbol> {
         match expr {
-            Expr::Call { .. } => self.lower_call_expr(expr, instance_id, placement),
+            Expr::Call { .. } => self.lower_call_expr(expr, instance_id, placement, allow_effect),
             Expr::Binary {
                 op: BinaryOp::Pipe,
                 left,
@@ -658,15 +672,33 @@ impl<'r> Lowerer<'r> {
         span: Span,
     ) -> Option<Symbol> {
         match right {
-            Expr::Call { callee, args, .. } => {
-                self.lower_call_parts(callee, args, Some(piped), instance_id, placement, span)
-            }
+            Expr::Call { callee, args, .. } => self.lower_call_parts(
+                callee,
+                args,
+                instance_id,
+                CallOptions {
+                    piped: Some(piped),
+                    placement,
+                    allow_effect: false,
+                },
+                span,
+            ),
             Expr::Path { segments, span } => {
                 let callee = Expr::Path {
                     segments: segments.clone(),
                     span: *span,
                 };
-                self.lower_call_parts(&callee, &[], Some(piped), instance_id, placement, *span)
+                self.lower_call_parts(
+                    &callee,
+                    &[],
+                    instance_id,
+                    CallOptions {
+                        piped: Some(piped),
+                        placement,
+                        allow_effect: false,
+                    },
+                    *span,
+                )
             }
             _ => {
                 self.error(
@@ -684,12 +716,23 @@ impl<'r> Lowerer<'r> {
         expr: &Expr,
         instance_id: &str,
         placement: Option<&str>,
+        allow_effect: bool,
     ) -> Option<Symbol> {
         let Expr::Call { callee, args, span } = expr else {
             self.error("E_CALL", "expected an operator call", expr.span());
             return None;
         };
-        self.lower_call_parts(callee, args, None, instance_id, placement, *span)
+        self.lower_call_parts(
+            callee,
+            args,
+            instance_id,
+            CallOptions {
+                piped: None,
+                placement,
+                allow_effect,
+            },
+            *span,
+        )
     }
 
     /// Resolve and instantiate one operator call.
@@ -701,11 +744,15 @@ impl<'r> Lowerer<'r> {
         &mut self,
         callee: &Expr,
         args: &[Arg],
-        piped: Option<Symbol>,
         instance_id: &str,
-        placement: Option<&str>,
+        options: CallOptions<'_>,
         span: Span,
     ) -> Option<Symbol> {
+        let CallOptions {
+            piped,
+            placement,
+            allow_effect,
+        } = options;
         let Expr::Path { segments, .. } = callee else {
             self.error("E_CALL", "callee must be an operator path", callee.span());
             return None;
@@ -753,14 +800,15 @@ impl<'r> Lowerer<'r> {
             .filter(|port| port.direction == Direction::Output)
             .cloned()
             .collect();
-        let Some(output) = outputs.first().cloned() else {
+        if outputs.is_empty() && !allow_effect {
             self.error(
                 "E_OPERATOR_PORTS",
                 format!("operator `{kind}` has no output port"),
                 callee.span(),
             );
             return None;
-        };
+        }
+        let output = outputs.first().cloned();
         self.graph.operators.push(OperatorInstance {
             id: id.clone(),
             kind: descriptor.kind.clone(),
@@ -850,7 +898,7 @@ impl<'r> Lowerer<'r> {
             };
             self.connect_argument(&id, &port, source, arg.span);
         }
-        Some(Symbol {
+        output.map(|output| Symbol {
             endpoint: Endpoint::new(id, output.name),
             schema: output.schema,
         })
@@ -1079,6 +1127,13 @@ impl<'r> Lowerer<'r> {
             ),
             unsupported.span,
         );
+    }
+
+    fn error_count(&self) -> usize {
+        self.diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == Severity::Error)
+            .count()
     }
 
     fn error(&mut self, code: &'static str, message: impl Into<String>, span: Span) {

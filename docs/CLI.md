@@ -114,7 +114,7 @@ faithfully.
 | `clock ... = domain(period: 20ms)` | lowered as `ClockDecl`; `ms` and `s` supported; clock domain is a string in v1 |
 | `signal name: Signal<T> = literal` | lowered as the host-driven `fugue.core.source`, matching `GraphBuilder::declare_input` |
 | `signal ... = call` / `signal ... = pipeline` | lowered under the binding name; declared schema is checked |
-| `let name = call` | lowered as an operator instance under the binding name |
+| `let name = call` | lowered as an operator instance under the binding name; an effect operator with no output is allowed but exposes no signal handle |
 | `let name = pipeline` | lowered left-to-right; the terminal operator uses the binding name |
 | direct calls | positional and named arguments map to descriptor input ports |
 | member calls such as `p.play()` | the receiver is inserted as the first positional argument |

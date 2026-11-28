@@ -1,0 +1,19 @@
+// A single-node graph with an explicit clock and an edge policy refinement.
+//
+// This stays on one node, so the edge may carry a clock. Clocked cross-node
+// edges remain deferred in the current distributed profile.
+
+node foh;
+
+clock show = monotonic(period: 20ms);
+
+@foh signal level: Signal<F64> = 0.0;
+@foh let clamped = demo.clamp(level);
+
+deploy {
+    edge clamped.x <- level {
+        consistency: latest;
+        timeout: 500ms;
+        clock: show;
+    }
+}

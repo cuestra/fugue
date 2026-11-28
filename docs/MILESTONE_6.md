@@ -156,7 +156,8 @@ same descriptor ports and execution classes as the Rust builder:
 * `signal` bindings with a literal become a host-driven source with the literal
   as initial state, matching `GraphBuilder::declare_input`;
 * `let` bindings become operator instances; member/operator calls connect their
-  receiver/arguments;
+  receiver/arguments. An effect operator with no output is allowed as a `let`
+  binding and exposes no signal handle;
 * connections become `Edge`s with the declared consistency, timeout and clock;
   queue policy remains at its default because text edge properties for queues
   are not in the v1 grammar;
@@ -313,7 +314,7 @@ stable.
   graphs and revisions, including a clock and refined edge policy.
 * `crates/fugue-cli/tests/cli.rs` covers check, inspect, build, JSON summary,
   spans, warning policy and exit codes.
-* The milestone-6 closeout run is 170 integration tests and 2 doctests, with
+* The milestone-6 closeout run is 171 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 

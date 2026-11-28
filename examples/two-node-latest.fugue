@@ -1,0 +1,21 @@
+// A two-node graph with an explicitly latest, deadline-bounded edge.
+//
+// `level` is hosted on the control node and `clamped` runs on the stage node.
+// The deploy block only refines the connection created by the call; it does
+// not introduce a second producer.
+//
+// Clocked cross-node edges are not planned in the current distributed profile;
+// see docs/TIMING.md.
+
+node control;
+node stage;
+
+@control signal level: Signal<F64> = 0.0;
+@stage let clamped = demo.clamp(level);
+
+deploy {
+    edge clamped.x <- level {
+        consistency: latest;
+        timeout: 500ms;
+    }
+}

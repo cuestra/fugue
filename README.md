@@ -64,6 +64,7 @@ crates/fugue-clock     show/local clock mapping, synthetic/system clocks and adm
 crates/fugue-compiler  text frontend: lexer, parser, resolver, v1 IR lowering and diagnostics
 crates/fugue-cli       the `fugue` binary: check, inspect and build
 crates/fugue-demo      audio/lighting and scheduled-playback fixtures, children and tests
+examples/*.fugue       runnable text-frontend examples; see examples/README.md
 docs/LANGUAGE_SPEC.md  language draft (0.3)
 docs/DESIGN.md         technical design draft (0.3)
 docs/SEMANTICS.md      executor semantics: the decisions the drafts leave open
@@ -90,17 +91,21 @@ code at all; operators are resolved by `(kind, version)` at deployment.
 ## Try it
 
 ```sh
-cargo test          # 170 integration tests and 2 doctests: conformance, validation,
+cargo test          # 171 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
                     # scenario replay, audio contracts, assets, decoding, DSP,
                     # the device callback, OSC/sACN codecs, UDP loopback, clock
                     # mapping, lifecycle, scheduled two-process playback, the text
                     # frontend, diagnostics, CLI and frontend equivalence
-cargo run -p fugue-cli --bin fugue -- check FILE
-cargo run -p fugue-cli --bin fugue -- inspect FILE
-cargo run -p fugue-cli --bin fugue -- build FILE --json
+cargo run -q -p fugue-cli --bin fugue -- check examples/basic-level.fugue
+cargo run -q -p fugue-cli --bin fugue -- inspect examples/clocked-edge.fugue
+cargo run -q -p fugue-cli --bin fugue -- build examples/two-node-latest.fugue --json
 ```
+
+`examples/audio-lighting.fugue` mirrors the milestone-4 control graph: an audio
+RMS source, a clamp on a control node, and an sACN lighting effect on a lighting
+node. See `examples/README.md` for the full set.
 
 The shortest way to see the shape of the API is
 `crates/fugue-runtime/tests/diamond.rs`: it builds `x → (a = 2x, b = x + 1) → c

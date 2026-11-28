@@ -1,0 +1,30 @@
+// Audio/lighting control graph from the milestone-4 demo.
+//
+// `rms` is the host-driven audio RMS input on the audio node. `level` clamps
+// it on the control node and `fixture` is an sACN lighting effect on the
+// lighting node. Both cross-node control edges get an explicit deadline in the
+// deploy block; the block refines edges created by the calls, it does not
+// create additional producers.
+//
+// The asset/decoder/player/media path is not lowered by the v1 text frontend
+// yet; this example is the control-graph portion that can be checked and
+// planned today.
+
+node audio;
+node control;
+node lighting;
+
+@audio signal rms: Signal<F64> = 0.0;
+@control let level = demo.clamp(rms);
+@lighting let fixture = demo.sacn(level);
+
+deploy {
+    edge level.x <- rms {
+        consistency: consistent;
+        timeout: 500ms;
+    }
+    edge fixture.level <- level {
+        consistency: consistent;
+        timeout: 500ms;
+    }
+}

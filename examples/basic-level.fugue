@@ -1,0 +1,9 @@
+// A minimal single-node control graph.
+//
+// The host drives `level`; `clamped` is a pure operator instance on the same
+// node. Run `fugue check`, `inspect` or `build` on this file.
+
+node foh;
+
+@foh signal level: Signal<F64> = 0.0;
+@foh let clamped = demo.clamp(level);

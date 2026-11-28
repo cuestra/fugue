@@ -1,5 +1,6 @@
 //! CLI smoke tests using the built-in demo registry.
 
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 fn run(args: &[&str], stdin: Option<&str>) -> (i32, String, String) {
@@ -74,6 +75,17 @@ fn build_has_text_and_json_summaries() {
     assert_eq!(code, 0);
     assert!(stdout.contains("\"name\":\"fugue\""), "{stdout}");
     assert!(stdout.contains("\"revision\":"), "{stdout}");
+}
+
+#[test]
+fn audio_lighting_example_checks_and_plans() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/audio-lighting.fugue");
+    let path = path.to_str().unwrap();
+    let (code, stdout, stderr) = run(&["inspect", path], None);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("demo.sacn"), "{stdout}");
+    assert!(stdout.contains("revision:"), "{stdout}");
 }
 
 #[test]
