@@ -1,10 +1,10 @@
 # Fugue text frontend and CLI
 
 This document records the implemented milestone-6 profile and the local
-`fugue run`/sequence extensions: how source is compiled, which language subset
-the v1 lowering accepts, what the `fugue` binary does, and what remains
-deliberately absent. The plan and acceptance mapping are in
-`docs/MILESTONE_6.md`.
+`fugue run`, sequence and sACN/OSC effect-sink extensions: how source is
+compiled, which language subset the v1 lowering accepts, what the `fugue`
+binary does, and what remains deliberately absent. The plan and acceptance
+mapping are in `docs/MILESTONE_6.md`.
 
 ## 1. Pipeline
 
@@ -32,7 +32,8 @@ diagnostic is rendered.
 fugue check FILE [--deny-warnings] [--registry demo]
 fugue inspect FILE [--registry demo]
 fugue build FILE [--json] [--registry demo]
-fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--json] [--registry demo]
+fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] \
+             [--sacn HOST:PORT] [--osc HOST:PORT] [--json] [--registry demo]
 fugue --version
 fugue help
 ```
@@ -97,17 +98,22 @@ deferred.
 
 ### `run`
 
-Builds the graph and executes it locally in the virtual-time executor. It starts
-the graph, applies any `--input` writes, schedules sequence actions, advances
-virtual time, then prints the latest value of every output port and every queued
-effect. If a sequence is present and `--advance` is omitted, `run` advances to
-the final sequence cue.
+Builds the graph and executes it locally. By default it runs in **real time**:
+clock deadlines and sequence cues are spaced with wall-clock sleeps. It starts
+the graph, applies any `--input` writes, schedules sequence actions, runs to the
+final cue (or `--advance`), then prints the latest value of every output port and
+every queued effect. If a sequence is present and `--advance` is omitted, the
+run ends at the final cue. Use `--virtual` for fast, deterministic execution
+without sleeping.
 
 ```sh
 fugue run examples/audio-lighting.fugue
 fugue run examples/audio-lighting.fugue --input rms=0.6 --advance 100ms
 fugue run examples/basic-level.fugue --input level=2 --json
-fugue run examples/sequence-look.fugue     # 11s virtual-time sequence
+fugue run examples/sequence-look.fugue             # real-time, 11 seconds
+fugue run examples/sequence-look.fugue --virtual   # instant replay
+fugue run examples/audio-lighting.fugue --virtual --sacn 127.0.0.1:5568
+fugue run examples/audio-lighting.fugue --virtual --osc 127.0.0.1:9000
 ```
 
 Behavior:
@@ -117,14 +123,18 @@ Behavior:
   such as `rms` or the full endpoint `rms.out`;
 * values are parsed from the input port schema (`F64`, `I64`, `Bool`, `String`,
   `Duration`, `Unit`);
-* `--advance` moves deterministic virtual time and fires clock ticks; it never
-  sleeps or waits on a wall clock;
-* when a sequence has future cues and no `--advance` is given, `run` advances to
-  the final cue automatically; an explicit shorter `--advance` stops earlier;
+* `--advance` sets the logical end time; in real-time mode it is the wall-clock
+  duration as well. `--virtual` executes the same schedule without sleeping;
+* when a sequence has future cues and no `--advance` is given, `run` runs to the
+  final cue automatically; an explicit shorter `--advance` stops earlier;
 * all output ports are observed so a graph without explicit exports still
   shows useful values, including host inputs;
-* effects are printed, not transmitted to sACN/OSC/audio devices. `run` is a
-  local executor probe, not a deployment or hardware-I/O command;
+* `--sacn HOST:PORT` sends effects with label `sacn` as E1.31 packets; payload
+  fields `universe`, `channel`, `level` and `priority` are required;
+* `--osc HOST:PORT` sends every effect as an OSC message at
+  `/fugue/<operator>/<label>` with alternating key/value arguments;
+* effects are also printed locally. `run` is a local executor probe, not a
+  deployment command; audio-device output is not wired yet;
 * placement is not enforced: every operator runs in one local executor. Use
   `inspect`/`build` for the deployment plan and the distributed host APIs for
   real multi-node execution;

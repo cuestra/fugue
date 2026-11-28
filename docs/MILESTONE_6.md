@@ -1,8 +1,9 @@
 # Milestone 6 — Text frontend, CLI and diagnostics
 
-**Status:** implemented 6.1–6.6, with post-closeout local `fugue run` and
-sequence-scheduling extensions. **Target:** DESIGN.md §18.6 — "Text parser, CLI
-and diagnostics. Verify textual and Rust frontends produce equivalent IR."
+**Status:** implemented 6.1–6.6, with post-closeout local `fugue run`,
+sequence-scheduling and sACN/OSC effect-sink extensions. **Target:**
+DESIGN.md §18.6 — "Text parser, CLI and diagnostics. Verify textual and Rust
+frontends produce equivalent IR."
 The implemented source subset, CLI commands and deferrals are in `docs/CLI.md`.
 **Decisions taken:** a hand-written span-preserving lexer and recursive-descent
 parser in a new `fugue-compiler` crate; a separate resolver/elaborator that lowers
@@ -245,10 +246,12 @@ The `fugue` binary is a thin host around `fugue-compiler`:
 * `fugue build FILE [--json]` — build the graph and emit a deterministic summary;
   the JSON option is a summary once IR serialization lands. If serialization is
   not present, `build` emits the revision plus a stable textual summary.
-* `fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--json]` — prepare
-  the graph in the local virtual-time executor, seed inputs, optionally advance
-  time and print output values/effects. Effects are recorded, not transmitted to
-  hardware, and placement is not enforced in this single-executor probe.
+* `fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual]
+  [--sacn HOST:PORT] [--osc HOST:PORT] [--json]` — prepare the graph in the local
+  executor, seed inputs, schedule sequences, run in real time (or `--virtual`),
+  and print output values/effects. `--sacn` and `--osc` transmit effect records
+  to configured UDP sinks; placement is not enforced in this single-executor
+  probe.
 * `fugue --version` / `fugue help`.
 
 The CLI accepts `--registry demo` (or an equivalent built-in registry flag) for
@@ -296,8 +299,9 @@ Each step is independently testable.
 | 6.4 Lowering | v1 scalar/control graph to canonical IR | Text and Rust graphs have equal semantic fields and revision | done |
 | 6.5 CLI | `check`, `inspect`, `build`, stable exit codes and diagnostic rendering | CLI integration tests on valid/invalid fixtures | done |
 | 6.6 Docs and closeout | `docs/CLI.md`, parser subset, README/MILESTONE_6 status | Reader can reproduce checks and knows every deferral | done |
-| 6.7 Local run (post-closeout) | `fugue run`, input writes, virtual-time advance, output/effect report | `fugue run` examples pass; inputs and effects are covered by CLI tests | done |
+| 6.7 Local run (post-closeout) | `fugue run`, real-time default, `--virtual`, input writes, output/effect report | `fugue run` examples pass; real-time pacing and inputs are covered by CLI tests | done |
 | 6.8 Sequence scheduling (post-closeout) | `sequence` `at` clauses with `<input>.emit(literal)`, automatic run-to-final-cue | 11-second sequence lowers and runs in virtual time | done |
+| 6.9 Hardware effect sinks (post-closeout) | `--sacn` and `--osc` sinks, effect routing and loopback tests | sACN/OSC packets arrive at local receivers | done |
 
 6.1–6.3 are the critical path. 6.5 can start once the `CompileOutput` API is
 stable.
@@ -323,9 +327,9 @@ stable.
 * `crates/fugue-compiler/tests/equivalence.rs` compares the text and Rust
   graphs and revisions, including a clock and refined edge policy.
 * `crates/fugue-cli/tests/cli.rs` covers check, inspect, build, local run,
-  inputs, virtual-time advance, an 11-second sequence, JSON summaries, spans,
-  warning policy and exit codes.
-* The closeout run is 177 integration tests and 2 doctests, with
+  real-time pacing, inputs, virtual-time advance, an 11-second sequence, sACN
+  and OSC loopback sinks, JSON summaries, spans, warning policy and exit codes.
+* The closeout run is 180 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 
@@ -337,7 +341,7 @@ stable.
 * Assets, media operators, events and handlers in textual lowering; sequence
   actions beyond deterministic input writes remain deferred.
 * Scene/spatial declarations, bind/observe and GDTF/MVR (milestone 7).
-* `fugue deploy` and a live REPL/editor.
+* `fugue deploy`, audio-device output, and a live REPL/editor.
 * Canonical artifact serialization; `fugue build --json` emits a deterministic
   summary (`name`, revision, counts), not a canonical graph artifact.
 * Complete error recovery for every malformed grammar production and recovery

@@ -7,11 +7,23 @@
 use std::io::Read;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Instant;
 
 use fugue_compiler::{CompileDiagnostic, CompileOutput, SourceMap, compile_file};
+use fugue_io::{OscArg, OscMessage, OscSender, SacnLevel, SacnSender};
 use fugue_ir::{Duration, Endpoint, Graph, Severity, TypeSchema, Value, element_schema};
 use fugue_runtime::{EffectRecord, ExecError, Executor, RuntimeDiagnostic};
 use fugue_sdk::Registry;
+
+#[derive(Default)]
+struct RunOptions {
+    inputs: Vec<String>,
+    advance: Option<String>,
+    virtual_time: bool,
+    sacn: Option<String>,
+    osc: Option<String>,
+    json: bool,
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -40,6 +52,9 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut registry_name = None;
     let mut inputs = Vec::new();
     let mut advance = None;
+    let mut virtual_time = false;
+    let mut sacn = None;
+    let mut osc = None;
     let mut index = 1usize;
     while index < args.len() {
         let arg = &args[index];
@@ -73,6 +88,24 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 advance = Some(
                     args.get(index)
                         .ok_or_else(|| "`--advance` needs a duration such as `100ms`".to_owned())?
+                        .clone(),
+                );
+            }
+            "--virtual" => virtual_time = true,
+            "--realtime" => virtual_time = false,
+            "--sacn" => {
+                index += 1;
+                sacn = Some(
+                    args.get(index)
+                        .ok_or_else(|| "`--sacn` needs HOST:PORT".to_owned())?
+                        .clone(),
+                );
+            }
+            "--osc" => {
+                index += 1;
+                osc = Some(
+                    args.get(index)
+                        .ok_or_else(|| "`--osc` needs HOST:PORT".to_owned())?
                         .clone(),
                 );
             }
@@ -130,7 +163,18 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             if output.has_errors() {
                 return Ok(ExitCode::from(1));
             }
-            run_graph(&output, &registry, &inputs, advance.as_deref(), json)
+            run_graph(
+                &output,
+                &registry,
+                &RunOptions {
+                    inputs,
+                    advance,
+                    virtual_time,
+                    sacn,
+                    osc,
+                    json,
+                },
+            )
         }
         other => Err(format!("unknown command `{other}`")),
     }
@@ -265,13 +309,14 @@ fn print_build(output: &CompileOutput, json: bool) {
 fn run_graph(
     output: &CompileOutput,
     registry: &Registry,
-    inputs: &[String],
-    advance: Option<&str>,
-    json: bool,
+    options: &RunOptions,
 ) -> Result<ExitCode, String> {
     let Some(graph) = output.graph.as_ref() else {
         return Ok(ExitCode::from(1));
     };
+    let mut sinks = EffectSinks::new(options.sacn.as_deref(), options.osc.as_deref())?;
+    let mut sent_effects = 0usize;
+
     let mut exec = match Executor::new(graph.clone(), registry) {
         Ok(exec) => exec,
         Err(error) => {
@@ -297,8 +342,13 @@ fn run_graph(
         render_runtime_diagnostics(&exec);
         return Ok(ExitCode::from(1));
     }
+    if let Err(error) = send_new_effects(&exec, &mut sinks, &mut sent_effects) {
+        eprintln!("fugue run: effect sink: {error}");
+        render_runtime_diagnostics(&exec);
+        return Ok(ExitCode::from(1));
+    }
 
-    for specification in inputs {
+    for specification in &options.inputs {
         let (name, raw) = specification
             .split_once('=')
             .expect("input syntax was checked before compilation");
@@ -329,26 +379,49 @@ fn run_graph(
         }
     }
 
-    let sequence_end = output.schedules.iter().map(|schedule| schedule.at).max();
-    let advance = match advance {
+    let current = exec.current_instant();
+    let sequence_end = output
+        .schedules
+        .iter()
+        .map(|schedule| schedule.at.as_nanos())
+        .max();
+    let end_ns = match options.advance.as_deref() {
         Some(advance) => {
-            Some(parse_duration(advance).ok_or_else(|| format!("invalid --advance `{advance}`"))?)
+            let delta =
+                parse_duration(advance).ok_or_else(|| format!("invalid --advance `{advance}`"))?;
+            current.saturating_add(delta.as_nanos())
         }
-        None => sequence_end,
+        None => sequence_end.unwrap_or(current),
     };
-    if let Some(delta) = advance {
-        if let Err(error) = exec.advance_by(delta) {
+
+    if options.virtual_time {
+        if let Err(error) = exec.advance_to(end_ns) {
             eprintln!("fugue run: cannot advance virtual time: {error}");
             render_runtime_diagnostics(&exec);
             return Ok(ExitCode::from(1));
         }
+        if let Err(error) = send_new_effects(&exec, &mut sinks, &mut sent_effects) {
+            eprintln!("fugue run: effect sink: {error}");
+            render_runtime_diagnostics(&exec);
+            return Ok(ExitCode::from(1));
+        }
+    } else if let Err(error) = run_realtime(
+        &mut exec,
+        end_ns,
+        &output.schedules,
+        &mut sinks,
+        &mut sent_effects,
+    ) {
+        eprintln!("fugue run: real-time execution: {error}");
+        render_runtime_diagnostics(&exec);
+        return Ok(ExitCode::from(1));
     }
 
     let failed = exec
         .diagnostics()
         .iter()
         .any(|diagnostic| diagnostic.severity == Severity::Error);
-    if json && !failed {
+    if options.json && !failed {
         print_run_json(graph, &exec, output.schedules.len());
     } else {
         print_run(graph, &exec, output.schedules.len());
@@ -359,6 +432,160 @@ fn run_graph(
     } else {
         ExitCode::SUCCESS
     })
+}
+
+fn run_realtime(
+    exec: &mut Executor,
+    end_ns: i64,
+    schedules: &[fugue_compiler::ScheduledInput],
+    sinks: &mut EffectSinks,
+    sent_effects: &mut usize,
+) -> Result<(), String> {
+    let logical_start = exec.current_instant();
+    // Apply any sequence action that is due at the current instant before the
+    // wall-clock wait starts.
+    exec.advance_to(logical_start)
+        .map_err(|error| error.to_string())?;
+    send_new_effects(exec, sinks, sent_effects)?;
+
+    let wall_start = Instant::now();
+    loop {
+        let now = exec.current_instant();
+        if now >= end_ns {
+            break;
+        }
+        let next_sequence = schedules
+            .iter()
+            .map(|schedule| schedule.at.as_nanos())
+            .filter(|at| *at > now)
+            .min();
+        let next_clock = exec.next_clock_deadline_ns();
+        let target = next_sequence
+            .into_iter()
+            .chain(next_clock)
+            .chain(std::iter::once(end_ns))
+            .min()
+            .unwrap_or(end_ns);
+        if target <= now {
+            break;
+        }
+        let elapsed_ns = target.saturating_sub(logical_start).max(0) as u64;
+        let deadline = wall_start + std::time::Duration::from_nanos(elapsed_ns);
+        if let Some(delay) = deadline.checked_duration_since(Instant::now()) {
+            std::thread::sleep(delay);
+        }
+        exec.advance_to(target).map_err(|error| error.to_string())?;
+        send_new_effects(exec, sinks, sent_effects)?;
+    }
+    Ok(())
+}
+
+fn send_new_effects(
+    exec: &Executor,
+    sinks: &mut EffectSinks,
+    sent: &mut usize,
+) -> Result<(), String> {
+    let effects = exec.effects();
+    for effect in effects.iter().skip(*sent) {
+        sinks.send(effect)?;
+    }
+    *sent = effects.len();
+    Ok(())
+}
+
+struct EffectSinks {
+    sacn: Option<SacnSender>,
+    osc: Option<OscSender>,
+}
+
+impl EffectSinks {
+    fn new(sacn: Option<&str>, osc: Option<&str>) -> Result<Self, String> {
+        let sacn = sacn
+            .map(|target| {
+                SacnSender::new(target, [0x46; 16], "fugue-cli")
+                    .map_err(|error| format!("cannot open sACN sink `{target}`: {error}"))
+            })
+            .transpose()?;
+        let osc = osc
+            .map(|target| {
+                OscSender::new(target)
+                    .map_err(|error| format!("cannot open OSC sink `{target}`: {error}"))
+            })
+            .transpose()?;
+        Ok(Self { sacn, osc })
+    }
+
+    fn send(&mut self, effect: &EffectRecord) -> Result<(), String> {
+        if let Some(sacn) = &self.sacn
+            && effect.label == "sacn"
+        {
+            let universe = u16::try_from(effect_i64(effect, "universe")?)
+                .map_err(|_| "sACN effect universe is out of range".to_owned())?;
+            let channel = u16::try_from(effect_i64(effect, "channel")?)
+                .map_err(|_| "sACN effect channel is out of range".to_owned())?;
+            let level = u8::try_from(effect_i64(effect, "level")?)
+                .map_err(|_| "sACN effect level is out of range".to_owned())?;
+            let priority = u8::try_from(effect_i64(effect, "priority")?)
+                .map_err(|_| "sACN effect priority is out of range".to_owned())?;
+            sacn.send_level(&SacnLevel::new(universe, channel, level, priority))
+                .map_err(|error| format!("sACN send failed: {error}"))?;
+        }
+        if let Some(osc) = &self.osc {
+            let message = osc_message(effect);
+            osc.send_message(&message)
+                .map_err(|error| format!("OSC send failed: {error}"))?;
+        }
+        Ok(())
+    }
+}
+
+fn effect_i64(effect: &EffectRecord, name: &str) -> Result<i64, String> {
+    effect
+        .payload
+        .iter()
+        .find(|(key, _)| key == name)
+        .and_then(|(_, value)| value.as_i64())
+        .ok_or_else(|| format!("effect `{}` lacks integer field `{name}`", effect.label))
+}
+
+fn osc_message(effect: &EffectRecord) -> OscMessage {
+    let address = format!(
+        "/fugue/{}/{}",
+        osc_component(effect.operator.as_str()),
+        osc_component(&effect.label)
+    );
+    let mut message = OscMessage::new(address);
+    for (name, value) in &effect.payload {
+        message.push_arg(OscArg::String(name.clone()));
+        message.push_arg(value_to_osc(value));
+    }
+    message
+}
+
+fn osc_component(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn value_to_osc(value: &Value) -> OscArg {
+    match value {
+        Value::Unit => OscArg::Nil,
+        Value::Bool(value) => OscArg::Bool(*value),
+        Value::I64(value) => i32::try_from(*value)
+            .map(OscArg::Int)
+            .unwrap_or_else(|_| OscArg::String(value.to_string())),
+        Value::F64(value) => OscArg::Double(*value),
+        Value::String(value) => OscArg::String(value.clone()),
+        Value::Duration(value) => OscArg::Double(value.as_nanos() as f64 / 1_000_000_000.0),
+    }
 }
 
 fn find_input<'a>(graph: &'a Graph, name: &str) -> Result<&'a Endpoint, String> {
@@ -603,7 +830,7 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--deny-warnings] [--registry demo]\n  fugue inspect FILE [--registry demo]\n  fugue build FILE [--json] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\n`--advance` accepts ns/us/ms/s; `run` prints all output values and effects.",
+        "fugue {}\n\nUsage:\n  fugue check FILE [--deny-warnings] [--registry demo]\n  fugue inspect FILE [--registry demo]\n  fugue build FILE [--json] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.",
         env!("CARGO_PKG_VERSION")
     );
 }

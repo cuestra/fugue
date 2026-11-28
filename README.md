@@ -92,7 +92,7 @@ code at all; operators are resolved by `(kind, version)` at deployment.
 ## Try it
 
 ```sh
-cargo test          # 177 integration tests and 2 doctests: conformance, validation,
+cargo test          # 180 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
                     # scenario replay, audio contracts, assets, decoding, DSP,
@@ -106,11 +106,15 @@ cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
 ```
 
+`fugue run` is real-time by default; add `--virtual` for an instant deterministic
+run. `--sacn HOST:PORT` and `--osc HOST:PORT` transmit recorded effects.
+
 `examples/audio-lighting.fugue` mirrors the milestone-4 control graph: an audio
 RMS source, a clamp on a control node, and an sACN lighting effect on a lighting
 node. `fugue run` executes it in one local executor and prints the output values
-plus the recorded sACN effect; it does not transmit to hardware or enforce
-placement. See `examples/README.md` for the full set.
+plus the recorded sACN effect. With `--sacn HOST:PORT` or `--osc HOST:PORT` it
+transmits those effects; it does not enforce placement. See `examples/README.md`
+for the full set.
 
 The shortest way to see the shape of the API is
 `crates/fugue-runtime/tests/diamond.rs`: it builds `x → (a = 2x, b = x + 1) → c

@@ -369,6 +369,7 @@ dependencies = [
  "fugue-compiler",
  "fugue-demo",
  "fugue-dist",
+ "fugue-io",
  "fugue-ir",
  "fugue-runtime",
  "fugue-sdk",

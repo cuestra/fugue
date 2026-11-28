@@ -1,7 +1,9 @@
 //! CLI smoke tests using the built-in demo registry.
 
+use std::net::UdpSocket;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::Instant;
 
 fn example_path(name: &str) -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -115,7 +117,15 @@ fn run_reports_initial_outputs_and_effects() {
 fn run_accepts_inputs_and_advances_virtual_time() {
     let path = example_path("basic-level.fugue");
     let (code, stdout, stderr) = run(
-        &["run", &path, "--input", "level=2", "--advance", "100ms"],
+        &[
+            "run",
+            &path,
+            "--input",
+            "level=2",
+            "--advance",
+            "100ms",
+            "--virtual",
+        ],
         None,
     );
     assert_eq!(code, 0, "stderr: {stderr}");
@@ -136,9 +146,22 @@ fn run_json_includes_outputs_and_effects() {
 }
 
 #[test]
+fn run_is_real_time_by_default() {
+    let path = example_path("basic-level.fugue");
+    let started = Instant::now();
+    let (code, _stdout, stderr) = run(&["run", &path, "--advance", "30ms"], None);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(
+        started.elapsed() >= std::time::Duration::from_millis(20),
+        "real-time run returned too early: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
 fn run_sequence_auto_advances_past_ten_seconds() {
     let path = example_path("sequence-look.fugue");
-    let (code, stdout, stderr) = run(&["run", &path], None);
+    let (code, stdout, stderr) = run(&["run", &path, "--virtual"], None);
     assert_eq!(code, 0, "stderr: {stderr}");
     assert!(stdout.contains("schedules: 4"), "{stdout}");
     assert!(stdout.contains("commits: 5"), "{stdout}");
@@ -151,6 +174,48 @@ fn run_sequence_auto_advances_past_ten_seconds() {
         stdout.contains("epoch0@11000000000ns.0 universe=1 channel=1 level=38"),
         "{stdout}"
     );
+}
+
+#[test]
+fn run_sends_sacn_effects_to_a_loopback_sink() {
+    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+    receiver
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .unwrap();
+    let target = receiver.local_addr().unwrap().to_string();
+    let path = example_path("audio-lighting.fugue");
+    let (code, stdout, stderr) = run(&["run", &path, "--virtual", "--sacn", &target], None);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("fixture [sacn]"), "{stdout}");
+
+    let mut bytes = [0u8; 1024];
+    let len = receiver.recv(&mut bytes).unwrap();
+    let packet = fugue_io::decode_sacn_packet(&bytes[..len]).unwrap();
+    assert_eq!(packet.universe, 1);
+    assert_eq!(packet.level(), 0);
+    assert_eq!(packet.priority, 100);
+}
+
+#[test]
+fn run_sends_osc_effect_messages_to_a_loopback_sink() {
+    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+    receiver
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .unwrap();
+    let target = receiver.local_addr().unwrap().to_string();
+    let path = example_path("audio-lighting.fugue");
+    let (code, _stdout, stderr) = run(&["run", &path, "--virtual", "--osc", &target], None);
+    assert_eq!(code, 0, "stderr: {stderr}");
+
+    let mut bytes = [0u8; 4096];
+    let len = receiver.recv(&mut bytes).unwrap();
+    let packet = fugue_io::decode_packet(&bytes[..len]).unwrap();
+    let fugue_io::OscPacket::Message(message) = packet else {
+        panic!("expected an OSC message");
+    };
+    assert_eq!(message.address, "/fugue/fixture/sacn");
+    assert!(message.args.len() >= 8, "{message:?}");
+    assert_eq!(message.as_str(0), Some("universe"));
 }
 
 #[test]
