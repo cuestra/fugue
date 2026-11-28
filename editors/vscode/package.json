@@ -1,0 +1,61 @@
+{
+  "name": "fugue",
+  "displayName": "Fugue",
+  "description": "Fugue language support through fugue lsp.",
+  "version": "0.1.0",
+  "publisher": "fugue",
+  "license": "MIT OR Apache-2.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:fugue"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "fugue",
+        "aliases": [
+          "Fugue",
+          "fugue"
+        ],
+        "extensions": [
+          ".fugue"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "configuration": {
+      "title": "Fugue",
+      "properties": {
+        "fugue.serverPath": {
+          "type": "string",
+          "default": "fugue",
+          "description": "Path to the fugue executable. It must support the lsp subcommand."
+        },
+        "fugue.serverArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra arguments passed to fugue lsp, for example --package-root or --package NAME=FILE."
+        }
+      }
+    },
+    "grammars": [
+      {
+        "language": "fugue",
+        "scopeName": "source.fugue",
+        "path": "./syntaxes/fugue.tmLanguage.json"
+      }
+    ]
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  }
+}

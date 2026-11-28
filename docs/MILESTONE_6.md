@@ -39,7 +39,8 @@ The slice must show:
   general handler expressions, most sequence actions, scenes, bind/observe and
   the spatial profile in the lowering path; their syntax may parse, but they
   produce `E_UNSUPPORTED_*` diagnostics until the relevant IR exists;
-* a live/REPL editor or language server;
+* a full live/REPL editor; the minimal diagnostics/formatting LSP and VS Code
+  client are post-closeout extensions;
 * distributed deployment commands (`fugue deploy`, remote prepare/arm/start)
   beyond what the milestone-5 host APIs already provide;
 * freezing LANGUAGE_SPEC 0.3 or claiming every open grammar issue is solved.
@@ -364,7 +365,8 @@ stable.
   state expressions and dynamic sequence actions in textual lowering.
 * Scene/spatial declarations, bind/observe and GDTF/MVR (milestone 7).
 * `fugue deploy`, full audio stream/DSP graphs, canonical Graph assets (A.7),
-  module state/placement propagation, package versioning and a live REPL/editor.
+  module state/placement propagation, package versioning and live REPL/editor
+workflows beyond the minimal LSP.
 * Canonical artifact serialization; `fugue build --json` emits a deterministic
   summary (`name`, revision, counts), not a canonical graph artifact.
 * Complete error recovery for every malformed grammar production and recovery

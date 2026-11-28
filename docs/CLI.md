@@ -1,9 +1,9 @@
 # Fugue text frontend and CLI
 
 This document records the implemented milestone-6 profile and the local
-`fugue run`, sequence, sACN/OSC and graph-driven audio extensions: how source
-is compiled, which language subset the v1 lowering accepts, what the `fugue`
-binary does, and what remains deliberately absent. The plan and acceptance
+`fugue run`, sequence, sACN/OSC, graph-driven audio and editor extensions: how
+source is compiled, which language subset the v1 lowering accepts, what the
+`fugue` binary does, and what remains deliberately absent. The plan and acceptance
 mapping are in `docs/MILESTONE_6.md`.
 
 ## 1. Pipeline
@@ -37,6 +37,7 @@ fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] \
              [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] \
              [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] \
              [--package-root DIR] [--json] [--registry demo]
+fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR]
 fugue --version
 fugue help
 ```
@@ -208,6 +209,24 @@ effects:
   fixture [sacn] epoch0@0ns.0 universe=1 channel=1 level=0 priority=100
 ```
 
+### `lsp`
+
+Runs the Fugue language server over stdio. The server is built on
+`tower-lsp-server`; it provides compiler diagnostics and whole-document
+formatting, uses full-document text synchronization and shares the `fugue fmt`
+formatter with the CLI. It accepts the same package discovery options as
+`check`:
+
+```sh
+fugue lsp
+fugue lsp --package-root lib/std
+```
+
+The editor client is in `editors/vscode`. It is intentionally minimal: there is
+no completion, hover, go-to-definition or incremental formatting yet. The
+server publishes warnings and errors after open/change/save and clears
+diagnostics on close.
+
 ### Exit codes
 
 | Code | Meaning |
@@ -312,7 +331,8 @@ cargo test --workspace
 
 The CLI integration tests use the built binary through
 `CARGO_BIN_EXE_fugue` and cover valid check/fmt/inspect/build, invalid source
-with a span, warnings with and without `--deny-warnings`, and usage errors.
+with a span, warnings with and without `--deny-warnings`, usage errors, and an
+LSP initialize/diagnostics/formatting round trip.
 
 ## 7. Deferred
 
@@ -328,7 +348,8 @@ with a span, warnings with and without `--deny-warnings`, and usage errors.
   targets, pause and seek) remain deferred.
 * Scene/spatial declarations, bind/observe, GDTF/MVR (milestone 7).
 * Explicit output/capture bindings, export inference and textual delayed edges.
-* `fugue deploy` and a live REPL/editor/language server.
+* `fugue deploy` and a live REPL plus richer editor features beyond
+  diagnostics and whole-document formatting.
 * Canonical graph artifact serialization; `build --json` is a summary.
 * Complete parser error recovery.
 * `OperatorInstance::source` metadata population; diagnostic spans are already

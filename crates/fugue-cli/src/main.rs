@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+mod lsp;
+
 use fugue_compiler::{
     CompileDiagnostic, CompileOutput, PackageRegistry, ScheduledAction, SourceMap,
     compile_file_with_packages, format_source,
@@ -53,6 +55,9 @@ fn main() -> ExitCode {
 
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let command = &args[0];
+    if command == "lsp" {
+        return lsp::run(&args[1..]);
+    }
     let mut deny_warnings = false;
     let mut check = false;
     let mut json = false;
@@ -191,61 +196,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         path.clone()
     };
     let registry = builtin_registry(registry_name.as_deref());
-    let mut packages = PackageRegistry::stdlib();
-    let mut stdlib_candidates = Vec::new();
-    if file != "<stdin>" && file != "<source>" {
-        if let Some(parent) = Path::new(&file).parent() {
-            stdlib_candidates.push(parent.join("lib/std"));
-        }
-    }
-    if let Ok(directory) = std::env::current_dir() {
-        stdlib_candidates.push(directory.join("lib/std"));
-    }
-    if let Some(root) = option_env!("CARGO_MANIFEST_DIR") {
-        stdlib_candidates.push(Path::new(root).join("../../lib/std"));
-    }
-    if let Some(directory) = stdlib_candidates
-        .into_iter()
-        .find(|directory| directory.join("fugue.toml").is_file())
-    {
-        load_package_dir(&directory, None, &mut packages)?;
-    }
-    let mut time_candidates = Vec::new();
-    if file != "<stdin>" && file != "<source>" {
-        if let Some(parent) = Path::new(&file).parent() {
-            time_candidates.push(parent.join("lib/std/time"));
-        }
-    }
-    if let Ok(directory) = std::env::current_dir() {
-        time_candidates.push(directory.join("lib/std/time"));
-    }
-    if let Some(root) = option_env!("CARGO_MANIFEST_DIR") {
-        time_candidates.push(Path::new(root).join("../../lib/std/time"));
-    }
-    if let Some(directory) = time_candidates
-        .into_iter()
-        .find(|directory| directory.join("fugue.toml").is_file())
-    {
-        load_package_dir(&directory, None, &mut packages)?;
-    }
-    for root in &package_roots {
-        load_package_root(Path::new(root), &mut packages)?;
-    }
-    for spec in &package_specs {
-        let (name, path) = spec
-            .split_once('=')
-            .expect("package syntax was checked before reading");
-        let path = Path::new(path);
-        if path.is_dir() {
-            load_package_dir(path, Some(name), &mut packages)?;
-        } else {
-            let package_source =
-                read_source(path.to_str().unwrap_or(path.to_string_lossy().as_ref()))?;
-            packages
-                .register_source_package(name, &package_source)
-                .map_err(|error| format!("package `{name}`: {error}"))?;
-        }
-    }
+    let packages = load_packages_for_file(&file, &package_specs, &package_roots)?;
     let output = compile_file_with_packages("fugue", file, &source, &registry, &packages);
 
     match command.as_str() {
@@ -309,6 +260,66 @@ fn builtin_registry(name: Option<&str>) -> Registry {
         None | Some("demo") => fugue_demo::fixture::registry(),
         Some(other) => panic!("validated registry `{other}` is not implemented"),
     }
+}
+
+fn load_packages_for_file(
+    file: &str,
+    package_specs: &[String],
+    package_roots: &[String],
+) -> Result<PackageRegistry, String> {
+    let mut packages = PackageRegistry::stdlib();
+    let is_path = file != "<stdin>" && file != "<source>" && !file.starts_with('<');
+    let mut stdlib_candidates = Vec::new();
+    if is_path && let Some(parent) = Path::new(file).parent() {
+        stdlib_candidates.push(parent.join("lib/std"));
+    }
+    if let Ok(directory) = std::env::current_dir() {
+        stdlib_candidates.push(directory.join("lib/std"));
+    }
+    if let Some(root) = option_env!("CARGO_MANIFEST_DIR") {
+        stdlib_candidates.push(Path::new(root).join("../../lib/std"));
+    }
+    if let Some(directory) = stdlib_candidates
+        .into_iter()
+        .find(|directory| directory.join("fugue.toml").is_file())
+    {
+        load_package_dir(&directory, None, &mut packages)?;
+    }
+    let mut time_candidates = Vec::new();
+    if is_path && let Some(parent) = Path::new(file).parent() {
+        time_candidates.push(parent.join("lib/std/time"));
+    }
+    if let Ok(directory) = std::env::current_dir() {
+        time_candidates.push(directory.join("lib/std/time"));
+    }
+    if let Some(root) = option_env!("CARGO_MANIFEST_DIR") {
+        time_candidates.push(Path::new(root).join("../../lib/std/time"));
+    }
+    if let Some(directory) = time_candidates
+        .into_iter()
+        .find(|directory| directory.join("fugue.toml").is_file())
+    {
+        load_package_dir(&directory, None, &mut packages)?;
+    }
+    for root in package_roots {
+        load_package_root(Path::new(root), &mut packages)?;
+    }
+    for spec in package_specs {
+        let (name, path) = spec
+            .split_once('=')
+            .expect("package syntax was checked before reading");
+        let path = Path::new(path);
+        if path.is_dir() {
+            load_package_dir(path, Some(name), &mut packages)?;
+        } else {
+            let package_source =
+                read_source(path.to_str().unwrap_or(path.to_string_lossy().as_ref()))?;
+            packages
+                .register_source_package(name, &package_source)
+                .map_err(|error| format!("package `{name}`: {error}"))?;
+        }
+    }
+    Ok(packages)
 }
 
 #[derive(Clone, Debug)]
@@ -1372,7 +1383,8 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.",
+        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--json]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.
+lsp serves diagnostics and formatting over Language Server Protocol stdio.",
         env!("CARGO_PKG_VERSION")
     );
 }

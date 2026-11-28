@@ -1,0 +1,74 @@
+{
+  "name": "Fugue",
+  "scopeName": "source.fugue",
+  "patterns": [
+    { "include": "#strings" },
+    { "include": "#comments" },
+    { "include": "#numbers" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.fugue",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.fugue",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.fugue",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.fugue",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.fugue",
+          "match": "\\b\\d+(?:\\.\\d+)?(?:ns|us|ms|s|Hz|kHz|dB|m|deg)?\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.fugue",
+          "match": "\\b(?:import|use|module|input|output|node|clock|signal|state|event|on|action|do|expand|record|let|deploy|place|edge|asset|if|else|return|true|false)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.fugue",
+          "match": "\\b(?:Signal|Event|Action|List|Duration|Unit|String|Bool|F64|I64|Audio)\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.fugue",
+          "match": "<-|->|::|\\|>|[=<>+\\-*/]"
+        }
+      ]
+    }
+  }
+}

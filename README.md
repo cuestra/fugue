@@ -49,9 +49,9 @@ timing profile and measured behavior. Milestone 6 adds `fugue-compiler` and
 lowering to the canonical IR, stable diagnostics with rendered source locations,
 `fugue check`, `inspect`, `build` and local `run`, graph-driven single-player
 audio, and a first library-first core slice with modules, constructors,
-executable events and handlers, typed actions and package-backed `time::Sequence`.
-`docs/CLI.md` records the implemented source subset, CLI behavior and every
-deferral.
+executable events and handlers, typed actions, package-backed `time::Sequence`,
+and a minimal `fugue lsp` server with a VS Code client. `docs/CLI.md` records
+the implemented source subset, CLI behavior and every deferral.
 
 ## Layout
 
@@ -64,7 +64,7 @@ crates/fugue-media     BLAKE3 asset store, Symphonia decoder, DSP, offline and o
 crates/fugue-io        dependency-free OSC and sACN/E1.31 codecs and UDP adapters
 crates/fugue-clock     show/local clock mapping, synthetic/system clocks and admission
 crates/fugue-compiler  text frontend: lexer, parser, resolver, v1 IR lowering and diagnostics
-crates/fugue-cli       the `fugue` binary: check, inspect, build and local run
+crates/fugue-cli       the `fugue` binary: check, inspect, build, run and lsp
 crates/fugue-demo      audio/lighting and scheduled-playback fixtures, children and tests
 examples/*.fugue       runnable text-frontend examples; see examples/README.md
 docs/LANGUAGE_SPEC.md  language draft (0.3)
@@ -81,6 +81,7 @@ docs/CORE.md           implemented package-backed modules, events, handlers, act
 lib/std/               TOML-manifested source standard library (signal and time packages)
 docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
+editors/vscode/        minimal VS Code language client for `fugue lsp`
 ```
 
 Dependency direction is one way: `fugue-ir` ← `fugue-sdk` ← `fugue-runtime`,

@@ -1,0 +1,42 @@
+# Fugue for VS Code
+
+A minimal VS Code client for `fugue lsp`. It provides compiler diagnostics and
+whole-document formatting for `.fugue` files.
+
+## Build and run
+
+1. Build the language server:
+
+   ```sh
+   cargo build -p fugue-cli --bin fugue
+   ```
+
+2. Install the extension dependencies:
+
+   ```sh
+   cd editors/vscode
+   npm install
+   ```
+
+3. Open `editors/vscode` in VS Code and press `F5` to launch an Extension
+   Development Host. Open a `.fugue` file.
+
+`fugue` must be on `PATH`, or set `fugue.serverPath` to the absolute binary path.
+Use `fugue.serverArgs` to pass package options, for example:
+
+```json
+{
+  "fugue.serverPath": "/home/me/src/fugue/target/debug/fugue",
+  "fugue.serverArgs": ["--package-root", "/home/me/src/fugue/lib/std"]
+}
+```
+
+## Supported features
+
+- syntax highlighting for `.fugue` files;
+- compile errors and warnings as editor diagnostics;
+- format the whole document with the same formatter as `fugue fmt`;
+- standard LSP document synchronization for open, change, save and close.
+
+Completions, hover, go-to-definition and incremental formatting are not
+implemented yet.

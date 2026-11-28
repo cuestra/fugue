@@ -1,0 +1,165 @@
+//! Language-server smoke tests over stdio.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use serde_json::{Value, json};
+
+struct Server {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl Server {
+    fn start() -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fugue"))
+            .arg("lsp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start fugue lsp");
+        let stdin = child.stdin.take().expect("lsp stdin");
+        let stdout = BufReader::new(child.stdout.take().expect("lsp stdout"));
+        Self {
+            child,
+            stdin,
+            stdout,
+        }
+    }
+
+    fn send(&mut self, message: &Value) {
+        let body = serde_json::to_vec(message).unwrap();
+        write!(self.stdin, "Content-Length: {}\r\n\r\n", body.len()).unwrap();
+        self.stdin.write_all(&body).unwrap();
+        self.stdin.flush().unwrap();
+    }
+
+    fn receive(&mut self) -> Value {
+        let mut content_length = None;
+        loop {
+            let mut line = String::new();
+            assert!(self.stdout.read_line(&mut line).unwrap() > 0, "lsp closed");
+            let line = line.trim_end_matches(['\r', '\n']);
+            if line.is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("Content-Length")
+            {
+                content_length = Some(value.trim().parse::<usize>().unwrap());
+            }
+        }
+        let mut body = vec![0; content_length.expect("Content-Length")];
+        self.stdout.read_exact(&mut body).unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    fn until(&mut self, predicate: impl Fn(&Value) -> bool) -> Value {
+        loop {
+            let message = self.receive();
+            if predicate(&message) {
+                return message;
+            }
+        }
+    }
+
+    fn close(mut self) {
+        self.send(&json!({
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "shutdown",
+            "params": null
+        }));
+        let _ = self.until(|message| message.get("id") == Some(&json!(99)));
+        self.send(&json!({"jsonrpc": "2.0", "method": "exit"}));
+        self.child.wait().unwrap();
+    }
+}
+
+#[test]
+fn lsp_publishes_diagnostics_and_formats_a_document() {
+    let mut server = Server::start();
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"capabilities": {}}
+    }));
+    let initialized = server.until(|message| message.get("id") == Some(&json!(1)));
+    assert_eq!(
+        initialized.pointer("/result/capabilities/documentFormattingProvider"),
+        Some(&json!(true))
+    );
+    server.send(&json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+
+    let uri = "file:///tmp/fugue-lsp-test.fugue";
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+            "textDocument": {
+                "uri": uri,
+                "languageId": "fugue",
+                "version": 1,
+                "text": "signal x: Signal<F64> = 0.0;\nlet y = missing.op(x);\n"
+            }
+        }
+    }));
+    let diagnostics = server
+        .until(|message| message.get("method") == Some(&json!("textDocument/publishDiagnostics")));
+    assert_eq!(
+        diagnostics.pointer("/params/uri"),
+        Some(&json!(uri)),
+        "{diagnostics}"
+    );
+    assert_eq!(
+        diagnostics.pointer("/params/diagnostics/0/severity"),
+        Some(&json!(1)),
+        "{diagnostics}"
+    );
+    assert_eq!(
+        diagnostics.pointer("/params/diagnostics/0/code"),
+        Some(&json!("E_UNKNOWN_OPERATOR")),
+        "{diagnostics}"
+    );
+    assert_eq!(
+        diagnostics.pointer("/params/diagnostics/0/range/start/line"),
+        Some(&json!(1)),
+        "{diagnostics}"
+    );
+
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": {
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{
+                "text": "node foh;\nsignal x:Signal<F64> = 0.0;\n"
+            }]
+        }
+    }));
+    let _ = server.until(|message| {
+        message.get("method") == Some(&json!("textDocument/publishDiagnostics"))
+            && message.pointer("/params/version") == Some(&json!(2))
+    });
+
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "textDocument/formatting",
+        "params": {
+            "textDocument": {"uri": uri},
+            "options": {"tabSize": 4, "insertSpaces": true}
+        }
+    }));
+    let formatted = server.until(|message| message.get("id") == Some(&json!(2)));
+    assert_eq!(
+        formatted.pointer("/result/0/newText"),
+        Some(&json!("node foh;\nsignal x: Signal<F64> = 0.0;\n")),
+        "{formatted}"
+    );
+
+    server.close();
+}
