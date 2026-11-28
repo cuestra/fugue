@@ -6,10 +6,12 @@
 //! valid but unsupported constructs produce stable diagnostics.
 
 pub mod ast;
+pub mod compiler;
 pub mod lexer;
 pub mod parser;
 pub mod source;
 
+pub use compiler::{CompileDiagnostic, CompileOutput, compile, compile_file};
 pub use lexer::{Token, TokenKind, lex};
 pub use parser::{ParseError, parse};
 pub use source::{Location, SourceMap, Span};

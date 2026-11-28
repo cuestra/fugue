@@ -1,0 +1,84 @@
+//! Resolver and v1 lowering diagnostics.
+
+use fugue_compiler::compile;
+use fugue_ir::Severity;
+use fugue_sdk::Registry;
+
+fn registry() -> Registry {
+    let mut registry = Registry::new();
+    registry
+        .register_fn1::<f64, f64, _>("test.mul2", "0.1.0", |value| value * 2.0)
+        .unwrap();
+    registry
+        .register_fn1::<f64, f64, _>("test.inc1", "0.1.0", |value| value + 1.0)
+        .unwrap();
+    registry
+        .register_fn2::<f64, f64, f64, _>("test.add", "0.1.0", |a, b| a + b)
+        .unwrap();
+    registry
+}
+
+fn errors(source: &str) -> Vec<&'static str> {
+    compile("fixture", source, &registry())
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == Severity::Error)
+        .map(|diagnostic| diagnostic.code)
+        .collect()
+}
+
+#[test]
+fn a_scalar_control_graph_lowers() {
+    let source = r#"
+node A;
+node B;
+clock show = monotonic(period: 20ms);
+signal x: Signal<F64> = 0.0;
+@A let a = test.mul2(x);
+@B let b = test.inc1(x);
+@A let c = test.add(a, b);
+"#;
+    let output = compile("fixture", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert_eq!(graph.name, "fixture");
+    assert_eq!(graph.nodes.len(), 2);
+    assert_eq!(graph.clocks.len(), 1);
+    assert_eq!(graph.inputs.len(), 1);
+    assert!(graph.operator(&fugue_ir::OperatorId::new("c")).is_some());
+    assert_eq!(graph.edges.len(), 4);
+}
+
+#[test]
+fn unknown_operators_and_bindings_are_diagnosed() {
+    let unknown = errors("signal x: Signal<F64> = 0.0;\nlet y = missing.op(x);\n");
+    assert!(unknown.contains(&"E_UNKNOWN_OPERATOR"), "{unknown:?}");
+
+    let duplicate = errors("signal x: Signal<F64> = 0.0;\nsignal x: Signal<F64> = 1.0;\n");
+    assert!(duplicate.contains(&"E_DUPLICATE_BINDING"), "{duplicate:?}");
+}
+
+#[test]
+fn type_units_and_unsupported_constructs_are_diagnosed() {
+    assert!(errors("signal x: Signal<F64> = true;\n").contains(&"E_TYPE_MISMATCH"));
+    assert!(errors("signal x: Signal<F64> = 2dB;\n").contains(&"E_UNSUPPORTED_UNIT"));
+    assert!(errors("event go: Event<Unit> = input;\n").contains(&"E_UNSUPPORTED_EVENT"));
+    assert!(errors("scene room { }\n").contains(&"E_UNSUPPORTED_LOWERING"));
+    assert!(errors("asset thunder: Audio = \"thunder.wav\";\n").contains(&"E_UNSUPPORTED_ASSET"));
+}
+
+#[test]
+fn placement_and_deploy_checks_are_structured() {
+    assert!(
+        errors("signal x: Signal<F64> = 0.0;\n@Missing let y = test.mul2(x);\n")
+            .contains(&"E_UNKNOWN_NODE")
+    );
+    assert!(
+        errors("node A;\nsignal x: Signal<F64> = 0.0;\ndeploy { place x on Missing; }\n")
+            .contains(&"E_UNKNOWN_NODE")
+    );
+    assert!(
+        errors("node A;\nsignal x: Signal<F64> = 0.0;\nlet y = test.mul2(x);\ny.x <- x;\n")
+            .contains(&"E_MULTIPLE_PRODUCERS")
+    );
+}
