@@ -1,0 +1,190 @@
+//! Syntax tree for the core source language.
+
+use crate::source::Span;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Program {
+    pub items: Vec<Item>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Import(ImportDecl),
+    Asset(AssetDecl),
+    Clock(ClockDecl),
+    Node(NodeDecl),
+    Binding(Binding),
+    Connection(Connection),
+    Unsupported(UnsupportedDecl),
+    Deploy(Vec<DeployStmt>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportDecl {
+    pub path: Vec<String>,
+    pub names: Vec<String>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AssetDecl {
+    pub name: String,
+    pub ty: TypeExpr,
+    pub path: String,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClockDecl {
+    pub name: String,
+    pub expr: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeDecl {
+    pub name: String,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingKind {
+    Let,
+    Signal,
+    Event,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Binding {
+    pub placement: Option<String>,
+    pub kind: BindingKind,
+    pub name: String,
+    pub ty: Option<TypeExpr>,
+    pub expr: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Connection {
+    pub placement: Option<String>,
+    pub target: Expr,
+    pub source: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnsupportedDecl {
+    pub keyword: String,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DeployStmt {
+    Place {
+        target: Vec<String>,
+        node: String,
+        span: Span,
+    },
+    Edge {
+        target: Expr,
+        source: Expr,
+        properties: Vec<(String, Expr)>,
+        span: Span,
+    },
+    Unsupported {
+        keyword: String,
+        span: Span,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TypeExpr {
+    Path {
+        path: Vec<String>,
+        args: Vec<TypeExpr>,
+        span: Span,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Literal {
+    Number { value: f64, unit: Option<String> },
+    String(String),
+    Bool(bool),
+    Unit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnaryOp {
+    Neg,
+    Not,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinaryOp {
+    Mul,
+    Div,
+    Add,
+    Sub,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
+    And,
+    Or,
+    Pipe,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arg {
+    pub name: Option<String>,
+    pub value: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Expr {
+    Path {
+        segments: Vec<String>,
+        span: Span,
+    },
+    Literal {
+        value: Literal,
+        span: Span,
+    },
+    Call {
+        callee: Box<Expr>,
+        args: Vec<Arg>,
+        span: Span,
+    },
+    Unary {
+        op: UnaryOp,
+        value: Box<Expr>,
+        span: Span,
+    },
+    Binary {
+        op: BinaryOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+        span: Span,
+    },
+    Tuple {
+        values: Vec<Expr>,
+        span: Span,
+    },
+}
+
+impl Expr {
+    pub fn span(&self) -> Span {
+        match self {
+            Expr::Path { span, .. }
+            | Expr::Literal { span, .. }
+            | Expr::Call { span, .. }
+            | Expr::Unary { span, .. }
+            | Expr::Binary { span, .. }
+            | Expr::Tuple { span, .. } => *span,
+        }
+    }
+}

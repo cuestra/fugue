@@ -370,6 +370,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fugue-compiler"
+version = "0.1.0"
+dependencies = [
+ "fugue-ir",
+ "fugue-sdk",
+]
+
+[[package]]
 name = "fugue-demo"
 version = "0.1.0"
 dependencies = [
