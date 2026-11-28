@@ -1,6 +1,6 @@
 //! Lexer and parser tests for the v1 source subset.
 
-use fugue_compiler::ast::{BinaryOp, BindingKind, Expr, Item};
+use fugue_compiler::ast::{BinaryOp, BindingKind, Expr, Item, ModuleMember};
 use fugue_compiler::lexer::TokenKind;
 use fugue_compiler::{lex, parse, parse_with_recovery};
 
@@ -136,6 +136,28 @@ on go { p.play(at: show.now() + 200ms); }
     assert!(
         matches!(program.items.last(), Some(Item::Handler(handler)) if handler.actions.len() == 1)
     );
+}
+
+#[test]
+fn expand_declarations_parse_inside_modules() {
+    let source = r#"
+module Sequence(steps: StepList) {
+    expand (index, step) in steps {
+        event tick: Event<Unit> = time::after(step.at);
+        on tick {
+            step.action;
+        }
+    }
+}
+"#;
+    let program = parse(source).unwrap();
+    let Item::Module(module) = &program.items[0] else {
+        panic!("expected module");
+    };
+    assert!(matches!(
+        module.members.as_slice(),
+        [ModuleMember::Expand(expand)] if expand.index.as_deref() == Some("index") && expand.item == "step"
+    ));
 }
 
 #[test]

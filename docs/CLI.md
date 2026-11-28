@@ -238,13 +238,14 @@ faithfully.
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; duplicate names and non-Audio kinds diagnose |
 | `audio.player(asset: NAME)` | lowered as an effect operator; `gain`/`play` inputs and `audio.player` effects |
 | `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` is periodic and `time::after(delay)` is one-shot; `T` must be a supported scalar |
-| `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; body `state` and `on` handlers are expanded |
-| `time::Sequence { steps: [...] }` | source `lib/std/time` module wrapping core `time::Schedule`; lowers `time::Step` offsets to scheduled input or effect actions |
+| `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; body `state`, `on` handlers and `expand` blocks are expanded |
+| `expand (index, item) in list` | elaboration-time unroll of a finite list; current items are `time::Step` constructors |
+| `time::Sequence { steps: [...] }` | source `lib/std/time` module using `expand`; each `time::Step` becomes a core `time::Schedule` action |
 | `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directory packages read `fugue.toml` and `[exports].modules` |
 | `action { <input>.emit(literal); }` | captured as a finite action plan; sequences and handlers both lower host input writes |
 | `on event[(payload)] { <input>.emit(value); }` | lowered to `Graph.handlers`; `value` may be a literal or the captured event payload |
 | `on event { <operator>.<action>(...); }` | lowered to a typed effect action plan when the operator descriptor exposes the action; it runs after the event tag commits |
-| `list` literals | parsed; currently consumed by `time::Sequence` |
+| `list` literals | elaboration-time values for `expand` and constructors; not runtime values |
 | other constructor/action targets, general state expressions, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |
 | `deploy { bind; observe; }` | `E_UNSUPPORTED_DEPLOY` |
 | units other than `ms`/`s` | `E_UNSUPPORTED_UNIT` |

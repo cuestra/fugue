@@ -135,7 +135,17 @@ pub enum ModuleMember {
         expr: Expr,
         span: Span,
     },
+    Expand(ExpandDecl),
     Item(Item),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExpandDecl {
+    pub index: Option<String>,
+    pub item: String,
+    pub list: Expr,
+    pub body: Vec<ModuleMember>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq)]

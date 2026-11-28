@@ -446,6 +446,11 @@ action's instant, it applies input writes and queues effect plans as an ordinary
 cause. Scheduled effect actions are recorded in the trace and replayed at their
 tags.
 
+Source `Sequence` is in `lib/std/time`. Its `expand` block is elaboration-time:
+it unrolls the finite `steps` list, binds each `time::Step` constructor under a
+scoped item name, and clones the body. No runtime loop or list exists. The core
+`time::Schedule` constructor emits one `ScheduledAction` per expanded step.
+
 `time::every(period)` adds a timer clock and a `fugue.core.clock_event` operator
 with an `OnClock` trigger. It emits `Unit` once per tick. The clock is an
 ordinary declared clock, so virtual-time advancement and replay use the same

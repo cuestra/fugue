@@ -13,8 +13,8 @@ use fugue_sdk::builder::{CLOCK_EVENT_KIND, CORE_VERSION, SOURCE_KIND};
 
 use crate::ast::{
     Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl as AstClock, Connection,
-    ConstructField, DeployStmt, Expr, HandlerDecl, Item, Literal, ModuleDecl, ModuleMember,
-    ModulePortDirection, Program, TypeExpr, UnaryOp, UnsupportedDecl, UseDecl,
+    ConstructField, DeployStmt, ExpandDecl, Expr, HandlerDecl, Item, Literal, ModuleDecl,
+    ModuleMember, ModulePortDirection, Program, TypeExpr, UnaryOp, UnsupportedDecl, UseDecl,
 };
 use crate::parser::parse_with_recovery;
 use crate::source::{SourceMap, Span};
@@ -369,6 +369,7 @@ struct Lowerer<'r> {
     scope_prefix: String,
     constants: BTreeMap<String, Value>,
     module_lists: BTreeMap<String, Vec<Expr>>,
+    expand_bindings: BTreeMap<String, BTreeMap<String, Expr>>,
     next_edge: u64,
     next_generated: u64,
     next_handler: u64,
@@ -394,6 +395,7 @@ impl<'r> Lowerer<'r> {
             scope_prefix: String::new(),
             constants: BTreeMap::new(),
             module_lists: BTreeMap::new(),
+            expand_bindings: BTreeMap::new(),
             next_edge: 1,
             next_generated: 1,
             next_handler: 1,
@@ -535,6 +537,41 @@ impl<'r> Lowerer<'r> {
             period,
             domain,
         });
+    }
+
+    fn lower_action_items(
+        &mut self,
+        site: ActionSite,
+        expr: &Expr,
+        span: Span,
+        payload: Option<(&str, &TypeSchema)>,
+    ) -> Vec<HandlerAction> {
+        if let Expr::Action { statements, .. } = expr {
+            let statements = statements.clone();
+            return statements
+                .iter()
+                .filter_map(|statement| {
+                    self.lower_action(site, &statement.expr, statement.span, payload)
+                })
+                .collect();
+        }
+        if let Expr::Path { segments, .. } = expr
+            && segments.len() == 2
+            && let Some(fields) = self.expand_bindings.get(&segments[0])
+            && let Some(action) = fields.get(&segments[1])
+            && let Expr::Action { statements, .. } = action
+        {
+            let statements = statements.clone();
+            return statements
+                .iter()
+                .filter_map(|statement| {
+                    self.lower_action(site, &statement.expr, statement.span, payload)
+                })
+                .collect();
+        }
+        self.lower_action(site, expr, span, payload)
+            .into_iter()
+            .collect()
     }
 
     fn lower_action(
@@ -971,7 +1008,7 @@ impl<'r> Lowerer<'r> {
         let path = self.apply_use_path(&path.join("::"));
         match self.packages.constructor(&path) {
             Some(ConstructorKind::TimeSchedule) => {
-                self.lower_time_sequence(name.unwrap_or("time::Sequence"), fields, *span);
+                self.lower_time_schedule(name.unwrap_or("time::Schedule"), fields, *span);
                 None
             }
             Some(ConstructorKind::TimeStep) => {
@@ -994,6 +1031,124 @@ impl<'r> Lowerer<'r> {
                 }
                 None
             }
+        }
+    }
+
+    fn lower_expand(&mut self, expand: &ExpandDecl) {
+        let values: Vec<Expr> = match &expand.list {
+            Expr::List { values, .. } => values.clone(),
+            Expr::Path { segments, .. } if segments.len() == 1 => {
+                let Some(values) = self.module_lists.get(&segments[0]) else {
+                    self.error(
+                        "E_EXPAND_LIST",
+                        "`expand` source is not a list parameter",
+                        expand.list.span(),
+                    );
+                    return;
+                };
+                values.clone()
+            }
+            _ => {
+                self.error(
+                    "E_EXPAND_LIST",
+                    "`expand` source must be a finite compile-time list",
+                    expand.list.span(),
+                );
+                return;
+            }
+        };
+        for (index, item) in values.iter().enumerate() {
+            let Expr::Construct { path, fields, span } = item else {
+                self.error(
+                    "E_EXPAND_ITEM",
+                    "each expanded item must be a constructor",
+                    item.span(),
+                );
+                continue;
+            };
+            let path = self.apply_use_path(&path.join("::"));
+            if path != "time::Step" {
+                self.error(
+                    "E_EXPAND_ITEM",
+                    "expanded sequence items must be `time::Step` constructors",
+                    *span,
+                );
+                continue;
+            }
+            let mut fields_by_name = BTreeMap::new();
+            for field in fields {
+                if fields_by_name
+                    .insert(field.name.clone(), field.value.clone())
+                    .is_some()
+                {
+                    self.error(
+                        "E_EXPAND_ITEM",
+                        format!("expanded item field `{}` is repeated", field.name),
+                        field.span,
+                    );
+                }
+            }
+
+            let outer_prefix = std::mem::take(&mut self.scope_prefix);
+            self.scope_prefix = format!("{outer_prefix}__step{index}");
+            let outer_symbols = self.symbols.clone();
+            let outer_constants = self.constants.clone();
+            let prior_binding = self
+                .expand_bindings
+                .insert(expand.item.clone(), fields_by_name);
+            let prior_index = expand.index.as_ref().and_then(|name| {
+                self.constants
+                    .insert(name.clone(), Value::I64(index as i64))
+            });
+
+            for member in &expand.body {
+                match member {
+                    ModuleMember::Port { span, .. } => self.error(
+                        "E_EXPAND_BODY",
+                        "ports are not allowed inside `expand`",
+                        *span,
+                    ),
+                    ModuleMember::State {
+                        name,
+                        ty,
+                        expr,
+                        span,
+                    } => self.lower_module_state(name, ty, expr, *span),
+                    ModuleMember::Expand(nested) => self.lower_expand(nested),
+                    ModuleMember::Item(Item::Binding(binding)) => self.lower_binding(binding),
+                    ModuleMember::Item(Item::Connection(connection)) => {
+                        self.lower_connection(connection)
+                    }
+                    ModuleMember::Item(Item::Handler(handler)) => self.lower_handler(handler),
+                    ModuleMember::Item(item) => self.error(
+                        "E_EXPAND_BODY",
+                        "this module member is not supported inside `expand`",
+                        item_span(item),
+                    ),
+                }
+            }
+
+            match prior_binding {
+                Some(binding) => {
+                    self.expand_bindings.insert(expand.item.clone(), binding);
+                }
+                None => {
+                    self.expand_bindings.remove(&expand.item);
+                }
+            }
+            if let Some(name) = &expand.index {
+                match prior_index {
+                    Some(value) => {
+                        self.constants.insert(name.clone(), value);
+                    }
+                    None => {
+                        self.constants.remove(name);
+                    }
+                }
+            }
+            self.symbols = outer_symbols;
+            self.constants = outer_constants;
+            self.scope_prefix = outer_prefix;
         }
     }
 
@@ -1149,6 +1304,7 @@ impl<'r> Lowerer<'r> {
         let outer_symbols = std::mem::take(&mut self.symbols);
         let outer_constants = std::mem::take(&mut self.constants);
         let outer_lists = std::mem::take(&mut self.module_lists);
+        let outer_expand = std::mem::take(&mut self.expand_bindings);
         let outer_prefix = std::mem::take(&mut self.scope_prefix);
         self.scope_prefix = if outer_prefix.is_empty() {
             instance.to_owned()
@@ -1158,6 +1314,7 @@ impl<'r> Lowerer<'r> {
         self.symbols = locals;
         self.constants = module_constants;
         self.module_lists = module_lists;
+        self.expand_bindings.clear();
         for member in &module.members {
             if let ModuleMember::State {
                 name,
@@ -1175,6 +1332,7 @@ impl<'r> Lowerer<'r> {
             match member {
                 ModuleMember::Port { .. } => {}
                 ModuleMember::State { .. } => {}
+                ModuleMember::Expand(expand) => self.lower_expand(expand),
                 ModuleMember::Item(Item::Binding(binding)) => self.lower_binding(binding),
                 ModuleMember::Item(Item::Connection(connection)) => {
                     if let Expr::Path { segments, .. } = &connection.target
@@ -1216,6 +1374,7 @@ impl<'r> Lowerer<'r> {
         self.symbols = outer_symbols;
         self.constants = outer_constants;
         self.module_lists = outer_lists;
+        self.expand_bindings = outer_expand;
         self.scope_prefix = outer_prefix;
         for member in &module.members {
             if let ModuleMember::Port {
@@ -1241,88 +1400,30 @@ impl<'r> Lowerer<'r> {
         }
     }
 
-    fn lower_time_sequence(&mut self, sequence: &str, fields: &[ConstructField], span: Span) {
-        let Some(steps) = fields.iter().find(|field| field.name == "steps") else {
+    fn lower_time_schedule(&mut self, sequence: &str, fields: &[ConstructField], span: Span) {
+        let Some(at) = fields.iter().find(|field| field.name == "at") else {
+            self.error("E_SEQUENCE_STEP", "`time::Schedule` requires `at`", span);
+            return;
+        };
+        let Some(at) = self.duration_argument(&at.value, at.span) else {
+            return;
+        };
+        let Some(action) = fields.iter().find(|field| field.name == "action") else {
             self.error(
-                "E_SEQUENCE_STEPS",
-                "`time::Sequence` requires a `steps` field",
+                "E_SEQUENCE_STEP",
+                "`time::Schedule` requires `action`",
                 span,
             );
             return;
         };
-        let values: Vec<Expr> = match &steps.value {
-            Expr::List { values, .. } => values.clone(),
-            Expr::Path { segments, .. } if segments.len() == 1 => {
-                let Some(values) = self.module_lists.get(&segments[0]) else {
-                    self.error(
-                        "E_SEQUENCE_STEPS",
-                        "`time::Sequence.steps` does not name a list parameter",
-                        steps.span,
-                    );
-                    return;
-                };
-                values.clone()
-            }
-            _ => {
-                self.error(
-                    "E_SEQUENCE_STEPS",
-                    "`time::Sequence.steps` must be a list",
-                    steps.span,
-                );
-                return;
-            }
-        };
-        for step in &values {
-            let Expr::Construct { path, fields, span } = step else {
-                self.error(
-                    "E_SEQUENCE_STEP",
-                    "each sequence step must be a `time::Step` constructor",
-                    step.span(),
-                );
-                continue;
-            };
-            let path = path.join("::");
-            if !matches!(
-                self.packages.constructor(&path),
-                Some(ConstructorKind::TimeStep)
-            ) {
-                self.error(
-                    "E_SEQUENCE_STEP",
-                    "each sequence step must be a `time::Step` constructor",
-                    *span,
-                );
-                continue;
-            }
-            let Some(at) = fields.iter().find(|field| field.name == "at") else {
-                self.error("E_SEQUENCE_STEP", "`time::Step` requires `at`", *span);
-                continue;
-            };
-            let Some(at) = self.duration_argument(&at.value, at.span) else {
-                continue;
-            };
-            let Some(action) = fields.iter().find(|field| field.name == "action") else {
-                self.error("E_SEQUENCE_STEP", "`time::Step` requires `action`", *span);
-                continue;
-            };
-            let Expr::Action { statements, .. } = &action.value else {
-                self.error(
-                    "E_SEQUENCE_ACTION",
-                    "`time::Step.action` must be an `action { ... }` value",
-                    action.span,
-                );
-                continue;
-            };
-            for statement in statements {
-                if let Some(action) =
-                    self.lower_action(ActionSite::Sequence, &statement.expr, statement.span, None)
-                {
-                    self.schedules.push(ScheduledAction {
-                        sequence: sequence.to_owned(),
-                        at,
-                        action,
-                    });
-                }
-            }
+        let actions =
+            self.lower_action_items(ActionSite::Sequence, &action.value, action.span, None);
+        for action in actions {
+            self.schedules.push(ScheduledAction {
+                sequence: sequence.to_owned(),
+                at,
+                action,
+            });
         }
     }
 
@@ -1344,6 +1445,14 @@ impl<'r> Lowerer<'r> {
                 .get(&segments[0])
                 .cloned()
                 .map(|value| (value, *span)),
+            Expr::Path { segments, span } if segments.len() == 2 => {
+                let expr = self
+                    .expand_bindings
+                    .get(&segments[0])
+                    .and_then(|fields| fields.get(&segments[1]))
+                    .cloned()?;
+                self.constant_value(&expr).map(|(value, _)| (value, *span))
+            }
             Expr::Unary {
                 op: UnaryOp::Neg,
                 value,
@@ -1522,12 +1631,10 @@ impl<'r> Lowerer<'r> {
                     && let Expr::Path { segments, .. } = callee.as_ref()
                     && self.apply_use_path(&segments.join("::")) == "time::every"
                 {
-                    if let Some(symbol) = self.lower_time_every(
-                        &binding.name,
-                        args,
-                        binding.placement.as_deref(),
-                        *span,
-                    ) {
+                    let name = self.scoped_id(&binding.name);
+                    if let Some(symbol) =
+                        self.lower_time_every(&name, args, binding.placement.as_deref(), *span)
+                    {
                         if !schema.is_compatible_with(&symbol.schema) {
                             self.error(
                                 "E_TYPE_MISMATCH",
@@ -1547,12 +1654,10 @@ impl<'r> Lowerer<'r> {
                     && let Expr::Path { segments, .. } = callee.as_ref()
                     && self.apply_use_path(&segments.join("::")) == "time::after"
                 {
-                    if let Some(symbol) = self.lower_time_after(
-                        &binding.name,
-                        args,
-                        binding.placement.as_deref(),
-                        *span,
-                    ) {
+                    let name = self.scoped_id(&binding.name);
+                    if let Some(symbol) =
+                        self.lower_time_after(&name, args, binding.placement.as_deref(), *span)
+                    {
                         if !schema.is_compatible_with(&symbol.schema) {
                             self.error(
                                 "E_TYPE_MISMATCH",
@@ -2440,26 +2545,25 @@ impl<'r> Lowerer<'r> {
             .map(|name| (name, &payload_schema));
         let mut actions = Vec::new();
         for statement in &handler.actions {
-            let Some(action) = self.lower_action(
+            for action in self.lower_action_items(
                 ActionSite::Handler,
                 &statement.expr,
                 statement.span,
                 payload,
-            ) else {
-                continue;
-            };
-            if actions
-                .iter()
-                .any(|existing: &HandlerAction| existing.target == action.target)
-            {
-                self.error(
-                    "E_DUPLICATE_HANDLER_TARGET",
-                    format!("handler targets `{}` more than once", action.target),
-                    statement.span,
-                );
-                continue;
+            ) {
+                if actions
+                    .iter()
+                    .any(|existing: &HandlerAction| existing.target == action.target)
+                {
+                    self.error(
+                        "E_DUPLICATE_HANDLER_TARGET",
+                        format!("handler targets `{}` more than once", action.target),
+                        statement.span,
+                    );
+                    continue;
+                }
+                actions.push(action);
             }
-            actions.push(action);
         }
         let id = HandlerId::new(format!("handler{}", self.next_handler));
         self.next_handler += 1;

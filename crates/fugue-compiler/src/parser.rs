@@ -2,9 +2,9 @@
 
 use crate::ast::{
     ActionStmt, Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl, Connection,
-    ConstructField, DeployStmt, Expr, HandlerDecl, ImportDecl, Item, Literal, ModuleDecl,
-    ModuleMember, ModuleParam, ModulePortDirection, NodeDecl, Program, TypeExpr, UnaryOp,
-    UnsupportedDecl, UseDecl, UseName,
+    ConstructField, DeployStmt, ExpandDecl, Expr, HandlerDecl, ImportDecl, Item, Literal,
+    ModuleDecl, ModuleMember, ModuleParam, ModulePortDirection, NodeDecl, Program, TypeExpr,
+    UnaryOp, UnsupportedDecl, UseDecl, UseName,
 };
 use crate::lexer::{Token, TokenKind, lex};
 use crate::source::Span;
@@ -203,48 +203,85 @@ impl Parser {
             if self.at_eof() {
                 return Err(self.error_here("unterminated module block"));
             }
-            let member_start = self.peek().span;
-            let direction = if self.eat_ident("input") {
-                Some(ModulePortDirection::Input)
-            } else if self.eat_ident("output") {
-                Some(ModulePortDirection::Output)
-            } else {
-                None
-            };
-            if let Some(direction) = direction {
-                let port_name = self.expect_ident()?;
-                self.expect_punct(TokenKind::Colon)?;
-                let ty = self.parse_type()?;
-                let end = self.expect_semicolon()?;
-                members.push(ModuleMember::Port {
-                    direction,
-                    name: port_name,
-                    ty,
-                    span: member_start.join(end),
-                });
-                continue;
-            }
-            if self.eat_ident("state") {
-                let state_name = self.expect_ident()?;
-                self.expect_punct(TokenKind::Colon)?;
-                let ty = self.parse_type()?;
-                self.expect_punct(TokenKind::Eq)?;
-                let expr = self.parse_expr()?;
-                let end = self.expect_semicolon()?;
-                members.push(ModuleMember::State {
-                    name: state_name,
-                    ty,
-                    expr,
-                    span: member_start.join(end),
-                });
-                continue;
-            }
-            members.push(ModuleMember::Item(self.parse_item()?));
+            members.push(self.parse_module_member()?);
         }
         Ok(ModuleDecl {
             name,
             params,
             members,
+            span: start.join(self.previous_span()),
+        })
+    }
+
+    fn parse_module_member(&mut self) -> Result<ModuleMember, ParseError> {
+        let member_start = self.peek().span;
+        let direction = if self.eat_ident("input") {
+            Some(ModulePortDirection::Input)
+        } else if self.eat_ident("output") {
+            Some(ModulePortDirection::Output)
+        } else {
+            None
+        };
+        if let Some(direction) = direction {
+            let port_name = self.expect_ident()?;
+            self.expect_punct(TokenKind::Colon)?;
+            let ty = self.parse_type()?;
+            let end = self.expect_semicolon()?;
+            return Ok(ModuleMember::Port {
+                direction,
+                name: port_name,
+                ty,
+                span: member_start.join(end),
+            });
+        }
+        if self.eat_ident("state") {
+            let state_name = self.expect_ident()?;
+            self.expect_punct(TokenKind::Colon)?;
+            let ty = self.parse_type()?;
+            self.expect_punct(TokenKind::Eq)?;
+            let expr = self.parse_expr()?;
+            let end = self.expect_semicolon()?;
+            return Ok(ModuleMember::State {
+                name: state_name,
+                ty,
+                expr,
+                span: member_start.join(end),
+            });
+        }
+        if self.eat_ident("expand") {
+            return Ok(ModuleMember::Expand(self.parse_expand()?));
+        }
+        Ok(ModuleMember::Item(self.parse_item()?))
+    }
+
+    fn parse_expand(&mut self) -> Result<ExpandDecl, ParseError> {
+        let start = self.previous_span();
+        let (index, item) = if self.eat_punct(TokenKind::LParen) {
+            let index = self.expect_ident()?;
+            self.expect_punct(TokenKind::Comma)?;
+            let item = self.expect_ident()?;
+            self.expect_punct(TokenKind::RParen)?;
+            (Some(index), item)
+        } else {
+            (None, self.expect_ident()?)
+        };
+        if !self.eat_ident("in") {
+            return Err(self.error_here("expected `in` after expand binding"));
+        }
+        let list = self.parse_expr()?;
+        self.expect_punct(TokenKind::LBrace)?;
+        let mut body = Vec::new();
+        while !self.eat_punct(TokenKind::RBrace) {
+            if self.at_eof() {
+                return Err(self.error_here("unterminated expand block"));
+            }
+            body.push(self.parse_module_member()?);
+        }
+        Ok(ExpandDecl {
+            index,
+            item,
+            list,
+            body,
             span: start.join(self.previous_span()),
         })
     }

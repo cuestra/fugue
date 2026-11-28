@@ -2,8 +2,9 @@
 
 **Status:** implemented as the Core 0.5 package/module slice plus the Core 0.6A
 event/handler, Core 0.6B payload/timer, Core 0.6C typed-action, Core 0.6D
-scheduled-action and Core 0.6E one-shot/stateful-module slices. This is still a
-subset of the full DESIGN §21 / LANGUAGE_SPEC §14 package model.
+scheduled-action, Core 0.6E one-shot/stateful-module and Core 0.6F
+compile-time-expansion slices. This is still a subset of the full DESIGN §21 /
+LANGUAGE_SPEC §14 package model.
 
 ## Implemented
 
@@ -145,6 +146,29 @@ driven event source and one scheduled Unit write at the delay, so it uses the
 same deterministic sequence-action path as other scheduled actions.
 `examples/stateful-counter.fugue` combines `time::after` with a stateful module.
 
+### Structural expansion
+
+Modules can unroll a finite compile-time list inside the module body:
+
+```fugue
+module Sequence(steps: StepList) {
+    expand (index, step) in steps {
+        let scheduled = time::Schedule {
+            at: step.at;
+            action: step.action;
+        };
+    }
+}
+```
+
+`expand` is elaboration-time only: it clones the body once per list element,
+with a scoped `__stepN` identity suffix and an optional numeric index constant.
+Each `time::Step` constructor supplies `at` and `action` fields; the action
+expression is lowered in the expansion scope. Lists cannot depend on signals,
+events or other runtime values, and runtime collection changes cannot create
+topology. The first implementation accepts `time::Step` items specifically;
+general compile-time records and arbitrary action values are deferred.
+
 A handler may also issue a typed effect action. Operators publish named actions
 with parameter schemas and fixed payload fields; `demo.command` exposes
 `set(level: F64)`:
@@ -182,8 +206,9 @@ actions are applied at their relative instant, and effect actions queue an
 ### Stdlib time
 
 `lib/std/time` is a source package. Its `Sequence` module is the user-facing
-constructor and wraps the core finite-list `time::Schedule` elaboration;
-`time::Step` remains native. Use `import time;` before `time::Sequence`.
+constructor; `expand` unrolls the step list and the core `time::Schedule`
+constructor records each scheduled action. `time::Step` remains native. Use
+`import time;` before `time::Sequence`.
 
 `fugue run` turns their actions into scheduled input writes or effect plans, and
 auto-advances to the last step when no explicit `--advance` is supplied.
@@ -212,6 +237,7 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - version pinning, dependency resolution, package digests and package artifact
   discovery;
 - generic constructors from arbitrary packages;
-- non-constant general handler expressions and module handlers;
+- non-constant general handler expressions, general compile-time records and
+  module handlers;
 - `Stream`/UI/spatial package libraries;
 - registry introspection and native package manifests.
