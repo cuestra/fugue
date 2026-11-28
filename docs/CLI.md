@@ -30,6 +30,7 @@ diagnostic is rendered.
 
 ```text
 fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--deny-warnings] [--registry demo]
+fugue fmt FILE [--check]
 fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]
 fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]
 fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] \
@@ -73,6 +74,19 @@ error[E_UNKNOWN_OPERATOR]: cannot resolve operator `missing.op`: no registered o
  2 | let y = missing.op(x);
    |         ^^^^^^^^^^
 ```
+
+### `fmt`
+
+Rewrites one source file in place using the canonical formatter. `-` reads stdin
+and writes the formatted source to stdout. `--check` does not modify files: it
+exits zero when the file is already formatted and one with `<file> is not
+formatted` otherwise.
+
+The formatter runs the parser first, so invalid syntax is reported with a span
+and is never rewritten. It preserves strings, numeric literal spelling,
+comments and at most one blank line. The style is four-space indentation, one
+statement or field per line, inline call/import lists, and multi-line brace
+blocks and list literals. Trailing comments may be promoted to their own line.
 
 ### `inspect`
 
@@ -192,7 +206,7 @@ effects:
 | Code | Meaning |
 |---|---|
 | `0` | command completed successfully |
-| `1` | source/lowering/validation error, runtime fault, or denied warning |
+| `1` | source/lowering/validation error, runtime fault, denied warning, or a failed `fmt --check` |
 | `2` | usage or I/O error, including an unknown registry or bad `--input`/`--advance` |
 
 ## 3. v1 source subset
@@ -286,8 +300,8 @@ cargo test --workspace
 ```
 
 The CLI integration tests use the built binary through
-`CARGO_BIN_EXE_fugue` and cover valid check/inspect/build, invalid source with a
-span, warnings with and without `--deny-warnings`, and usage errors.
+`CARGO_BIN_EXE_fugue` and cover valid check/fmt/inspect/build, invalid source
+with a span, warnings with and without `--deny-warnings`, and usage errors.
 
 ## 7. Deferred
 
@@ -303,7 +317,7 @@ span, warnings with and without `--deny-warnings`, and usage errors.
   cancellation) remain deferred.
 * Scene/spatial declarations, bind/observe, GDTF/MVR (milestone 7).
 * Explicit output/capture bindings, export inference and textual delayed edges.
-* `fugue deploy` and a live REPL/editor/formatter/language server.
+* `fugue deploy` and a live REPL/editor/language server.
 * Canonical graph artifact serialization; `build --json` is a summary.
 * Complete parser error recovery.
 * `OperatorInstance::source` metadata population; diagnostic spans are already

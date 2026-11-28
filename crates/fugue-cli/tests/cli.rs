@@ -221,6 +221,38 @@ fn timer_event_example_ticks_in_virtual_time() {
 }
 
 #[test]
+fn fmt_rewrites_and_checks_a_file() {
+    let path = std::env::temp_dir().join(format!("fugue-cli-fmt-{}.fugue", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let messy = "node foh;\nsignal x:Signal<F64> = 0.0;\n";
+    let expected = "node foh;\nsignal x: Signal<F64> = 0.0;\n";
+    std::fs::write(&path, messy).unwrap();
+    let path_text = path.to_str().unwrap();
+
+    let (code, stdout, stderr) = run(&["fmt", path_text], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+
+    let (code, stdout, stderr) = run(&["fmt", path_text, "--check"], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+
+    std::fs::write(&path, messy).unwrap();
+    let (code, stdout, stderr) = run(&["fmt", path_text, "--check"], None);
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("is not formatted"), "{stdout}");
+
+    let (code, stdout, stderr) = run(&["fmt", "-"], Some(messy));
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(stdout, expected);
+
+    let (code, stdout, stderr) = run(&["fmt", "-"], Some("let x = ;\n"));
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("error[E_PARSE]"), "{stdout}");
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn run_reports_initial_outputs_and_effects() {
     let basic = example_path("basic-level.fugue");
     let (code, stdout, stderr) = run(&["run", &basic], None);

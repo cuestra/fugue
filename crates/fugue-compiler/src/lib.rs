@@ -7,6 +7,7 @@
 
 pub mod ast;
 pub mod compiler;
+pub mod formatter;
 pub mod lexer;
 pub mod parser;
 pub mod source;
@@ -15,6 +16,7 @@ pub use compiler::{
     CompileDiagnostic, CompileOutput, CompiledAsset, CompiledModule, PackageRegistry,
     ScheduledInput, compile, compile_file, compile_file_with_packages, compile_with_packages,
 };
+pub use formatter::format_source;
 pub use lexer::{Token, TokenKind, lex};
 pub use parser::{ParseError, ParseOutput, parse, parse_with_recovery};
 pub use source::{Location, SourceMap, Span};

@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use fugue_compiler::{
     CompileDiagnostic, CompileOutput, PackageRegistry, SourceMap, compile_file_with_packages,
+    format_source,
 };
 use fugue_io::{OscArg, OscMessage, OscSender, SacnLevel, SacnSender};
 use fugue_ir::{Duration, Endpoint, Graph, Severity, TypeSchema, Value, element_schema};
@@ -53,6 +54,7 @@ fn main() -> ExitCode {
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let command = &args[0];
     let mut deny_warnings = false;
+    let mut check = false;
     let mut json = false;
     let mut path = None;
     let mut registry_name = None;
@@ -71,6 +73,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         let arg = &args[index];
         match arg.as_str() {
             "--deny-warnings" => deny_warnings = true,
+            "--check" => check = true,
             "--json" => json = true,
             "--registry" => {
                 index += 1;
@@ -175,7 +178,13 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         index += 1;
     }
     let path = path.ok_or_else(|| format!("{command} needs a source file"))?;
+    if check && command != "fmt" {
+        return Err("`--check` is only valid with `fmt`".to_owned());
+    }
     let source = read_source(&path)?;
+    if command == "fmt" {
+        return format_command(&path, &source, check);
+    }
     let file = if path == "-" {
         "<stdin>".to_owned()
     } else {
@@ -412,6 +421,49 @@ fn load_package_root(root: &Path, packages: &mut PackageRegistry) -> Result<(), 
         load_package_dir(&directory, None, packages)?;
     }
     Ok(())
+}
+
+fn format_command(path: &str, source: &str, check: bool) -> Result<ExitCode, String> {
+    let formatted = match format_source(source) {
+        Ok(formatted) => formatted,
+        Err(error) => {
+            let file = if path == "-" { "<stdin>" } else { path };
+            let source_map = SourceMap::new(file, source);
+            render_diagnostic(
+                &source_map,
+                &CompileDiagnostic {
+                    severity: Severity::Error,
+                    code: error.code,
+                    message: error.message,
+                    span: Some(error.span),
+                },
+            );
+            return Ok(ExitCode::from(1));
+        }
+    };
+    if path == "-" {
+        if check {
+            if formatted == source {
+                return Ok(ExitCode::SUCCESS);
+            }
+            println!("<stdin> is not formatted");
+            return Ok(ExitCode::from(1));
+        }
+        print!("{formatted}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    if check {
+        if formatted == source {
+            return Ok(ExitCode::SUCCESS);
+        }
+        println!("{path} is not formatted");
+        return Ok(ExitCode::from(1));
+    }
+    if formatted != source {
+        std::fs::write(path, formatted)
+            .map_err(|error| format!("cannot write `{path}`: {error}"))?;
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn read_source(path: &str) -> Result<String, String> {
@@ -1301,7 +1353,7 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--deny-warnings] [--registry demo]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.",
+        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.",
         env!("CARGO_PKG_VERSION")
     );
 }

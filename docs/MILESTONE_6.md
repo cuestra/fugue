@@ -2,8 +2,8 @@
 
 **Status:** implemented 6.1–6.6, with post-closeout local `fugue run`,
 sequence-scheduling, sACN/OSC effect sinks, direct CPAL audio output, a
-graph-driven single-player audio extension, and a first core module/constructor/
-action/stdlib-time slice. **Target:**
+graph-driven single-player audio extension, a canonical `fugue fmt`, and a
+first core module/constructor/action/stdlib-time slice. **Target:**
 DESIGN.md §18.6 — "Text parser, CLI and diagnostics. Verify textual and Rust
 frontends produce equivalent IR."
 The implemented source subset, CLI commands and deferrals are in `docs/CLI.md`.
@@ -39,7 +39,7 @@ The slice must show:
   bind/observe and the spatial profile in the lowering path; their syntax may
   parse, but they produce `E_UNSUPPORTED_*` diagnostics until the relevant IR
   exists;
-* a live/REPL editor, formatter or language server;
+* a live/REPL editor or language server;
 * distributed deployment commands (`fugue deploy`, remote prepare/arm/start)
   beyond what the milestone-5 host APIs already provide;
 * freezing LANGUAGE_SPEC 0.3 or claiming every open grammar issue is solved.
@@ -339,11 +339,13 @@ stable.
   unit/placement/unsupported diagnostics.
 * `crates/fugue-compiler/tests/equivalence.rs` compares the text and Rust
   graphs and revisions, including a clock and refined edge policy.
-* `crates/fugue-cli/tests/cli.rs` covers check, inspect, build, local run,
+* `crates/fugue-compiler/tests/format.rs` covers canonical formatting,
+  idempotence, malformed-source rejection and graph equivalence.
+* `crates/fugue-cli/tests/cli.rs` covers check, fmt, inspect, build, local run,
   real-time pacing, inputs, virtual-time advance, an 11-second sequence, sACN
   and OSC loopback sinks, JSON summaries, spans, warning policy, payload-bearing
   events, timer events and exit codes.
-* The closeout run is 206 integration tests and 2 doctests, with
+* The closeout run is 210 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 
