@@ -12,7 +12,7 @@ use fugue_sdk::builder::{CORE_VERSION, SOURCE_KIND};
 
 use crate::ast::{
     Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl as AstClock, Connection, DeployStmt,
-    Expr, Item, Literal, Program, TypeExpr, UnaryOp, UnsupportedDecl,
+    Expr, Item, Literal, Program, SequenceDecl, TypeExpr, UnaryOp, UnsupportedDecl,
 };
 use crate::parser::parse_with_recovery;
 use crate::source::{SourceMap, Span};
@@ -45,11 +45,21 @@ impl CompileDiagnostic {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScheduledInput {
+    pub sequence: String,
+    pub at: Duration,
+    pub endpoint: Endpoint,
+    pub value: Value,
+}
+
 #[derive(Clone, Debug)]
 pub struct CompileOutput {
     pub source_map: SourceMap,
     pub graph: Option<Graph>,
     pub diagnostics: Vec<CompileDiagnostic>,
+    /// Deterministic sequence actions lowered to future host input writes.
+    pub schedules: Vec<ScheduledInput>,
 }
 
 impl CompileOutput {
@@ -90,6 +100,7 @@ fn compile_source(
                     error.message,
                     Some(error.span),
                 )],
+                schedules: Vec::new(),
             };
         }
     };
@@ -102,6 +113,7 @@ fn compile_source(
                 .into_iter()
                 .map(|error| CompileDiagnostic::error(error.code, error.message, Some(error.span)))
                 .collect(),
+            schedules: Vec::new(),
         };
     }
     compile_program(name, source_map, &parsed.program, registry)
@@ -116,6 +128,7 @@ fn compile_program(
     let mut lowerer = Lowerer::new(name, registry);
     lowerer.lower_program(program);
     let mut diagnostics = lowerer.diagnostics;
+    let schedules = lowerer.schedules;
     let graph = if diagnostics
         .iter()
         .any(|diagnostic| diagnostic.severity == Severity::Error)
@@ -147,6 +160,7 @@ fn compile_program(
         source_map,
         graph,
         diagnostics,
+        schedules,
     }
 }
 
@@ -169,6 +183,7 @@ struct Lowerer<'r> {
     nodes: BTreeSet<String>,
     clocks: BTreeSet<ClockId>,
     diagnostics: Vec<CompileDiagnostic>,
+    schedules: Vec<ScheduledInput>,
     next_edge: u64,
     next_generated: u64,
 }
@@ -182,6 +197,7 @@ impl<'r> Lowerer<'r> {
             nodes: BTreeSet::new(),
             clocks: BTreeSet::new(),
             diagnostics: Vec::new(),
+            schedules: Vec::new(),
             next_edge: 1,
             next_generated: 1,
         }
@@ -225,7 +241,15 @@ impl<'r> Lowerer<'r> {
                     }
                 }
                 Item::Asset(asset) => self.unsupported_asset(asset),
+                Item::Sequence(_) => {}
                 Item::Unsupported(unsupported) => self.unsupported_decl(unsupported),
+            }
+        }
+        // Sequences are resolved after the graph exists, so an `at` clause may
+        // refer to an input declared later in the file.
+        for item in &program.items {
+            if let Item::Sequence(sequence) = item {
+                self.lower_sequence(sequence);
             }
         }
     }
@@ -300,6 +324,126 @@ impl<'r> Lowerer<'r> {
             kind,
             period,
             domain,
+        });
+    }
+
+    fn lower_sequence(&mut self, sequence: &SequenceDecl) {
+        for clause in &sequence.clauses {
+            let Some(at) = self.duration_argument(&clause.offset, clause.span) else {
+                continue;
+            };
+            for action in &clause.actions {
+                self.lower_sequence_action(&sequence.name, at, action);
+            }
+        }
+    }
+
+    fn lower_sequence_action(
+        &mut self,
+        sequence: &str,
+        at: Duration,
+        action: &crate::ast::SequenceAction,
+    ) {
+        let Expr::Call { callee, args, span } = &action.expr else {
+            self.error(
+                "E_SEQUENCE_ACTION",
+                "v1 sequence actions must be calls",
+                action.span,
+            );
+            return;
+        };
+        let Expr::Path { segments, .. } = callee.as_ref() else {
+            self.error(
+                "E_SEQUENCE_ACTION",
+                "the sequence action target must be a path",
+                callee.span(),
+            );
+            return;
+        };
+        if segments.len() < 2 || segments.last().map(String::as_str) != Some("emit") {
+            self.error(
+                "E_UNSUPPORTED_SEQUENCE_ACTION",
+                "v1 sequence actions support `<input>.emit(value)` only",
+                callee.span(),
+            );
+            return;
+        }
+        let target = segments[..segments.len() - 1].join(".");
+        let Some(endpoint) = self
+            .graph
+            .inputs
+            .iter()
+            .find(|endpoint| endpoint.to_string() == target || endpoint.operator.as_str() == target)
+            .cloned()
+        else {
+            self.error(
+                "E_SEQUENCE_TARGET",
+                format!("sequence action target `{target}` is not a declared input"),
+                *span,
+            );
+            return;
+        };
+        if args.len() != 1 {
+            self.error(
+                "E_SEQUENCE_ACTION",
+                "`emit` takes exactly one value argument",
+                *span,
+            );
+            return;
+        }
+        let arg = &args[0];
+        if arg.name.as_deref().is_some_and(|name| name != "value") {
+            self.error(
+                "E_SEQUENCE_ACTION",
+                "`emit` accepts only the named argument `value`",
+                arg.span,
+            );
+            return;
+        }
+        let Some((literal, value_span)) = constant_literal(&arg.value) else {
+            self.error(
+                "E_UNSUPPORTED_SEQUENCE_VALUE",
+                "sequence values must be constants in v1",
+                arg.span,
+            );
+            return;
+        };
+        let Some(value) = self.literal_value(&literal, value_span) else {
+            return;
+        };
+        let schema = self.graph.port(&endpoint).map(|port| port.schema.clone());
+        let Some(schema) = schema else {
+            self.error(
+                "E_SEQUENCE_TARGET",
+                format!("input `{endpoint}` has no schema"),
+                *span,
+            );
+            return;
+        };
+        let Some(element) = schema_element(&schema) else {
+            self.error(
+                "E_SEQUENCE_TARGET",
+                format!("input `{endpoint}` is not a Signal<T>"),
+                *span,
+            );
+            return;
+        };
+        if !element.is_compatible_with(&value.schema()) {
+            self.error(
+                "E_TYPE_MISMATCH",
+                format!(
+                    "sequence value is {} but input expects {element}",
+                    value.schema()
+                ),
+                value_span,
+            );
+            return;
+        }
+        self.schedules.push(ScheduledInput {
+            sequence: sequence.to_owned(),
+            at,
+            endpoint,
+            value,
         });
     }
 

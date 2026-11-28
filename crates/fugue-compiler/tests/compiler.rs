@@ -74,6 +74,25 @@ fn type_units_and_unsupported_constructs_are_diagnosed() {
 }
 
 #[test]
+fn sequences_lower_to_scheduled_input_writes() {
+    let source = r#"
+signal rms: Signal<F64> = 0.0;
+sequence look {
+    at 0s { rms.emit(0.05); }
+    at 2s { rms.emit(0.30); }
+    at 11s { rms.emit(value: 0.15); }
+}
+"#;
+    let output = compile("sequence", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    assert_eq!(output.schedules.len(), 3);
+    assert_eq!(output.schedules[0].at, fugue_ir::Duration::from_secs(0));
+    assert_eq!(output.schedules[1].at, fugue_ir::Duration::from_secs(2));
+    assert_eq!(output.schedules[2].at, fugue_ir::Duration::from_secs(11));
+    assert_eq!(output.schedules[2].value, fugue_ir::Value::F64(0.15));
+}
+
+#[test]
 fn multiple_top_level_parse_errors_are_reported_without_a_graph() {
     let output = compile("fixture", "let x = ;\nlet y = ;\n", &registry());
     assert!(output.graph.is_none());

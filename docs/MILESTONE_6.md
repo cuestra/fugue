@@ -1,8 +1,8 @@
 # Milestone 6 — Text frontend, CLI and diagnostics
 
-**Status:** implemented 6.1–6.6, with a post-closeout local `fugue run`
-extension. **Target:** DESIGN.md §18.6 — "Text parser, CLI and diagnostics.
-Verify textual and Rust frontends produce equivalent IR."
+**Status:** implemented 6.1–6.6, with post-closeout local `fugue run` and
+sequence-scheduling extensions. **Target:** DESIGN.md §18.6 — "Text parser, CLI
+and diagnostics. Verify textual and Rust frontends produce equivalent IR."
 The implemented source subset, CLI commands and deferrals are in `docs/CLI.md`.
 **Decisions taken:** a hand-written span-preserving lexer and recursive-descent
 parser in a new `fugue-compiler` crate; a separate resolver/elaborator that lowers
@@ -29,9 +29,10 @@ The slice must show:
 * loading native operator modules from shared libraries or network artifacts;
   the CLI uses a built-in registry and the compiler API accepts a `Registry`;
 * full unit/dimension algebra beyond `Duration`/time in the v1 lowering;
-* assets, media operators, events, handlers, sequences, scenes, bind/observe and
-  the spatial profile in the lowering path; their syntax may parse, but they
-  produce `E_UNSUPPORTED_*` diagnostics until the relevant IR exists;
+* assets, media operators, events, handlers, most sequence actions, scenes,
+  bind/observe and the spatial profile in the lowering path; their syntax may
+  parse, but they produce `E_UNSUPPORTED_*` diagnostics until the relevant IR
+  exists;
 * a live/REPL editor, formatter or language server;
 * distributed deployment commands (`fugue deploy`, remote prepare/arm/start)
   beyond what the milestone-5 host APIs already provide;
@@ -73,7 +74,7 @@ source
   → name/type/unit resolution
   → graph lowering
   → existing IR validation
-  → CompileOutput { graph, diagnostics, assets? }
+  → CompileOutput { graph, diagnostics, schedules }
 ```
 
 ### 3.1 Lexer and source map
@@ -163,6 +164,9 @@ same descriptor ports and execution classes as the Rust builder:
   queue policy remains at its default because text edge properties for queues
   are not in the v1 grammar;
 * `deploy { place ... }` is equivalent to the builder's placement APIs;
+* a sequence clause's `<input>.emit(literal)` action becomes a deterministic
+  future host write in `CompileOutput.schedules`; `fugue run` advances to the
+  last cue unless `--advance` is given;
 * the v1 text form has no export declaration, so it does not infer `Graph.exports`;
   a connection target must name an existing `instance.port` input. Explicit
   output/capture declarations and export inference remain deferred.
@@ -186,7 +190,8 @@ The first lowering target is the control graph that the current IR can express:
 | calls, member calls, pipelines | resolved and lowered |
 | connections / `deploy { place; edge }` | lowered |
 | `asset` | parsed; lowering/asset IR deferred |
-| `handler`, `sequence` | parsed; lowering deferred |
+| `sequence` with `<input>.emit(literal)` | lowered to scheduled host input writes |
+| other sequence actions, `handler` | parsed; lowering deferred |
 | `deploy { bind; observe; }` | parsed; spatial lowering deferred |
 | `scene` / spatial objects | parsed; lowering deferred |
 | units other than time | parsed; `E_UNSUPPORTED_UNIT` |
@@ -292,6 +297,7 @@ Each step is independently testable.
 | 6.5 CLI | `check`, `inspect`, `build`, stable exit codes and diagnostic rendering | CLI integration tests on valid/invalid fixtures | done |
 | 6.6 Docs and closeout | `docs/CLI.md`, parser subset, README/MILESTONE_6 status | Reader can reproduce checks and knows every deferral | done |
 | 6.7 Local run (post-closeout) | `fugue run`, input writes, virtual-time advance, output/effect report | `fugue run` examples pass; inputs and effects are covered by CLI tests | done |
+| 6.8 Sequence scheduling (post-closeout) | `sequence` `at` clauses with `<input>.emit(literal)`, automatic run-to-final-cue | 11-second sequence lowers and runs in virtual time | done |
 
 6.1–6.3 are the critical path. 6.5 can start once the `CompileOutput` API is
 stable.
@@ -317,9 +323,9 @@ stable.
 * `crates/fugue-compiler/tests/equivalence.rs` compares the text and Rust
   graphs and revisions, including a clock and refined edge policy.
 * `crates/fugue-cli/tests/cli.rs` covers check, inspect, build, local run,
-  inputs, virtual-time advance, JSON summaries, spans, warning policy and exit
-  codes.
-* The closeout run is 175 integration tests and 2 doctests, with
+  inputs, virtual-time advance, an 11-second sequence, JSON summaries, spans,
+  warning policy and exit codes.
+* The closeout run is 177 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 
@@ -328,8 +334,8 @@ stable.
 * Native module discovery/loading and module package formats.
 * Full unit/dimension algebra and dimensioned wire schemas; v1 supports
   dimensionless scalars and `Duration`/time only.
-* Assets, media operators, events, handlers, sequences and scheduled commands
-  in textual lowering.
+* Assets, media operators, events and handlers in textual lowering; sequence
+  actions beyond deterministic input writes remain deferred.
 * Scene/spatial declarations, bind/observe and GDTF/MVR (milestone 7).
 * `fugue deploy` and a live REPL/editor.
 * Canonical artifact serialization; `fugue build --json` emits a deterministic

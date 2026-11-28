@@ -1,0 +1,34 @@
+// A virtual-time sequence lasting 11 seconds.
+//
+// The sequence schedules host input writes. `fugue run` auto-advances to the
+// final cue, so this executes entirely in the local executor without sleeping
+// or touching audio/lighting hardware. The sACN effects are printed.
+//
+// The asset/player/media path is not lowered by the v1 text frontend yet; this
+// is the control-graph sequence profile.
+
+node audio;
+node control;
+node lighting;
+
+@audio signal rms: Signal<F64> = 0.0;
+@control let level = demo.clamp(rms);
+@lighting let fixture = demo.sacn(level);
+
+sequence look {
+    at 0s  { rms.emit(0.05); }
+    at 2s  { rms.emit(0.30); }
+    at 6s  { rms.emit(0.70); }
+    at 11s { rms.emit(0.15); }
+}
+
+deploy {
+    edge level.x <- rms {
+        consistency: consistent;
+        timeout: 500ms;
+    }
+    edge fixture.level <- level {
+        consistency: consistent;
+        timeout: 500ms;
+    }
+}

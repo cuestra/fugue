@@ -92,7 +92,7 @@ code at all; operators are resolved by `(kind, version)` at deployment.
 ## Try it
 
 ```sh
-cargo test          # 175 integration tests and 2 doctests: conformance, validation,
+cargo test          # 177 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
                     # scenario replay, audio contracts, assets, decoding, DSP,
@@ -103,6 +103,7 @@ cargo run -q -p fugue-cli --bin fugue -- check examples/basic-level.fugue
 cargo run -q -p fugue-cli --bin fugue -- inspect examples/clocked-edge.fugue
 cargo run -q -p fugue-cli --bin fugue -- build examples/two-node-latest.fugue --json
 cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue
+cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
 ```
 
 `examples/audio-lighting.fugue` mirrors the milestone-4 control graph: an audio
@@ -191,7 +192,9 @@ prepared/armed readiness, video, production devices, the remaining OSC subset,
 and sACN multicast/sync/discovery.
 
 `docs/CLI.md` §7 lists the frontend deferrals: native module loading, full unit
-algebra, assets/events/handlers/sequences in lowering, spatial bind/observe,
-exports and textual delayed edges, `fugue deploy`, canonical graph
-serialization, complete parser recovery and production packaging.
+algebra, assets/events/handlers in lowering, non-input sequence actions,
+spatial bind/observe, exports and textual delayed edges, `fugue deploy`,
+canonical graph serialization, complete parser recovery and production
+packaging. Sequence lowering is limited to deterministic
+`<input>.emit(literal)` scheduled writes.
 

@@ -136,6 +136,24 @@ fn run_json_includes_outputs_and_effects() {
 }
 
 #[test]
+fn run_sequence_auto_advances_past_ten_seconds() {
+    let path = example_path("sequence-look.fugue");
+    let (code, stdout, stderr) = run(&["run", &path], None);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("schedules: 4"), "{stdout}");
+    assert!(stdout.contains("commits: 5"), "{stdout}");
+    assert!(
+        stdout.contains("last tag: epoch0@11000000000ns.0"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("level.out = 0.15"), "{stdout}");
+    assert!(
+        stdout.contains("epoch0@11000000000ns.0 universe=1 channel=1 level=38"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn run_rejects_unknown_inputs_and_bad_values() {
     let path = example_path("basic-level.fugue");
     let (code, _stdout, stderr) = run(&["run", &path, "--input", "missing=1"], None);

@@ -1,10 +1,10 @@
 # Fugue text frontend and CLI
 
 This document records the implemented milestone-6 profile and the local
-`fugue run` extension: how source is compiled, which language subset the v1
-lowering accepts, what the `fugue` binary does, and what remains deliberately
-absent. The plan and acceptance
-mapping are in `docs/MILESTONE_6.md`.
+`fugue run`/sequence extensions: how source is compiled, which language subset
+the v1 lowering accepts, what the `fugue` binary does, and what remains
+deliberately absent. The plan and acceptance mapping are in
+`docs/MILESTONE_6.md`.
 
 ## 1. Pipeline
 
@@ -15,7 +15,7 @@ source
   -> resolver and type/unit checks
   -> v1 graph lowering
   -> fugue_ir::validate
-  -> CompileOutput { source_map, graph, diagnostics }
+  -> CompileOutput { source_map, graph, diagnostics, schedules }
 ```
 
 `fugue-compiler` depends on `fugue-ir` and `fugue-sdk`; it does not depend on
@@ -98,13 +98,16 @@ deferred.
 ### `run`
 
 Builds the graph and executes it locally in the virtual-time executor. It starts
-the graph, applies any `--input` writes, optionally advances virtual time, then
-prints the latest value of every output port and every queued effect.
+the graph, applies any `--input` writes, schedules sequence actions, advances
+virtual time, then prints the latest value of every output port and every queued
+effect. If a sequence is present and `--advance` is omitted, `run` advances to
+the final sequence cue.
 
 ```sh
 fugue run examples/audio-lighting.fugue
 fugue run examples/audio-lighting.fugue --input rms=0.6 --advance 100ms
 fugue run examples/basic-level.fugue --input level=2 --json
+fugue run examples/sequence-look.fugue     # 11s virtual-time sequence
 ```
 
 Behavior:
@@ -116,6 +119,8 @@ Behavior:
   `Duration`, `Unit`);
 * `--advance` moves deterministic virtual time and fires clock ticks; it never
   sleeps or waits on a wall clock;
+* when a sequence has future cues and no `--advance` is given, `run` advances to
+  the final cue automatically; an explicit shorter `--advance` stops earlier;
 * all output ports are observed so a graph without explicit exports still
   shows useful values, including host inputs;
 * effects are printed, not transmitted to sACN/OSC/audio devices. `run` is a
@@ -171,7 +176,8 @@ faithfully.
 | `deploy { edge ... fallback ... }` | parsed, warning, not lowered |
 | `asset` | parsed; `E_UNSUPPORTED_ASSET` |
 | `event` | parsed; `E_UNSUPPORTED_EVENT` |
-| `on`, `sequence`, `scene` | parsed as unsupported declarations; `E_UNSUPPORTED_LOWERING` |
+| `sequence` with `<input>.emit(literal)` actions | lowered as scheduled host input writes; `fugue run` executes them in virtual time |
+| other sequence actions, `on`, `scene` | parsed as unsupported declarations; `E_UNSUPPORTED_*` |
 | `deploy { bind; observe; }` | `E_UNSUPPORTED_DEPLOY` |
 | units other than `ms`/`s` | `E_UNSUPPORTED_UNIT` |
 | `output(...)`, capture and export | not lowered; exports remain empty in v1 |
@@ -238,8 +244,9 @@ span, warnings with and without `--deny-warnings`, and usage errors.
   accepts a `Registry` and the CLI exposes only the built-in `demo` registry.
 * Full unit/dimension algebra; only `Duration`/time literals in `ms`/`s` are
   lowered. `dB`, `m`, `deg` and other dimensioned literals are rejected.
-* Assets, media operators, events, handlers, sequences and scheduled commands
-  in the lowering path.
+* Assets, media operators, events and handlers in the lowering path; sequence
+  actions beyond deterministic `<input>.emit(literal)` writes (player commands,
+  fades, cancellation) remain deferred.
 * Scene/spatial declarations, bind/observe, GDTF/MVR (milestone 7).
 * Explicit output/capture bindings, export inference and textual delayed edges.
 * `fugue deploy` and a live REPL/editor/formatter/language server.

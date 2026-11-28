@@ -1148,6 +1148,17 @@ impl Executor {
         value: T,
         at: Duration,
     ) -> Result<(), ExecError> {
+        self.schedule_input_value(endpoint, value.to_value(), at)
+    }
+
+    /// Runtime-typed form of [`Executor::schedule_input`], for hosts that
+    /// already hold a [`Value`] (for example a textual sequence scheduler).
+    pub fn schedule_input_value(
+        &mut self,
+        endpoint: &Endpoint,
+        value: Value,
+        at: Duration,
+    ) -> Result<(), ExecError> {
         if !self.started {
             return Err(ExecError::NotStarted);
         }
@@ -1159,7 +1170,7 @@ impl Executor {
                 now_ns: now,
             });
         }
-        let (slot, value) = self.prepare_input(endpoint, value.to_value())?;
+        let (slot, value) = self.prepare_input(endpoint, value)?;
         self.host_sequence += 1;
         self.pending_inputs.push((
             at.as_nanos(),

@@ -15,6 +15,7 @@ pub enum Item {
     Node(NodeDecl),
     Binding(Binding),
     Connection(Connection),
+    Sequence(SequenceDecl),
     Unsupported(UnsupportedDecl),
     Deploy(Vec<DeployStmt>),
 }
@@ -69,6 +70,26 @@ pub struct Connection {
     pub placement: Option<String>,
     pub target: Expr,
     pub source: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SequenceDecl {
+    pub name: String,
+    pub clauses: Vec<SequenceClause>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SequenceClause {
+    pub offset: Expr,
+    pub actions: Vec<SequenceAction>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SequenceAction {
+    pub expr: Expr,
     pub span: Span,
 }
 

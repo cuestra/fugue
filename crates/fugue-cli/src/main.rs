@@ -229,6 +229,7 @@ fn print_inspect(output: &CompileOutput) {
     }
     println!("edges: {}", graph.edges.len());
     println!("inputs: {}", graph.inputs.len());
+    println!("schedules: {}", output.schedules.len());
     println!("exports: {}", graph.exports.len());
     match revision(output) {
         Some(revision) => println!("revision: {revision}"),
@@ -315,9 +316,27 @@ fn run_graph(
         }
     }
 
-    if let Some(advance) = advance {
-        let delta =
-            parse_duration(advance).ok_or_else(|| format!("invalid --advance `{advance}`"))?;
+    for schedule in &output.schedules {
+        if let Err(error) =
+            exec.schedule_input_value(&schedule.endpoint, schedule.value.clone(), schedule.at)
+        {
+            eprintln!(
+                "fugue run: cannot schedule sequence `{}` at {}: {error}",
+                schedule.sequence, schedule.at
+            );
+            render_runtime_diagnostics(&exec);
+            return Ok(ExitCode::from(1));
+        }
+    }
+
+    let sequence_end = output.schedules.iter().map(|schedule| schedule.at).max();
+    let advance = match advance {
+        Some(advance) => {
+            Some(parse_duration(advance).ok_or_else(|| format!("invalid --advance `{advance}`"))?)
+        }
+        None => sequence_end,
+    };
+    if let Some(delta) = advance {
         if let Err(error) = exec.advance_by(delta) {
             eprintln!("fugue run: cannot advance virtual time: {error}");
             render_runtime_diagnostics(&exec);
@@ -330,9 +349,9 @@ fn run_graph(
         .iter()
         .any(|diagnostic| diagnostic.severity == Severity::Error);
     if json && !failed {
-        print_run_json(graph, &exec);
+        print_run_json(graph, &exec, output.schedules.len());
     } else {
-        print_run(graph, &exec);
+        print_run(graph, &exec, output.schedules.len());
         render_runtime_diagnostics(&exec);
     }
     Ok(if failed {
@@ -438,9 +457,10 @@ fn format_runtime_diagnostic(diagnostic: &RuntimeDiagnostic) -> String {
     diagnostic.to_string()
 }
 
-fn print_run(graph: &Graph, exec: &Executor) {
+fn print_run(graph: &Graph, exec: &Executor, schedules: usize) {
     println!("graph: {}", graph.name);
     println!("commits: {}", exec.commits().len());
+    println!("schedules: {schedules}");
     if let Some(tag) = exec.commits().last() {
         println!("last tag: {tag}");
     }
@@ -478,7 +498,7 @@ fn format_effect(effect: &EffectRecord) -> String {
     )
 }
 
-fn print_run_json(graph: &Graph, exec: &Executor) {
+fn print_run_json(graph: &Graph, exec: &Executor, schedules: usize) {
     let outputs = graph
         .operators
         .iter()
@@ -512,9 +532,10 @@ fn print_run_json(graph: &Graph, exec: &Executor) {
         .map(|tag| json_string(&tag.to_string()))
         .unwrap_or_else(|| "null".to_owned());
     println!(
-        "{{\"graph\":{},\"commits\":{},\"last_tag\":{},\"outputs\":[{}],\"effects\":[{}],\"diagnostics\":[{}]}}",
+        "{{\"graph\":{},\"commits\":{},\"schedules\":{},\"last_tag\":{},\"outputs\":[{}],\"effects\":[{}],\"diagnostics\":[{}]}}",
         json_string(&graph.name),
         exec.commits().len(),
+        schedules,
         last_tag,
         outputs,
         effects,
