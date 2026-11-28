@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
+#[cfg(not(feature = "cpal-backend"))]
 use fugue_media::{AudioBuffer, AudioFormat, encode_wav};
 
 fn example_path(name: &str) -> String {
@@ -167,6 +168,18 @@ fn run_json_includes_outputs_and_effects() {
     assert!(stdout.contains("\"endpoint\":\"level.out\""), "{stdout}");
     assert!(stdout.contains("\"label\":\"sacn\""), "{stdout}");
     assert!(stdout.contains("\"diagnostics\":[]"), "{stdout}");
+}
+
+#[test]
+fn audio_player_example_sequence_controls_gain_and_play() {
+    let path = example_path("audio-player.fugue");
+    let (code, stdout, stderr) = run(&["run", &path, "--virtual"], None);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("audio: players=1"), "{stdout}");
+    assert!(stdout.contains("source_frames=96000"), "{stdout}");
+    assert!(stdout.contains("commits: 4"), "{stdout}");
+    assert!(stdout.contains("gain=0.2"), "{stdout}");
+    assert!(stdout.contains("play=false"), "{stdout}");
 }
 
 #[test]

@@ -1,12 +1,24 @@
 # Graph-driven audio plan
 
-**Status:** plan, not implemented. **Target:** make a text/Rust graph own an
-audio asset, a player and its control inputs, then run it through the local
-`fugue run` host and CPAL output.
+**Status:** implemented A.1–A.6 (one effect-driven player); A.7 canonical
+assets remains deferred. **Target:** make a text/Rust graph own an audio asset,
+a player and its control inputs, then run it through the local `fugue run` host
+and CPAL output.
 
 This is a post-milestone-6 extension. It does not change the control executor's
 rule that audio samples are outside the control graph and outside the real-time
 callback's control path.
+
+The implemented local profile is:
+
+* `asset name: Audio = ...` → `CompileOutput.assets`;
+* `audio.player(asset: name)` → one no-output effect operator with `gain` and
+  `play` inputs;
+* `AudioEngine` in `fugue-media` → `AssetStore` verification, decode,
+  prepare/arm and optional CPAL output;
+* `fugue run --asset-root` → asset resolution, preparation, effect routing,
+  duration extension and shutdown summary;
+* `examples/audio-player.fugue` → asset, graph gain/play and sequence control.
 
 ## 1. Goal
 
@@ -253,16 +265,16 @@ Each step is independently testable.
 
 | Step | Deliverable | Exit test |
 |---|---|---|
-| A.1 Assets in compiler output | `CompiledAsset`, duplicate/type diagnostics, relative-path capture | Asset declarations lower; unknown/duplicate assets diagnose without a graph |
-| A.2 `audio.player` descriptor and effects | Built-in effect operator, asset argument, `audio.player` payload | Text/Rust graph contains the effect node; offline effect capture sees asset/gain/play |
-| A.3 Audio engine and CPAL sink | Asset load/decode/prepare/arm, player start/gain/play, optional CPAL stream | Fake sink tests cover lifecycle; feature build opens a default device manually |
-| A.4 `fugue run` wiring | `--asset-root`, audio sink selection, real-time lifecycle, JSON suppression of human audio output | An asset graph runs in virtual fake mode; a feature build reports CPAL stats |
-| A.5 Sequence/control integration | Gain/play writes from inputs and sequences; shutdown and audio duration policy | Sequence changes audible state in fake sink; run ends cleanly |
-| A.6 Example and docs | `examples/audio-player.fugue`, docs section, feature/build instructions | Reader can reproduce with their own WAV |
-| A.7 Canonical assets | Move asset declarations/IDs into `Graph` and deployment revision | Graph equality and plan revision include asset identity |
+| A.1 Assets in compiler output | `CompiledAsset`, duplicate/type diagnostics, relative-path capture | done — asset declarations lower; duplicate/unsupported kinds diagnose |
+| A.2 `audio.player` descriptor and effects | Built-in effect operator, asset argument, `audio.player` payload | done — graph emits asset/gain/play intent |
+| A.3 Audio engine and CPAL sink | Asset load/decode/prepare/arm, player start/gain/play, optional CPAL stream | done — no-device tests and manual CPAL run pass |
+| A.4 `fugue run` wiring | `--asset-root`, audio sink selection, real-time lifecycle, JSON suppression of human audio output | done — asset graph runs in virtual/fake mode; CPAL reports stats |
+| A.5 Sequence/control integration | Gain/play writes from inputs and sequences; shutdown and audio duration policy | done — sequence changes gain/play; run ends cleanly |
+| A.6 Example and docs | `examples/audio-player.fugue`, docs section, feature/build instructions | done — example and feature instructions are present |
+| A.7 Canonical assets | Move asset declarations/IDs into `Graph` and deployment revision | deferred |
 
-A.1–A.5 form the first vertical slice. A.7 should follow only after the local
-audio path is stable.
+A.1–A.6 form the first vertical slice and are implemented. A.7 should follow
+only after the local audio path is stable.
 
 ## 7. Acceptance tests
 

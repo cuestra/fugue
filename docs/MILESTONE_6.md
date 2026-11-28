@@ -1,12 +1,12 @@
 # Milestone 6 — Text frontend, CLI and diagnostics
 
 **Status:** implemented 6.1–6.6, with post-closeout local `fugue run`,
-sequence-scheduling, sACN/OSC effect sinks and direct CPAL audio output
-extensions. **Target:**
+sequence-scheduling, sACN/OSC effect sinks, direct CPAL audio output and a
+graph-driven single-player audio extension. **Target:**
 DESIGN.md §18.6 — "Text parser, CLI and diagnostics. Verify textual and Rust
 frontends produce equivalent IR."
 The implemented source subset, CLI commands and deferrals are in `docs/CLI.md`.
-The planned graph-driven audio extension is in `docs/AUDIO_GRAPH.md`.
+The implemented graph-driven audio A.1–A.6 profile is in `docs/AUDIO_GRAPH.md`.
 **Decisions taken:** a hand-written span-preserving lexer and recursive-descent
 parser in a new `fugue-compiler` crate; a separate resolver/elaborator that lowers
 a documented v1 subset into the existing canonical IR; a new `fugue-cli` crate
@@ -32,10 +32,10 @@ The slice must show:
 * loading native operator modules from shared libraries or network artifacts;
   the CLI uses a built-in registry and the compiler API accepts a `Registry`;
 * full unit/dimension algebra beyond `Duration`/time in the v1 lowering;
-* assets, media operators, events, handlers, most sequence actions, scenes,
-  bind/observe and the spatial profile in the lowering path; their syntax may
-  parse, but they produce `E_UNSUPPORTED_*` diagnostics until the relevant IR
-  exists;
+* assets beyond the Audio/player subset, video/media operators, events,
+  handlers, most sequence actions, scenes, bind/observe and the spatial profile
+  in the lowering path; their syntax may parse, but they produce
+  `E_UNSUPPORTED_*` diagnostics until the relevant IR exists;
 * a live/REPL editor, formatter or language server;
 * distributed deployment commands (`fugue deploy`, remote prepare/arm/start)
   beyond what the milestone-5 host APIs already provide;
@@ -192,7 +192,8 @@ The first lowering target is the control graph that the current IR can express:
 | `event` | parsed; lowering deferred |
 | calls, member calls, pipelines | resolved and lowered |
 | connections / `deploy { place; edge }` | lowered |
-| `asset` | parsed; lowering/asset IR deferred |
+| `asset name: Audio = ...` | lowered into `CompileOutput.assets`; other kinds unsupported |
+| `audio.player(asset: NAME)` | lowered as one effect-driven player with gain/play inputs |
 | `sequence` with `<input>.emit(literal)` | lowered to scheduled host input writes |
 | other sequence actions, `handler` | parsed; lowering deferred |
 | `deploy { bind; observe; }` | parsed; spatial lowering deferred |
@@ -252,8 +253,9 @@ The `fugue` binary is a thin host around `fugue-compiler`:
   [--sacn HOST:PORT] [--osc HOST:PORT] [--json]` — prepare the graph in the local
   executor, seed inputs, schedule sequences, run in real time (or `--virtual`),
   and print output values/effects. `--sacn` and `--osc` transmit effect records
-  to configured UDP sinks; `--audio` plays a file on the default CPAL output in a
-  `cpal-backend` build. Placement is not enforced in this single-executor probe.
+  to configured UDP sinks; graph `audio.player` nodes verify assets and drive a
+  CPAL output in a `cpal-backend` build. `--audio` is a sidecar fallback. Placement
+  is not enforced in this single-executor probe.
 * `fugue --version` / `fugue help`.
 
 The CLI accepts `--registry demo` (or an equivalent built-in registry flag) for
@@ -305,6 +307,7 @@ Each step is independently testable.
 | 6.8 Sequence scheduling (post-closeout) | `sequence` `at` clauses with `<input>.emit(literal)`, automatic run-to-final-cue | 11-second sequence lowers and runs in virtual time | done |
 | 6.9 Hardware effect sinks (post-closeout) | `--sacn` and `--osc` sinks, effect routing and loopback tests | sACN/OSC packets arrive at local receivers | done |
 | 6.10 CPAL audio output (post-closeout) | `--audio` file playback on the default CPAL device, gain, duration extension | feature-gated build; manual CPAL run produces callbacks and source position | done |
+| 6.11 Graph-driven audio A.1–A.5 | assets, `audio.player`, audio engine, run wiring, sequence control | `examples/audio-player.fugue` runs with asset/gain/play; no-device tests pass | done |
 
 6.1–6.3 are the critical path. 6.5 can start once the `CompileOutput` API is
 stable.
@@ -332,7 +335,7 @@ stable.
 * `crates/fugue-cli/tests/cli.rs` covers check, inspect, build, local run,
   real-time pacing, inputs, virtual-time advance, an 11-second sequence, sACN
   and OSC loopback sinks, JSON summaries, spans, warning policy and exit codes.
-* The closeout run is 181 integration tests and 2 doctests, with
+* The closeout run is 188 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 
@@ -344,7 +347,8 @@ stable.
 * Assets, media operators, events and handlers in textual lowering; sequence
   actions beyond deterministic input writes remain deferred.
 * Scene/spatial declarations, bind/observe and GDTF/MVR (milestone 7).
-* `fugue deploy`, text-graph assets/player routing, and a live REPL/editor.
+* `fugue deploy`, full audio stream/DSP graphs, canonical Graph assets (A.7),
+  and a live REPL/editor.
 * Canonical artifact serialization; `fugue build --json` emits a deterministic
   summary (`name`, revision, counts), not a canonical graph artifact.
 * Complete error recovery for every malformed grammar production and recovery

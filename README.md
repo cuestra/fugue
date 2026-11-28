@@ -47,8 +47,8 @@ two-process coordinated-playback test. `docs/TIMING.md` records the implemented
 timing profile and measured behavior. Milestone 6 adds `fugue-compiler` and
 `fugue-cli`: a hand-written span-preserving lexer/parser, resolver and v1
 lowering to the canonical IR, stable diagnostics with rendered source locations,
-`fugue check`, `inspect`, `build` and local `run`, and textual/Rust
-graph-equivalence tests.
+`fugue check`, `inspect`, `build` and local `run`, graph-driven single-player
+audio, and textual/Rust graph-equivalence tests.
 `docs/CLI.md` records the implemented source subset, CLI behavior and every
 deferral.
 
@@ -75,7 +75,7 @@ docs/MEDIA.md          implemented media profile, reproduction and deferrals
 docs/MILESTONE_5.md    clocks, lifecycle, timing and coordinated-playback plan/status
 docs/MILESTONE_6.md    text frontend, CLI, diagnostics and frontend-equivalence plan/status
 docs/CLI.md            implemented text subset, CLI commands, diagnostics and deferrals
-docs/AUDIO_GRAPH.md    planned graph-driven asset, player and CPAL audio integration
+docs/AUDIO_GRAPH.md    implemented A.1–A.6 graph-driven asset, player and CPAL audio profile
 docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 ```
@@ -93,7 +93,7 @@ code at all; operators are resolved by `(kind, version)` at deployment.
 ## Try it
 
 ```sh
-cargo test          # 181 integration tests and 2 doctests: conformance, validation,
+cargo test          # 188 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
                     # scenario replay, audio contracts, assets, decoding, DSP,
@@ -105,19 +105,22 @@ cargo run -q -p fugue-cli --bin fugue -- inspect examples/clocked-edge.fugue
 cargo run -q -p fugue-cli --bin fugue -- build examples/two-node-latest.fugue --json
 cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
+cargo run -q -p fugue-cli --bin fugue -- run examples/audio-player.fugue --virtual
+cargo run -q -p fugue-cli --features cpal-backend --bin fugue -- run examples/audio-player.fugue
 ```
 
 `fugue run` is real-time by default; add `--virtual` for an instant deterministic
 run. `--sacn HOST:PORT` and `--osc HOST:PORT` transmit recorded effects, and
-`--audio FILE` plays through the default CPAL device in a `--features cpal-backend`
-build.
+`--audio FILE` is a sidecar; graph audio uses the asset-backed `audio.player`
+path and the same `--features cpal-backend` build.
 
 `examples/audio-lighting.fugue` mirrors the milestone-4 control graph: an audio
 RMS source, a clamp on a control node, and an sACN lighting effect on a lighting
 node. `fugue run` executes it in one local executor and prints the output values
 plus the recorded sACN effect. With `--sacn HOST:PORT` or `--osc HOST:PORT` it
-transmits those effects; `--audio FILE` plays a file on the default CPAL output
-in a `cpal-backend` build. It does not enforce placement. See
+transmits those effects. `examples/audio-player.fugue` uses an asset and an
+`audio.player` node with graph-controlled gain/play; the `cpal-backend` build
+plays it on the default device. It does not enforce placement. See
 `examples/README.md` for the full set.
 
 The shortest way to see the shape of the API is
@@ -200,10 +203,9 @@ prepared/armed readiness, video, production devices, the remaining OSC subset,
 and sACN multicast/sync/discovery.
 
 `docs/CLI.md` §7 lists the frontend deferrals: native module loading, full unit
-algebra, assets/player/media operators in textual lowering, non-input sequence
-actions, spatial bind/observe, exports and textual delayed edges,
+algebra, full stream/DSP audio graphs, canonical Graph assets (A.7), non-input
+sequence actions, spatial bind/observe, exports and textual delayed edges,
 `fugue deploy`, canonical graph serialization, complete parser recovery and
 production packaging. Sequence lowering is limited to deterministic
-`<input>.emit(literal)` scheduled writes; `--audio` is direct file playback, not
-graph-to-audio routing.
+`<input>.emit(literal)` scheduled writes; `--audio` remains a sidecar file path.
 

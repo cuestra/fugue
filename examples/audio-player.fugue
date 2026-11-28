@@ -1,0 +1,25 @@
+// Graph-driven audio: asset -> audio.player -> graph-controlled gain/play.
+//
+// With the default build this verifies/decode/prepares the asset and reports
+// the audio lifecycle without opening a device. Build with
+// `--features cpal-backend` to hear it on the default CPAL output.
+//
+// The sequence runs in real time by default (about 3 seconds); add `--virtual`
+// for a fast deterministic run.
+
+asset track: Audio = "assets/tone.wav";
+
+node foh;
+
+@foh signal level: Signal<F64> = 0.6;
+@foh signal playing: Signal<Bool> = true;
+
+@foh let music = audio.player(asset: track);
+@foh music.gain <- level;
+@foh music.play <- playing;
+
+sequence playback {
+    at 0s { playing.emit(true); }
+    at 2s { level.emit(0.2); }
+    at 3s { playing.emit(false); }
+}

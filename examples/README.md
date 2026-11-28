@@ -9,6 +9,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `two-node-latest.fugue` | Explicit placement on two nodes and an explicit latest edge with a deadline. |
 | `audio-lighting.fugue` | The milestone-4 control graph: an audio RMS source, a control clamp, and an sACN lighting effect across audio/control/lighting nodes. |
 | `sequence-look.fugue` | An 11-second sequence of scheduled input writes driving the audio/lighting graph. |
+| `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 
 Run them from the repository root:
 
@@ -32,6 +33,6 @@ graph summary and a deployment-plan revision. `run` executes locally in virtual
 time in one executor, prints output values and recorded effects, and does not
 enforce placement. `sequence-look.fugue` runs to its final 11s cue in real time;
 add `--virtual` to execute it instantly. `--sacn` and `--osc` transmit effects to
-local UDP sinks. `--audio FILE` plays a file through CPAL when built with
-`--features cpal-backend`. Clocked cross-node edges are not part of the current
-distributed profile, so the clock example stays on one node.
+local UDP sinks. `audio-player.fugue` uses the graph-driven audio path; build
+with `--features cpal-backend` to hear it. Clocked cross-node edges are not part
+of the current distributed profile, so the clock example stays on one node.

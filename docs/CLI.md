@@ -1,8 +1,8 @@
 # Fugue text frontend and CLI
 
 This document records the implemented milestone-6 profile and the local
-`fugue run`, sequence and sACN/OSC effect-sink extensions: how source is
-compiled, which language subset the v1 lowering accepts, what the `fugue`
+`fugue run`, sequence, sACN/OSC and graph-driven audio extensions: how source
+is compiled, which language subset the v1 lowering accepts, what the `fugue`
 binary does, and what remains deliberately absent. The plan and acceptance
 mapping are in `docs/MILESTONE_6.md`.
 
@@ -115,7 +115,10 @@ fugue run examples/sequence-look.fugue             # real-time, 11 seconds
 fugue run examples/sequence-look.fugue --virtual   # instant replay
 fugue run examples/audio-lighting.fugue --virtual --sacn 127.0.0.1:5568
 fugue run examples/audio-lighting.fugue --virtual --osc 127.0.0.1:9000
+fugue run examples/audio-player.fugue --virtual
 # Requires a build with --features cpal-backend:
+cargo run -p fugue-cli --features cpal-backend --bin fugue -- \
+  run examples/audio-player.fugue
 cargo run -p fugue-cli --features cpal-backend --bin fugue -- \
   run examples/sequence-look.fugue --audio /path/to/tone.wav --audio-gain 0.8
 ```
@@ -138,8 +141,8 @@ Behavior:
 * `--osc HOST:PORT` sends every effect as an OSC message at
   `/fugue/<operator>/<label>` with alternating key/value arguments;
 * effects are also printed locally. `run` is a local executor probe, not a
-  deployment command; the audio path is a direct file output, not yet a
-  text-graph asset/player integration;
+  deployment command. Graph `audio.player` nodes are the graph-driven path;
+  `--audio FILE` is a sidecar fallback and cannot be combined with them;
 * `--audio FILE` decodes a sidecar file and plays it on the default CPAL output
   when built with `--features cpal-backend`; it requires real-time mode, and the
   file duration extends the default run end when `--advance` is omitted.
@@ -148,8 +151,11 @@ Behavior:
   headers and `pkg-config`; no audio device is opened by CI tests;
 * graph `audio.player` nodes use `--asset-root DIR` (or the source file's
   directory) to resolve relative asset paths. Asset bytes are verified through
-  `AssetStore`; without `cpal-backend` the lifecycle and effect report still
-  run, but no device is opened;
+  `AssetStore`, decoded, prepared and armed before the graph starts; gain/play
+  signals drive the player through `audio.player` effects;
+* without `cpal-backend`, graph audio still verifies/prepares and reports its
+  lifecycle, but no device is opened. With `cpal-backend`, one default output
+  device is opened and the run reports callbacks/underruns;
 * placement is not enforced: every operator runs in one local executor. Use
   `inspect`/`build` for the deployment plan and the distributed host APIs for
   real multi-node execution;
@@ -199,7 +205,8 @@ faithfully.
 | `deploy { place ... }` | equivalent to builder placement APIs |
 | `deploy { edge ... }` | refines an existing connection; `consistency`, `timeout` and `clock` are lowered |
 | `deploy { edge ... fallback ... }` | parsed, warning, not lowered |
-| `asset` | parsed; `E_UNSUPPORTED_ASSET` |
+| `asset name: Audio = ...` | lowered into `CompileOutput.assets`; duplicate names and non-Audio kinds diagnose |
+| `audio.player(asset: NAME)` | lowered as an effect operator; `gain`/`play` inputs and `audio.player` effects |
 | `event` | parsed; `E_UNSUPPORTED_EVENT` |
 | `sequence` with `<input>.emit(literal)` actions | lowered as scheduled host input writes; `fugue run` executes them in virtual time |
 | other sequence actions, `on`, `scene` | parsed as unsupported declarations; `E_UNSUPPORTED_*` |
@@ -269,11 +276,11 @@ span, warnings with and without `--deny-warnings`, and usage errors.
   accepts a `Registry` and the CLI exposes only the built-in `demo` registry.
 * Full unit/dimension algebra; only `Duration`/time literals in `ms`/`s` are
   lowered. `dB`, `m`, `deg` and other dimensioned literals are rejected.
-* Textual assets/player/media operators and graph-to-audio routing; `--audio`
-  is direct file playback only. The planned contract is in
-  `docs/AUDIO_GRAPH.md`. Sequence actions beyond deterministic
-  `<input>.emit(literal)` writes (player commands, fades, cancellation) remain
-  deferred.
+* Full stream/DSP audio graphs, mixing, sample-accurate automation and
+  resampling; the current graph path is one effect-driven player. Canonical
+  assets in `Graph` remain A.7 work in `docs/AUDIO_GRAPH.md`. Sequence actions
+  beyond deterministic `<input>.emit(literal)` writes (player commands, fades,
+  cancellation) remain deferred.
 * Scene/spatial declarations, bind/observe, GDTF/MVR (milestone 7).
 * Explicit output/capture bindings, export inference and textual delayed edges.
 * `fugue deploy` and a live REPL/editor/formatter/language server.
