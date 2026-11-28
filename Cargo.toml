@@ -17,3 +17,4 @@ fugue-media = { path = "crates/fugue-media" }
 fugue-io = { path = "crates/fugue-io" }
 fugue-clock = { path = "crates/fugue-clock" }
 fugue-compiler = { path = "crates/fugue-compiler" }
+fugue-cli = { path = "crates/fugue-cli" }

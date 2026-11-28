@@ -1,0 +1,18 @@
+[package]
+name = "fugue-cli"
+description = "Command-line frontend for Fugue."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "fugue"
+path = "src/main.rs"
+
+[dependencies]
+fugue-compiler = { workspace = true }
+fugue-demo = { path = "../fugue-demo" }
+fugue-dist = { workspace = true }
+fugue-ir = { workspace = true }
+fugue-sdk = { workspace = true }
