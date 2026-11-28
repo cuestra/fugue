@@ -324,25 +324,60 @@ impl Parser {
     }
 
     fn parse_equality(&mut self) -> Result<Expr, ParseError> {
-        self.parse_binary(
-            Self::parse_comparison,
-            &[
-                (TokenKind::EqEq, BinaryOp::Eq),
-                (TokenKind::BangEq, BinaryOp::Ne),
-            ],
-        )
+        let mut expr = self.parse_comparison()?;
+        if let Some(op) = self.take_binary(&[
+            (TokenKind::EqEq, BinaryOp::Eq),
+            (TokenKind::BangEq, BinaryOp::Ne),
+        ]) {
+            let right = self.parse_comparison()?;
+            let span = expr.span().join(right.span());
+            expr = Expr::Binary {
+                op,
+                left: Box::new(expr),
+                right: Box::new(right),
+                span,
+            };
+            if self.at_punct(&TokenKind::EqEq) || self.at_punct(&TokenKind::BangEq) {
+                return Err(self.error_here("equality operators do not chain"));
+            }
+        }
+        Ok(expr)
     }
 
     fn parse_comparison(&mut self) -> Result<Expr, ParseError> {
-        self.parse_binary(
-            Self::parse_additive,
-            &[
-                (TokenKind::Lt, BinaryOp::Lt),
-                (TokenKind::Le, BinaryOp::Le),
-                (TokenKind::Gt, BinaryOp::Gt),
-                (TokenKind::Ge, BinaryOp::Ge),
-            ],
-        )
+        let mut expr = self.parse_additive()?;
+        if let Some(op) = self.take_binary(&[
+            (TokenKind::Lt, BinaryOp::Lt),
+            (TokenKind::Le, BinaryOp::Le),
+            (TokenKind::Gt, BinaryOp::Gt),
+            (TokenKind::Ge, BinaryOp::Ge),
+        ]) {
+            let right = self.parse_additive()?;
+            let span = expr.span().join(right.span());
+            expr = Expr::Binary {
+                op,
+                left: Box::new(expr),
+                right: Box::new(right),
+                span,
+            };
+            if self.at_punct(&TokenKind::Lt)
+                || self.at_punct(&TokenKind::Le)
+                || self.at_punct(&TokenKind::Gt)
+                || self.at_punct(&TokenKind::Ge)
+            {
+                return Err(self.error_here("comparison operators do not chain"));
+            }
+        }
+        Ok(expr)
+    }
+
+    fn take_binary(&mut self, operators: &[(TokenKind, BinaryOp)]) -> Option<BinaryOp> {
+        let op = operators
+            .iter()
+            .find(|(token, _)| self.at_punct(token))
+            .map(|(_, op)| *op)?;
+        self.position += 1;
+        Some(op)
     }
 
     fn parse_additive(&mut self) -> Result<Expr, ParseError> {
