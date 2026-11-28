@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use fugue_ir::{ExecutionClass, ParamMap, PortSchema, TypeSchema, schema::signal_of};
+use fugue_ir::{ExecutionClass, ParamMap, PortSchema, TypeSchema, Value, schema::signal_of};
 
 use crate::traits::{
     ControlOperator, EffectBatch, EvalContext, InputSnapshot, OperatorError, OutputBatch,
@@ -23,6 +23,55 @@ use crate::wire::Wire;
 
 pub type Factory =
     Arc<dyn Fn(&ParamMap) -> Result<Box<dyn ControlOperator>, OperatorError> + Send + Sync>;
+
+/// One typed argument of a named operator action.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActionParameter {
+    pub name: String,
+    pub schema: TypeSchema,
+}
+
+impl ActionParameter {
+    pub fn new(name: impl Into<String>, schema: TypeSchema) -> Self {
+        Self {
+            name: name.into(),
+            schema,
+        }
+    }
+}
+
+/// A named command an effect operator accepts from a handler or sequence.
+/// Actions lower to finite effect plans; they are not native closures.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActionDescriptor {
+    pub name: String,
+    /// Effect label used by the runtime and effect sinks.
+    pub label: String,
+    pub parameters: Vec<ActionParameter>,
+    /// Values supplied by the operator descriptor, not the caller.
+    pub fixed: Vec<(String, Value)>,
+}
+
+impl ActionDescriptor {
+    pub fn new(name: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            label: label.into(),
+            parameters: Vec::new(),
+            fixed: Vec::new(),
+        }
+    }
+
+    pub fn parameter(mut self, name: impl Into<String>, schema: TypeSchema) -> Self {
+        self.parameters.push(ActionParameter::new(name, schema));
+        self
+    }
+
+    pub fn fixed(mut self, name: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.fixed.push((name.into(), value.into()));
+        self
+    }
+}
 
 #[derive(Clone)]
 pub struct OperatorDescriptor {
@@ -35,6 +84,9 @@ pub struct OperatorDescriptor {
     pub execution: ExecutionClass,
     /// Capabilities the deployment must grant before arming.
     pub capabilities: Vec<String>,
+    /// Named commands accepted by this operator. Empty for operators that only
+    /// react to inputs.
+    pub actions: Vec<ActionDescriptor>,
     pub summary: String,
     pub factory: Factory,
 }
@@ -47,6 +99,7 @@ impl fmt::Debug for OperatorDescriptor {
             .field("ports", &self.ports)
             .field("execution", &self.execution)
             .field("capabilities", &self.capabilities)
+            .field("actions", &self.actions)
             .finish_non_exhaustive()
     }
 }
@@ -65,9 +118,15 @@ impl OperatorDescriptor {
             ports,
             execution,
             capabilities: Vec::new(),
+            actions: Vec::new(),
             summary: String::new(),
             factory,
         }
+    }
+
+    pub fn with_action(mut self, action: ActionDescriptor) -> Self {
+        self.actions.push(action);
+        self
     }
 
     pub fn requires_capability(mut self, capability: impl Into<String>) -> Self {

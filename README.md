@@ -96,20 +96,21 @@ code at all; operators are resolved by `(kind, version)` at deployment.
 ## Try it
 
 ```sh
-cargo test          # 210 integration tests and 2 doctests: conformance, validation,
+cargo test          # 211 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
                     # scenario replay, audio contracts, assets, decoding, DSP,
                     # the device callback, OSC/sACN codecs, UDP loopback, clock
                     # mapping, lifecycle, scheduled two-process playback, the text
-                    # frontend, events and handlers, formatting, diagnostics, CLI
-                    # and frontend equivalence
+                    # frontend, events and handlers, typed actions, formatting,
+                    # diagnostics, CLI and frontend equivalence
 cargo run -q -p fugue-cli --bin fugue -- check examples/basic-level.fugue
 cargo run -q -p fugue-cli --bin fugue -- fmt examples/basic-level.fugue --check
 cargo run -q -p fugue-cli --bin fugue -- inspect examples/clocked-edge.fugue
 cargo run -q -p fugue-cli --bin fugue -- build examples/two-node-latest.fugue --json
 cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/events.fugue --input level=0.5 --virtual
+cargo run -q -p fugue-cli --bin fugue -- run examples/effect-action.fugue --input level=0.5 --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/timer-event.fugue --advance 1.1s --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/audio-player.fugue --virtual

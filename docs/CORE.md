@@ -1,8 +1,8 @@
 # Core language slice: modules, constructors, events, actions and time
 
 **Status:** implemented as the Core 0.5 package/module slice plus the Core 0.6A
-event/handler and Core 0.6B payload/timer slices. This is still a subset of the
-full DESIGN §21 / LANGUAGE_SPEC §14 package model.
+event/handler, Core 0.6B payload/timer and Core 0.6C typed-action slices. This
+is still a subset of the full DESIGN §21 / LANGUAGE_SPEC §14 package model.
 
 ## Implemented
 
@@ -134,9 +134,24 @@ advances to timer events only when an explicit `--advance` is supplied.
 `examples/events.fugue` and `examples/timer-event.fugue` are the executable
 examples.
 
-The handler slice still accepts only `<host-input>.emit(value)` actions.
-Non-constant expressions, effect-command actions and handlers inside modules
-remain deferred.
+A handler may also issue a typed effect action. Operators publish named actions
+with parameter schemas and fixed payload fields; `demo.command` exposes
+`set(level: F64)`:
+
+```fugue
+let fixture = demo.command();
+on go {
+    fixture.set(level: 255);
+}
+```
+
+The action lowers to a finite `HandlerActionTarget::Effect` plan with an effect
+label, fixed payload and typed captures. The runtime resolves constants or the
+event payload after commit and queues an ordinary `EffectRecord`; it does not
+call a native closure. `audio.player` also exposes `play()` and `pause()`.
+Handler effect actions are supported; effect actions in `time::Sequence` remain
+deferred, as do non-constant general action expressions and module handlers.
+`examples/effect-action.fugue` is the executable example.
 
 ### Actions
 
@@ -148,8 +163,9 @@ action { rms.emit(0.05); }
 ```
 
 Sequence actions lower into `ScheduledInput` metadata; handler actions become
-`Graph.handlers` entries executed by the runtime. Other action targets are
-reported as unsupported rather than silently ignored.
+`Graph.handlers` entries executed by the runtime. Handler effect actions use the
+target operator's named action descriptor and become finite effect plans. Other
+action targets are reported as unsupported rather than silently ignored.
 
 ### Stdlib time
 
@@ -169,6 +185,7 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - `fugue run --virtual` executes the time sequence deterministically;
 - `examples/events.fugue` runs a payload-carrying event and handler;
 - `examples/timer-event.fugue` runs a periodic event source under virtual time;
+- `examples/effect-action.fugue` lowers a typed handler action to an effect plan;
 - existing control, audio and CLI tests remain green.
 
 ## Deferred
@@ -177,7 +194,7 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - version pinning, dependency resolution, package digests and package artifact
   discovery;
 - generic constructors from arbitrary packages;
-- action targets beyond deterministic input writes;
-- non-constant handler expressions, effect-command actions and module handlers;
+- non-constant general handler expressions, sequence effect actions and module
+  handlers;
 - `Stream`/UI/spatial package libraries;
 - registry introspection and native package manifests.

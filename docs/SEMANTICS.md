@@ -421,27 +421,32 @@ on changed(value) {
 ```
 
 The compiler resolves `changed` to its event endpoint and lowers each action to
-`HandlerAction { target, value }`, where `value` is either
-`HandlerActionValue::Constant` or `HandlerActionValue::EventPayload`. The
-handler list is part of `Graph`, so it travels with the graph artifact. The planner accepts a handler only when its
+`HandlerAction { target, arguments }`. A target is either
+`HandlerActionTarget::Input { endpoint }`, whose single `value` argument is a
+constant or event payload, or `HandlerActionTarget::Effect { operator, action,
+label, fixed }`, a typed effect plan. The handler list is part of `Graph`, so it
+travels with the graph artifact. The planner accepts a handler only when its
 event and every action target are on the same node; cross-node handlers are not
 implemented.
 
 At runtime, `commit_tag` records which handler event slots changed in the tag it
 has just committed. It then builds one handler cause per triggered handler. That
-cause stages the handler's writes together, marks their consumers dirty, and
-commits as the next microstep at the same logical instant. Handler writes are
-therefore visible only after the event tag has committed, and independent
-handlers are ordered by their stable handler id.
+cause stages input writes and queues effect actions together, then commits as
+the next microstep at the same logical instant. Input writes are visible only
+after the event tag has committed, and independent handlers are ordered by their
+stable handler id. Effect actions become ordinary `EffectRecord`s with the
+target operator, action label, fixed fields and resolved arguments; they do not
+invoke native closures.
 
 `time::every(period)` adds a timer clock and a `fugue.core.clock_event` operator
 with an `OnClock` trigger. It emits `Unit` once per tick. The clock is an
 ordinary declared clock, so virtual-time advancement and replay use the same
 timer path as other clock-triggered operators.
 
-The first slice deliberately limits handlers to constant or event-payload
-host-input writes. It does not execute arbitrary effect targets, evaluate
-general action expressions, or support handlers declared inside a module. Those
-remain future work; the implemented subset is covered by
-`crates/fugue-runtime/tests/events.rs`, `examples/events.fugue` and
-`examples/timer-event.fugue`.
+The handler slice supports constant or event-payload host-input writes and
+typed effect actions declared by operator descriptors. It does not evaluate
+general action expressions, lower effect actions scheduled by a sequence, or
+support handlers declared inside a module. Those remain future work; the
+implemented subset is covered by `crates/fugue-runtime/tests/events.rs`,
+`examples/events.fugue`, `examples/timer-event.fugue` and
+`examples/effect-action.fugue`.

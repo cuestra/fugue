@@ -46,8 +46,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fugue_ir::{
-    Consistency, Duration, Endpoint, Epoch, ExecutionClass, Graph, HandlerActionValue, HandlerId,
-    OperatorId, ParamValue, Severity, Tag, TypeSchema, Value, element_schema, validate,
+    Consistency, Duration, Endpoint, Epoch, ExecutionClass, Graph, HandlerActionTarget,
+    HandlerActionValue, HandlerId, OperatorId, ParamValue, Severity, Tag, TypeSchema, Value,
+    element_schema, validate,
 };
 use fugue_sdk::{
     ControlOperator, EffectBatch, EvalContext, InputIndex, InputPortRef, InputSnapshot,
@@ -204,11 +205,24 @@ struct OpSlot {
     output_base: usize,
 }
 
+#[derive(Clone)]
+enum RuntimeHandlerAction {
+    Input {
+        slot: usize,
+        value: HandlerActionValue,
+    },
+    Effect {
+        operator: usize,
+        label: String,
+        payload: Vec<(String, HandlerActionValue)>,
+    },
+}
+
 /// A handler lowered onto slots.
 struct HandlerSlot {
     id: HandlerId,
     event_slot: usize,
-    actions: Vec<(usize, HandlerActionValue)>,
+    actions: Vec<RuntimeHandlerAction>,
 }
 
 #[derive(Clone, Debug)]
@@ -564,40 +578,80 @@ impl Executor {
             let event_payload = (**event_payload).clone();
             let mut actions = Vec::with_capacity(handler.actions.len());
             for action in &handler.actions {
-                if !graph.is_input(&action.target) {
-                    return Err(ExecError::HandlerTarget {
-                        handler: handler.id.clone(),
-                        endpoint: action.target.clone(),
-                        detail: "an action may only write a host input".to_owned(),
-                    });
+                match &action.target {
+                    HandlerActionTarget::Input { endpoint } => {
+                        if !graph.is_input(endpoint) {
+                            return Err(ExecError::HandlerTarget {
+                                handler: handler.id.clone(),
+                                endpoint: endpoint.clone(),
+                                detail: "an input action may only write a host input".to_owned(),
+                            });
+                        }
+                        let Some(&target_slot) = slot_of_endpoint.get(endpoint) else {
+                            return Err(ExecError::HandlerTarget {
+                                handler: handler.id.clone(),
+                                endpoint: endpoint.clone(),
+                                detail: "the target is not a declared port".to_owned(),
+                            });
+                        };
+                        let Some(target_schema) = graph.port(endpoint) else {
+                            return Err(ExecError::HandlerTarget {
+                                handler: handler.id.clone(),
+                                endpoint: endpoint.clone(),
+                                detail: "the target has no schema".to_owned(),
+                            });
+                        };
+                        let Some((_, value)) =
+                            action.arguments.iter().find(|(name, _)| name == "value")
+                        else {
+                            return Err(ExecError::HandlerTarget {
+                                handler: handler.id.clone(),
+                                endpoint: endpoint.clone(),
+                                detail: "the input action has no `value` argument".to_owned(),
+                            });
+                        };
+                        let expected = element_schema(&target_schema.schema);
+                        let offered = match value {
+                            HandlerActionValue::Constant(value) => value.schema(),
+                            HandlerActionValue::EventPayload => event_payload.clone(),
+                        };
+                        if !expected.is_compatible_with(&offered) {
+                            return Err(ExecError::HandlerTarget {
+                                handler: handler.id.clone(),
+                                endpoint: endpoint.clone(),
+                                detail: format!("expected {expected}, found {offered}"),
+                            });
+                        }
+                        actions.push(RuntimeHandlerAction::Input {
+                            slot: target_slot,
+                            value: value.clone(),
+                        });
+                    }
+                    HandlerActionTarget::Effect {
+                        operator,
+                        label,
+                        fixed,
+                        ..
+                    } => {
+                        let Some(operator_index) = graph.operator_index(operator) else {
+                            return Err(ExecError::HandlerTarget {
+                                handler: handler.id.clone(),
+                                endpoint: Endpoint::new(operator.clone(), label.clone()),
+                                detail: "the action operator is not in the graph".to_owned(),
+                            });
+                        };
+                        let mut payload = Vec::with_capacity(fixed.len() + action.arguments.len());
+                        payload.extend(fixed.iter().map(|(name, value)| {
+                            (name.clone(), HandlerActionValue::Constant(value.clone()))
+                        }));
+                        payload.extend(action.arguments.iter().cloned());
+                        actions.push(RuntimeHandlerAction::Effect {
+                            operator: operator_index,
+                            label: label.clone(),
+                            payload,
+                        });
+                    }
                 }
-                let Some(&target_slot) = slot_of_endpoint.get(&action.target) else {
-                    return Err(ExecError::HandlerTarget {
-                        handler: handler.id.clone(),
-                        endpoint: action.target.clone(),
-                        detail: "the target is not a declared port".to_owned(),
-                    });
-                };
-                let Some(target_schema) = graph.port(&action.target) else {
-                    return Err(ExecError::HandlerTarget {
-                        handler: handler.id.clone(),
-                        endpoint: action.target.clone(),
-                        detail: "the target has no schema".to_owned(),
-                    });
-                };
-                let expected = element_schema(&target_schema.schema);
-                let offered = match &action.value {
-                    HandlerActionValue::Constant(value) => value.schema(),
-                    HandlerActionValue::EventPayload => event_payload.clone(),
-                };
-                if !expected.is_compatible_with(&offered) {
-                    return Err(ExecError::HandlerTarget {
-                        handler: handler.id.clone(),
-                        endpoint: action.target.clone(),
-                        detail: format!("expected {expected}, found {offered}"),
-                    });
-                }
-                actions.push((target_slot, action.value.clone()));
             }
             handlers.push(HandlerSlot {
                 id: handler.id.clone(),
@@ -1520,18 +1574,48 @@ impl Executor {
             CauseKind::Handler { handler, payload } => {
                 let id = self.handlers[*handler].id.clone();
                 let actions = self.handlers[*handler].actions.clone();
-                let slots: Vec<usize> = actions.iter().map(|(slot, _)| *slot).collect();
-                for (slot, value) in actions {
-                    let value = match value {
-                        HandlerActionValue::Constant(value) => value,
-                        HandlerActionValue::EventPayload => {
-                            payload.clone().ok_or_else(|| ExecError::HandlerPayload {
-                                handler: id.clone(),
-                            })?
+                let mut slots = Vec::new();
+                for action in actions {
+                    match action {
+                        RuntimeHandlerAction::Input { slot, value } => {
+                            let value = match value {
+                                HandlerActionValue::Constant(value) => value,
+                                HandlerActionValue::EventPayload => {
+                                    payload.clone().ok_or_else(|| ExecError::HandlerPayload {
+                                        handler: id.clone(),
+                                    })?
+                                }
+                            };
+                            self.slots.staged[slot] = Some(value);
+                            self.slots.staged_dirty[slot] = true;
+                            slots.push(slot);
                         }
-                    };
-                    self.slots.staged[slot] = Some(value);
-                    self.slots.staged_dirty[slot] = true;
+                        RuntimeHandlerAction::Effect {
+                            operator,
+                            label,
+                            payload: values,
+                        } => {
+                            let mut resolved = Vec::with_capacity(values.len());
+                            for (name, value) in values {
+                                let value = match value {
+                                    HandlerActionValue::Constant(value) => value,
+                                    HandlerActionValue::EventPayload => payload
+                                        .clone()
+                                        .ok_or_else(|| ExecError::HandlerPayload {
+                                            handler: id.clone(),
+                                        })?,
+                                };
+                                resolved.push((name, value));
+                            }
+                            self.pending_effects.push((
+                                operator,
+                                PendingEffect {
+                                    label,
+                                    payload: resolved,
+                                },
+                            ));
+                        }
+                    }
                 }
                 self.mark_dirty_from_slots(&slots);
             }

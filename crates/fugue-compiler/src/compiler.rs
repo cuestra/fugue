@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fugue_ir::{
     ClockDecl, ClockId, Consistency, Direction, Duration, Edge, EdgeId, Endpoint, ExecutionClass,
-    Graph, Handler, HandlerAction, HandlerActionValue, HandlerId, ModuleName, NodeName, OperatorId,
-    OperatorInstance, ParamMap, PortSchema, QueuePolicy, Severity, Trigger, TypeSchema, Value,
+    Graph, Handler, HandlerAction, HandlerActionTarget, HandlerActionValue, HandlerId, ModuleName,
+    NodeName, OperatorId, OperatorInstance, ParamMap, PortSchema, QueuePolicy, Severity, Trigger,
+    TypeSchema, Value,
 };
 use fugue_sdk::Registry;
 use fugue_sdk::builder::{CLOCK_EVENT_KIND, CORE_VERSION, SOURCE_KIND};
@@ -307,7 +308,7 @@ struct CallOptions<'a> {
     allow_effect: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ActionSite {
     Sequence,
     Handler,
@@ -540,7 +541,7 @@ impl<'r> Lowerer<'r> {
         expr: &Expr,
         span: Span,
         payload: Option<(&str, &TypeSchema)>,
-    ) -> Option<(Endpoint, HandlerActionValue)> {
+    ) -> Option<HandlerAction> {
         let label = site.label();
         let Expr::Call { callee, args, span } = expr else {
             self.error(
@@ -558,99 +559,254 @@ impl<'r> Lowerer<'r> {
             );
             return None;
         };
-        if segments.len() < 2 || segments.last().map(String::as_str) != Some("emit") {
+
+        if segments.len() >= 2 && segments.last().map(String::as_str) == Some("emit") {
+            let target = segments[..segments.len() - 1].join(".");
+            if let Some(endpoint) = self
+                .graph
+                .inputs
+                .iter()
+                .find(|endpoint| {
+                    endpoint.to_string() == target || endpoint.operator.as_str() == target
+                })
+                .cloned()
+            {
+                if args.len() != 1 {
+                    self.error(
+                        site.action_code(),
+                        "`emit` takes exactly one value argument",
+                        *span,
+                    );
+                    return None;
+                }
+                let arg = &args[0];
+                if arg.name.as_deref().is_some_and(|name| name != "value") {
+                    self.error(
+                        site.action_code(),
+                        "`emit` accepts only the named argument `value`",
+                        arg.span,
+                    );
+                    return None;
+                }
+                let (value, offered, value_span) =
+                    self.lower_action_value(site, &arg.value, arg.span, payload)?;
+                let schema = self.graph.port(&endpoint).map(|port| port.schema.clone());
+                let Some(schema) = schema else {
+                    self.error(
+                        site.target_code(),
+                        format!("input `{endpoint}` has no schema"),
+                        *span,
+                    );
+                    return None;
+                };
+                let Some(payload_schema) = schema_payload(&schema) else {
+                    self.error(
+                        site.target_code(),
+                        format!("input `{endpoint}` is not a Signal<T> or Event<T>"),
+                        *span,
+                    );
+                    return None;
+                };
+                if !payload_schema.is_compatible_with(&offered) {
+                    self.error(
+                        "E_TYPE_MISMATCH",
+                        format!("{label} value is {offered} but input expects {payload_schema}"),
+                        value_span,
+                    );
+                    return None;
+                }
+                return Some(HandlerAction {
+                    target: HandlerActionTarget::Input { endpoint },
+                    arguments: vec![("value".to_owned(), value)],
+                });
+            }
+        }
+
+        if segments.len() < 2 {
             self.error(
                 site.unsupported_code(),
-                format!("v1 {label} actions support `<input>.emit(value)` only"),
+                format!(
+                    "v1 {label} actions support `<input>.emit(value)` or                      `<operator>.<action>(...)`"
+                ),
                 callee.span(),
             );
             return None;
         }
-        let target = segments[..segments.len() - 1].join(".");
-        let Some(endpoint) = self
-            .graph
-            .inputs
+        let target = &segments[0];
+        let action_name = segments[1..].join(".");
+        let Some(instance) = self.graph.operator(&OperatorId::new(target)).cloned() else {
+            self.error(
+                site.target_code(),
+                format!("{label} action target `{target}` is not a declared operator"),
+                *span,
+            );
+            return None;
+        };
+        let descriptor = match self
+            .registry
+            .resolve(&instance.kind, Some(&instance.version))
+        {
+            Ok(descriptor) => descriptor,
+            Err(error) => {
+                self.error(
+                    "E_UNKNOWN_ACTION",
+                    format!(
+                        "cannot resolve actions for operator `{target}` (`{}`): {error}",
+                        instance.kind
+                    ),
+                    callee.span(),
+                );
+                return None;
+            }
+        };
+        let Some(action) = descriptor
+            .actions
             .iter()
-            .find(|endpoint| endpoint.to_string() == target || endpoint.operator.as_str() == target)
+            .find(|action| action.name == action_name)
             .cloned()
         else {
             self.error(
-                site.target_code(),
-                format!("{label} action target `{target}` is not a declared input"),
-                *span,
+                "E_UNKNOWN_ACTION",
+                format!(
+                    "operator `{target}` (`{}`) has no action `{action_name}`",
+                    instance.kind
+                ),
+                callee.span(),
             );
             return None;
         };
-        if args.len() != 1 {
+        if site == ActionSite::Sequence {
             self.error(
-                site.action_code(),
-                "`emit` takes exactly one value argument",
+                "E_UNSUPPORTED_SEQUENCE_ACTION",
+                "effect actions in sequences are not lowered in v1",
                 *span,
             );
             return None;
         }
-        let arg = &args[0];
-        if arg.name.as_deref().is_some_and(|name| name != "value") {
-            self.error(
-                site.action_code(),
-                "`emit` accepts only the named argument `value`",
-                arg.span,
-            );
-            return None;
+
+        let mut arguments = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut positional = 0usize;
+        let mut saw_named = false;
+        for arg in args {
+            if arg.name.is_some() {
+                saw_named = true;
+            } else if saw_named {
+                self.error(
+                    "E_ARGUMENT_ORDER",
+                    "positional arguments must precede named arguments",
+                    arg.span,
+                );
+                continue;
+            }
+            let parameter = if let Some(name) = &arg.name {
+                let Some(parameter) = action
+                    .parameters
+                    .iter()
+                    .find(|parameter| &parameter.name == name)
+                else {
+                    self.error(
+                        "E_UNKNOWN_ACTION_ARGUMENT",
+                        format!("action `{target}.{action_name}` has no parameter `{name}`"),
+                        arg.span,
+                    );
+                    continue;
+                };
+                parameter
+            } else {
+                let Some(parameter) = action.parameters.get(positional) else {
+                    self.error(
+                        "E_ACTION_ARGUMENT",
+                        format!("action `{target}.{action_name}` has too many arguments"),
+                        arg.span,
+                    );
+                    continue;
+                };
+                positional += 1;
+                parameter
+            };
+            if !seen.insert(parameter.name.clone()) {
+                self.error(
+                    "E_DUPLICATE_ACTION_ARGUMENT",
+                    format!("action argument `{}` is repeated", parameter.name),
+                    arg.span,
+                );
+                continue;
+            }
+            let (value, offered, value_span) =
+                self.lower_action_value(site, &arg.value, arg.span, payload)?;
+            if !parameter.schema.is_compatible_with(&offered) {
+                self.error(
+                    "E_TYPE_MISMATCH",
+                    format!(
+                        "action parameter `{}` expects {} but value is {offered}",
+                        parameter.name, parameter.schema
+                    ),
+                    value_span,
+                );
+                continue;
+            }
+            arguments.push((parameter.name.clone(), value));
         }
-        let (value, offered, value_span) = if let Some((payload_name, payload_schema)) = payload
-            && let Expr::Path { segments, span } = &arg.value
+        for parameter in &action.parameters {
+            if !seen.contains(&parameter.name) {
+                self.error(
+                    "E_ACTION_ARGUMENT",
+                    format!(
+                        "action `{target}.{action_name}` requires parameter `{}`",
+                        parameter.name
+                    ),
+                    callee.span(),
+                );
+            }
+        }
+        Some(HandlerAction {
+            target: HandlerActionTarget::Effect {
+                operator: instance.id.clone(),
+                action: action.name.clone(),
+                label: action.label.clone(),
+                fixed: action.fixed.clone(),
+            },
+            arguments,
+        })
+    }
+
+    fn lower_action_value(
+        &mut self,
+        site: ActionSite,
+        expr: &Expr,
+        span: Span,
+        payload: Option<(&str, &TypeSchema)>,
+    ) -> Option<(HandlerActionValue, TypeSchema, Span)> {
+        if let Some((payload_name, payload_schema)) = payload
+            && let Expr::Path {
+                segments,
+                span: path_span,
+            } = expr
             && segments.len() == 1
             && segments[0] == payload_name
         {
-            (
+            return Some((
                 HandlerActionValue::EventPayload,
                 (*payload_schema).clone(),
-                *span,
-            )
-        } else {
-            let Some((value, value_span)) = self.constant_value(&arg.value) else {
-                self.error(
-                    site.value_code(),
-                    match site {
-                        ActionSite::Sequence => "sequence values must be constants in v1",
-                        ActionSite::Handler => {
-                            "handler values must be constants or the event payload in v1"
-                        }
-                    },
-                    arg.span,
-                );
-                return None;
-            };
-            let schema = value.schema();
-            (HandlerActionValue::Constant(value), schema, value_span)
-        };
-        let schema = self.graph.port(&endpoint).map(|port| port.schema.clone());
-        let Some(schema) = schema else {
-            self.error(
-                site.target_code(),
-                format!("input `{endpoint}` has no schema"),
-                *span,
-            );
-            return None;
-        };
-        let Some(payload_schema) = schema_payload(&schema) else {
-            self.error(
-                site.target_code(),
-                format!("input `{endpoint}` is not a Signal<T> or Event<T>"),
-                *span,
-            );
-            return None;
-        };
-        if !payload_schema.is_compatible_with(&offered) {
-            self.error(
-                "E_TYPE_MISMATCH",
-                format!("{label} value is {offered} but input expects {payload_schema}"),
-                value_span,
-            );
-            return None;
+                *path_span,
+            ));
         }
-        Some((endpoint, value))
+        let Some((value, value_span)) = self.constant_value(expr) else {
+            self.error(
+                site.value_code(),
+                match site {
+                    ActionSite::Sequence => "sequence values must be constants in v1",
+                    ActionSite::Handler => {
+                        "handler values must be constants or the event payload in v1"
+                    }
+                },
+                span,
+            );
+            return None;
+        };
+        let schema = value.schema();
+        Some((HandlerActionValue::Constant(value), schema, value_span))
     }
 
     fn lower_time_every(
@@ -989,12 +1145,20 @@ impl<'r> Lowerer<'r> {
                 continue;
             };
             for statement in statements {
-                if let Some((endpoint, value)) =
+                if let Some(action) =
                     self.lower_action(ActionSite::Sequence, &statement.expr, statement.span, None)
                 {
-                    let HandlerActionValue::Constant(value) = value else {
-                        unreachable!("a sequence action has no event payload to capture");
+                    let HandlerActionTarget::Input { endpoint } = action.target else {
+                        unreachable!("sequence effect actions are rejected before this point");
                     };
+                    let value = action
+                        .arguments
+                        .into_iter()
+                        .find_map(|(name, value)| match value {
+                            HandlerActionValue::Constant(value) if name == "value" => Some(value),
+                            _ => None,
+                        })
+                        .expect("input actions always carry a constant value");
                     self.schedules.push(ScheduledInput {
                         sequence: sequence.to_owned(),
                         at,
@@ -2095,7 +2259,7 @@ impl<'r> Lowerer<'r> {
             .map(|name| (name, &payload_schema));
         let mut actions = Vec::new();
         for statement in &handler.actions {
-            let Some((target, value)) = self.lower_action(
+            let Some(action) = self.lower_action(
                 ActionSite::Handler,
                 &statement.expr,
                 statement.span,
@@ -2105,16 +2269,16 @@ impl<'r> Lowerer<'r> {
             };
             if actions
                 .iter()
-                .any(|action: &HandlerAction| action.target == target)
+                .any(|existing: &HandlerAction| existing.target == action.target)
             {
                 self.error(
                     "E_DUPLICATE_HANDLER_TARGET",
-                    format!("handler writes input `{target}` more than once"),
+                    format!("handler targets `{}` more than once", action.target),
                     statement.span,
                 );
                 continue;
             }
-            actions.push(HandlerAction { target, value });
+            actions.push(action);
         }
         let id = HandlerId::new(format!("handler{}", self.next_handler));
         self.next_handler += 1;

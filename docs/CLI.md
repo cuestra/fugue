@@ -238,10 +238,11 @@ faithfully.
 | `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; state/placement propagation deferred |
 | `time::Sequence { steps: [...] }` | package-registered standard-library constructor; lowers `time::Step` offsets and actions to scheduled host input writes |
 | `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directory packages read `fugue.toml` and `[exports].modules` |
-| `action { <input>.emit(literal); }` | captured as a finite action plan; v1 lowers input writes |
-| `on event[(payload)] { <host-input>.emit(value); }` | lowered to `Graph.handlers`; `value` may be a literal or the captured event payload; runs after the event's tag commits |
+| `action { <input>.emit(literal); }` | captured as a finite action plan; sequence lowering supports host input writes only |
+| `on event[(payload)] { <input>.emit(value); }` | lowered to `Graph.handlers`; `value` may be a literal or the captured event payload |
+| `on event { <operator>.<action>(...); }` | lowered to a typed effect action plan when the operator descriptor exposes the action; it runs after the event tag commits |
 | `list` literals | parsed; currently consumed by `time::Sequence` |
-| other constructor/action targets, module `state`, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |
+| other constructor/action targets, sequence effect actions, module `state`, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |
 | `deploy { bind; observe; }` | `E_UNSUPPORTED_DEPLOY` |
 | units other than `ms`/`s` | `E_UNSUPPORTED_UNIT` |
 | `output(...)`, capture and export | not lowered; exports remain empty in v1 |
@@ -313,8 +314,8 @@ with a span, warnings with and without `--deny-warnings`, and usage errors.
 * Full stream/DSP audio graphs, mixing, sample-accurate automation and
   resampling; the current graph path is one effect-driven player. Canonical
   assets in `Graph` remain A.7 work in `docs/AUDIO_GRAPH.md`. Sequence actions
-  beyond deterministic `<input>.emit(literal)` writes (player commands, fades,
-  cancellation) remain deferred.
+  beyond deterministic `<input>.emit(literal)` writes (effect commands, fades,
+  cancellation) remain deferred; handlers support typed effect actions.
 * Scene/spatial declarations, bind/observe, GDTF/MVR (milestone 7).
 * Explicit output/capture bindings, export inference and textual delayed edges.
 * `fugue deploy` and a live REPL/editor/language server.

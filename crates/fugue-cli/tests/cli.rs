@@ -253,6 +253,17 @@ fn fmt_rewrites_and_checks_a_file() {
 }
 
 #[test]
+fn event_handler_can_issue_a_typed_effect_action() {
+    let path = example_path("effect-action.fugue");
+    let (code, stdout, stderr) = run(&["run", &path, "--input", "level=0.5", "--virtual"], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("commits: 3"), "{stdout}");
+    assert!(stdout.contains("fixture [demo.command]"), "{stdout}");
+    assert!(stdout.contains("channel=1"), "{stdout}");
+    assert!(stdout.contains("level=255"), "{stdout}");
+}
+
+#[test]
 fn run_reports_initial_outputs_and_effects() {
     let basic = example_path("basic-level.fugue");
     let (code, stdout, stderr) = run(&["run", &basic], None);

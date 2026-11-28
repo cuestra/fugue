@@ -407,13 +407,39 @@ pub enum HandlerActionValue {
     EventPayload,
 }
 
-/// One input write requested by an `on` handler. Handler actions are finite,
-/// typed plans, not native closures (LANGUAGE_SPEC.md §14).
+/// What a handler action targets.
+#[derive(Clone, Debug, PartialEq)]
+pub enum HandlerActionTarget {
+    /// A host-driven graph input.
+    Input { endpoint: Endpoint },
+    /// A named command on an operator. The runtime turns it into an effect
+    /// record after the handler tag commits.
+    Effect {
+        operator: OperatorId,
+        action: String,
+        label: String,
+        fixed: Vec<(String, Value)>,
+    },
+}
+
+impl std::fmt::Display for HandlerActionTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HandlerActionTarget::Input { endpoint } => write!(f, "{endpoint}"),
+            HandlerActionTarget::Effect {
+                operator, action, ..
+            } => write!(f, "{operator}.{action}"),
+        }
+    }
+}
+
+/// One deferred command requested by an `on` handler. Handler actions are
+/// finite, typed plans, not native closures (LANGUAGE_SPEC.md §14).
 #[derive(Clone, Debug, PartialEq)]
 pub struct HandlerAction {
-    /// A host-driven graph input.
-    pub target: Endpoint,
-    pub value: HandlerActionValue,
+    pub target: HandlerActionTarget,
+    /// Named arguments. Input writes use the single argument `value`.
+    pub arguments: Vec<(String, HandlerActionValue)>,
 }
 
 /// A source-level `on event { ... }` handler. The executor runs its actions

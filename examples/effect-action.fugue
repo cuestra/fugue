@@ -1,0 +1,16 @@
+// A typed effect action from an event handler.
+//
+// `demo.command` is an effect operator with a `set(level: F64)` action. The
+// action lowers to a finite effect plan after the event commits.
+//
+// Run from the repository root:
+//   fugue run examples/effect-action.fugue --input level=0.5 --virtual
+
+signal level: Signal<F64> = 0.0;
+event go: Event<F64> = demo.changes(level);
+
+let fixture = demo.command();
+
+on go {
+    fixture.set(level: 255);
+}

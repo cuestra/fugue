@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use fugue_ir::{
-    Endpoint, ExecutionClass, Handler, HandlerAction, HandlerActionValue, HandlerId, ParamMap,
-    PortSchema, Trigger, TypeSchema, Value, schema::signal_of,
+    Endpoint, ExecutionClass, Handler, HandlerAction, HandlerActionTarget, HandlerActionValue,
+    HandlerId, OperatorId, ParamMap, PortSchema, Trigger, TypeSchema, Value, schema::signal_of,
 };
 use fugue_runtime::Executor;
 use fugue_sdk::{
@@ -48,10 +48,33 @@ impl ControlOperator for Changes {
     }
 }
 
+struct NoopEffect;
+
+impl ControlOperator for NoopEffect {
+    fn evaluate(
+        &mut self,
+        _ctx: &EvalContext,
+        _inputs: &InputSnapshot<'_>,
+        _outputs: &mut OutputBatch<'_>,
+        _effects: &mut EffectBatch<'_>,
+    ) -> Result<(), OperatorError> {
+        Ok(())
+    }
+}
+
 fn registry() -> Registry {
     let mut registry = Registry::new();
     registry
         .register_fn1::<f64, f64, _>("test.identity", "0.1.0", |value| value)
+        .unwrap();
+    registry
+        .register(OperatorDescriptor::new(
+            "test.command",
+            "0.1.0",
+            Vec::new(),
+            ExecutionClass::Effect,
+            Arc::new(|_params: &ParamMap| Ok(Box::new(NoopEffect) as Box<dyn ControlOperator>)),
+        ))
         .unwrap();
     registry
         .register(OperatorDescriptor::new(
@@ -86,14 +109,30 @@ fn a_committed_event_runs_its_handler_in_a_following_microstep() {
     let result = builder
         .fn1::<f64, f64>("result", "test.identity", &out)
         .unwrap();
+    builder
+        .instantiate("fixture", "test.command", ParamMap::new())
+        .unwrap();
 
     builder.add_handler(Handler {
         id: HandlerId::new("on-change"),
         event: Endpoint::new("changed", "out"),
-        actions: vec![HandlerAction {
-            target: out.endpoint().clone(),
-            value: HandlerActionValue::EventPayload,
-        }],
+        actions: vec![
+            HandlerAction {
+                target: HandlerActionTarget::Input {
+                    endpoint: out.endpoint().clone(),
+                },
+                arguments: vec![("value".to_owned(), HandlerActionValue::EventPayload)],
+            },
+            HandlerAction {
+                target: HandlerActionTarget::Effect {
+                    operator: OperatorId::new("fixture"),
+                    action: "set".to_owned(),
+                    label: "test.command".to_owned(),
+                    fixed: vec![("channel".to_owned(), Value::I64(1))],
+                },
+                arguments: vec![("level".to_owned(), HandlerActionValue::EventPayload)],
+            },
+        ],
     });
     let graph = builder.build().unwrap();
 
@@ -110,6 +149,16 @@ fn a_committed_event_runs_its_handler_in_a_following_microstep() {
     );
     assert_eq!(exec.latest(result.endpoint()), Some(&Value::F64(0.5)));
     assert_eq!(exec.commits().len(), 3, "initial, event and handler tags");
+    assert_eq!(exec.effects().len(), 1);
+    assert_eq!(exec.effects()[0].label, "test.command");
+    assert_eq!(exec.effects()[0].operator, OperatorId::new("fixture"));
+    assert_eq!(
+        exec.effects()[0].payload,
+        vec![
+            ("channel".to_owned(), Value::I64(1)),
+            ("level".to_owned(), Value::F64(0.5)),
+        ]
+    );
 
     // Repeating an equal value is not an event, so the handler does not run.
     exec.emit(level.endpoint(), 0.5).unwrap();

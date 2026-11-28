@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use fugue_ir::{ExecutionClass, ParamMap, PortSchema, TypeSchema, Value};
 use fugue_sdk::{
-    ControlOperator, EffectBatch, EvalContext, InputSnapshot, OperatorError, OutputBatch, Registry,
+    ActionDescriptor, ControlOperator, EffectBatch, EvalContext, InputSnapshot, OperatorError,
+    OutputBatch, Registry,
     registry::{OperatorDescriptor, RegistryError},
 };
 
@@ -37,7 +38,17 @@ pub fn register_audio_operators(registry: &mut Registry) -> Result<(), RegistryE
                 }) as Box<dyn ControlOperator>)
             }),
         )
-        .summary("drive a decoded audio player from graph gain/play signals"),
+        .summary("drive a decoded audio player from graph gain/play signals")
+        .with_action(
+            ActionDescriptor::new("play", AUDIO_PLAYER_LABEL)
+                .fixed("gain", 1.0)
+                .fixed("play", true),
+        )
+        .with_action(
+            ActionDescriptor::new("pause", AUDIO_PLAYER_LABEL)
+                .fixed("gain", 1.0)
+                .fixed("play", false),
+        ),
     )
 }
 

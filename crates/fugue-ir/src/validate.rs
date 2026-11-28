@@ -504,44 +504,71 @@ fn check_handlers(graph: &Graph, report: &mut ValidationReport) {
         }
 
         for action in &handler.actions {
-            let Some(port) = graph.port(&action.target) else {
-                report.push(Diagnostic::error(
-                    "E_HANDLER_TARGET",
-                    format!(
-                        "handler `{}` targets `{}`, which is not a declared port",
-                        handler.id, action.target
-                    ),
-                ));
-                continue;
-            };
-            if !graph.is_input(&action.target) {
-                report.push(Diagnostic::error(
-                    "E_HANDLER_TARGET",
-                    format!(
-                        "handler `{}` targets `{}`; an action may only write a host input",
-                        handler.id, action.target
-                    ),
-                ));
-                continue;
-            }
-            let expected = element_schema(&port.schema);
-            let offered = match &action.value {
-                crate::graph::HandlerActionValue::Constant(value) => value.schema(),
-                crate::graph::HandlerActionValue::EventPayload => {
-                    let Some(payload) = &event_payload else {
+            match &action.target {
+                crate::graph::HandlerActionTarget::Input { endpoint } => {
+                    let Some(port) = graph.port(endpoint) else {
+                        report.push(Diagnostic::error(
+                            "E_HANDLER_TARGET",
+                            format!(
+                                "handler `{}` targets `{endpoint}`, which is not a declared port",
+                                handler.id
+                            ),
+                        ));
                         continue;
                     };
-                    payload.clone()
+                    if !graph.is_input(endpoint) {
+                        report.push(Diagnostic::error(
+                            "E_HANDLER_TARGET",
+                            format!(
+                                "handler `{}` targets `{endpoint}`; an input action may only write a host input",
+                                handler.id
+                            ),
+                        ));
+                        continue;
+                    }
+                    let Some((_, value)) =
+                        action.arguments.iter().find(|(name, _)| name == "value")
+                    else {
+                        report.push(Diagnostic::error(
+                            "E_HANDLER_TARGET",
+                            format!(
+                                "handler `{}` targets `{endpoint}` without a `value` argument",
+                                handler.id
+                            ),
+                        ));
+                        continue;
+                    };
+                    let expected = element_schema(&port.schema);
+                    let offered = match value {
+                        crate::graph::HandlerActionValue::Constant(value) => value.schema(),
+                        crate::graph::HandlerActionValue::EventPayload => {
+                            let Some(payload) = &event_payload else {
+                                continue;
+                            };
+                            payload.clone()
+                        }
+                    };
+                    if !expected.is_compatible_with(&offered) {
+                        report.push(Diagnostic::error(
+                            "E_HANDLER_VALUE",
+                            format!(
+                                "handler `{}` writes {offered} to `{endpoint}`, which carries {expected}",
+                                handler.id
+                            ),
+                        ));
+                    }
                 }
-            };
-            if !expected.is_compatible_with(&offered) {
-                report.push(Diagnostic::error(
-                    "E_HANDLER_VALUE",
-                    format!(
-                        "handler `{}` writes {offered} to `{}`, which carries {expected}",
-                        handler.id, action.target
-                    ),
-                ));
+                crate::graph::HandlerActionTarget::Effect { operator, .. } => {
+                    if graph.operator(operator).is_none() {
+                        report.push(Diagnostic::error(
+                            "E_HANDLER_TARGET",
+                            format!(
+                                "handler `{}` targets unknown operator `{operator}`",
+                                handler.id
+                            ),
+                        ));
+                    }
+                }
             }
         }
     }

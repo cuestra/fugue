@@ -7,8 +7,8 @@ use fugue_ir::{
     ExecutionClass, ParamMap, PortSchema, Severity, Trigger, TypeSchema, schema::signal_of,
 };
 use fugue_sdk::{
-    ControlOperator, EffectBatch, EvalContext, InputSnapshot, OperatorError, OutputBatch, Registry,
-    registry::OperatorDescriptor,
+    ActionDescriptor, ControlOperator, EffectBatch, EvalContext, InputSnapshot, OperatorError,
+    OutputBatch, Registry, registry::OperatorDescriptor,
 };
 
 fn registry() -> Registry {
@@ -41,6 +41,24 @@ fn event_registry() -> Registry {
     }
 
     let mut registry = registry();
+    registry
+        .register(
+            OperatorDescriptor::new(
+                "test.command",
+                "0.1.0",
+                Vec::new(),
+                ExecutionClass::Effect,
+                Arc::new(
+                    |_params: &ParamMap| Ok(Box::new(EventSource) as Box<dyn ControlOperator>),
+                ),
+            )
+            .with_action(
+                ActionDescriptor::new("set", "test.command")
+                    .parameter("level", TypeSchema::F64)
+                    .fixed("channel", 1i64),
+            ),
+        )
+        .unwrap();
     registry
         .register(OperatorDescriptor::new(
             "test.changes",
@@ -166,8 +184,10 @@ signal level: Signal<F64> = 0.0;
 event changed: Event<F64> = test.changes(level);
 signal out: Signal<F64> = 0.0;
 let result = test.inc1(out);
+let fixture = test.command();
 on changed(value) {
     out.emit(value);
+    fixture.set(level: value);
 }
 "#;
     let output = compile("events", source, &event_registry());
@@ -176,12 +196,39 @@ on changed(value) {
     assert_eq!(graph.handlers.len(), 1);
     let handler = &graph.handlers[0];
     assert_eq!(handler.event.to_string(), "changed.out");
-    assert_eq!(handler.actions.len(), 1);
+    assert_eq!(handler.actions.len(), 2);
     assert_eq!(handler.actions[0].target.to_string(), "out.out");
     assert_eq!(
-        handler.actions[0].value,
-        fugue_ir::HandlerActionValue::EventPayload
+        handler.actions[0].arguments,
+        vec![(
+            "value".to_owned(),
+            fugue_ir::HandlerActionValue::EventPayload
+        )]
     );
+    assert_eq!(handler.actions[1].target.to_string(), "fixture.set");
+    assert_eq!(
+        handler.actions[1].arguments,
+        vec![(
+            "level".to_owned(),
+            fugue_ir::HandlerActionValue::EventPayload
+        )]
+    );
+    match &handler.actions[1].target {
+        fugue_ir::HandlerActionTarget::Effect {
+            action,
+            label,
+            fixed,
+            ..
+        } => {
+            assert_eq!(action, "set");
+            assert_eq!(label, "test.command");
+            assert_eq!(
+                fixed,
+                &vec![("channel".to_owned(), fugue_ir::Value::I64(1))]
+            );
+        }
+        other => panic!("expected effect target, got {other}"),
+    }
 }
 
 #[test]

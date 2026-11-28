@@ -126,9 +126,32 @@ impl DeploymentPlan {
                 hash.str(handler.event.operator.as_str());
                 hash.str(&handler.event.port);
                 for action in &handler.actions {
-                    hash.str(action.target.operator.as_str());
-                    hash.str(&action.target.port);
-                    hash.str(&format!("{:?}", action.value));
+                    match &action.target {
+                        fugue_ir::HandlerActionTarget::Input { endpoint } => {
+                            hash.str("input");
+                            hash.str(endpoint.operator.as_str());
+                            hash.str(&endpoint.port);
+                        }
+                        fugue_ir::HandlerActionTarget::Effect {
+                            operator,
+                            action,
+                            label,
+                            fixed,
+                        } => {
+                            hash.str("effect");
+                            hash.str(operator.as_str());
+                            hash.str(action);
+                            hash.str(label);
+                            for (name, value) in fixed {
+                                hash.str(name);
+                                hash.str(&format!("{value:?}"));
+                            }
+                        }
+                    }
+                    for (name, value) in &action.arguments {
+                        hash.str(name);
+                        hash.str(&format!("{value:?}"));
+                    }
                 }
             }
         }
@@ -264,7 +287,11 @@ fn check_handlers(
             continue;
         };
         for action in &handler.actions {
-            let Some(target_node) = node_of.get(&action.target.operator) else {
+            let operator = match &action.target {
+                fugue_ir::HandlerActionTarget::Input { endpoint } => &endpoint.operator,
+                fugue_ir::HandlerActionTarget::Effect { operator, .. } => operator,
+            };
+            let Some(target_node) = node_of.get(operator) else {
                 continue;
             };
             if event_node != target_node {

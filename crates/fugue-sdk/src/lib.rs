@@ -24,7 +24,9 @@ pub use audio::{
     AudioConfig, AudioContext, AudioPrepareError, AudioProcessor, AudioView, AudioViewMut,
 };
 pub use builder::{BuildError, GraphBuilder, Instance, Signal, Sink};
-pub use registry::{OperatorDescriptor, Registry, RegistryError};
+pub use registry::{
+    ActionDescriptor, ActionParameter, OperatorDescriptor, Registry, RegistryError,
+};
 pub use traits::{
     ControlOperator, EffectBatch, EvalContext, InputError, InputIndex, InputPortRef, InputSnapshot,
     OperatorError, OutputBatch, OutputError, OutputIndex, OutputPortRef, PendingEffect,

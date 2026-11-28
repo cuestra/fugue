@@ -11,8 +11,8 @@ use fugue_ir::{
     schema::signal_of,
 };
 use fugue_sdk::{
-    ControlOperator, EffectBatch, EvalContext, GraphBuilder, InputSnapshot, OperatorError,
-    OutputBatch, Registry, registry::OperatorDescriptor,
+    ActionDescriptor, ControlOperator, EffectBatch, EvalContext, GraphBuilder, InputSnapshot,
+    OperatorError, OutputBatch, Registry, registry::OperatorDescriptor,
 };
 
 pub const SACN_EFFECT_LABEL: &str = "sacn";
@@ -47,6 +47,25 @@ pub fn registry() -> Registry {
                 }),
             )
             .summary("emit an event when a signal value changes"),
+        )
+        .unwrap();
+    registry
+        .register(
+            OperatorDescriptor::new(
+                "demo.command",
+                "0.1.0",
+                Vec::new(),
+                ExecutionClass::Effect,
+                Arc::new(|_params: &ParamMap| {
+                    Ok(Box::new(CommandEffect) as Box<dyn ControlOperator>)
+                }),
+            )
+            .summary("execute a named command action as an effect")
+            .with_action(
+                ActionDescriptor::new("set", "demo.command")
+                    .parameter("level", TypeSchema::F64)
+                    .fixed("channel", Value::I64(1)),
+            ),
         )
         .unwrap();
     registry
@@ -135,6 +154,20 @@ impl ControlOperator for Changes {
             }
         }
         self.previous = Some(current);
+        Ok(())
+    }
+}
+
+struct CommandEffect;
+
+impl ControlOperator for CommandEffect {
+    fn evaluate(
+        &mut self,
+        _ctx: &EvalContext,
+        _inputs: &InputSnapshot<'_>,
+        _outputs: &mut OutputBatch<'_>,
+        _effects: &mut EffectBatch<'_>,
+    ) -> Result<(), OperatorError> {
         Ok(())
     }
 }
