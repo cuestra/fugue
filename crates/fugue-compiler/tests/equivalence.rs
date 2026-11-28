@@ -55,6 +55,51 @@ fn textual_and_rust_frontends_are_semantically_equal() {
 }
 
 #[test]
+fn clock_and_edge_policy_refinement_match_the_builder() {
+    let source = r#"
+node A;
+node B;
+clock show = monotonic(period: 20ms);
+@A signal x: Signal<F64> = 0.0;
+@B let y = test.mul2(x);
+deploy {
+    edge y.x <- x { consistency: latest; timeout: 500ms; clock: show; }
+}
+"#;
+    let registry = registry();
+    let textual = compile("fixture", source, &registry);
+    assert!(!textual.has_errors(), "{:?}", textual.diagnostics);
+    let textual = textual.graph.unwrap();
+
+    let mut builder = GraphBuilder::new("fixture", &registry);
+    builder.declare_node("A").unwrap();
+    builder.declare_node("B").unwrap();
+    builder
+        .declare_clock(
+            "show",
+            "monotonic",
+            Some(fugue_ir::Duration::from_millis(20)),
+        )
+        .unwrap();
+    let x = builder.declare_input::<f64>("x", Some(0.0)).unwrap();
+    builder.place_signal(&x, "A").unwrap();
+    let y = builder
+        .instantiate("y", "test.mul2", fugue_ir::ParamMap::new())
+        .unwrap();
+    builder.place(&y, "B").unwrap();
+    let sink = builder.sink::<f64>(&y, "x").unwrap();
+    let edge = builder.connect_latest(&x, &sink).unwrap();
+    builder
+        .set_edge_timeout(&edge, fugue_ir::Duration::from_millis(500))
+        .unwrap();
+    builder
+        .set_edge_clock(&edge, fugue_ir::ClockId::new("show"))
+        .unwrap();
+    let rust = builder.build().unwrap();
+    assert_eq!(textual, rust);
+}
+
+#[test]
 fn the_revision_is_the_same_for_both_frontends() {
     let registry = registry();
     let textual = compile("fixture", &textual(), &registry).graph.unwrap();

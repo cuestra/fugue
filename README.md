@@ -4,13 +4,13 @@ A Rust-native runtime for distributed, time-aware, heterogeneous dataflow:
 show control, installations, audio, video, device orchestration. The design and
 the language are drafted in `docs/`.
 
-This repository has **milestones 1–5 of `docs/DESIGN.md` §18 complete**: the
+This repository has **milestones 1–6 of `docs/DESIGN.md` §18 complete**: the
 local layer, a two-node distributed control profile, the media vertical slice,
-and clock/lifecycle coordinated playback. The local layer is graph IR,
-validation, a typed Rust builder, a manual operator registry, a logical-time
-executor, and recorded-cause replay. It demonstrates the diamond consistency
-case, delayed feedback, scheduled actions under virtual time, and a run replayed
-to the same tags, commits, effects and diagnostics.
+clock/lifecycle coordinated playback, and a text frontend with a `fugue` CLI.
+The local layer is graph IR, validation, a typed Rust builder, a manual operator
+registry, a logical-time executor, and recorded-cause replay. It demonstrates
+the diamond consistency case, delayed feedback, scheduled actions under virtual
+time, and a run replayed to the same tags, commits, effects and diagnostics.
 
 Milestone 3.1 adds `fugue-dist`: a validated graph is split by explicit
 placement into one plan per node, every cross-node edge is recorded on both
@@ -44,9 +44,12 @@ Milestone 5 adds `fugue-clock` and the lifecycle layer: show/local clock
 mapping with drift/step rejection, absolute executor time, prepared/armed
 scheduled players, PREPARE/ARM/START/STOP over QUIC, start reports and a
 two-process coordinated-playback test. `docs/TIMING.md` records the implemented
-timing profile and measured behavior. Milestone 6 is planned in
-`docs/MILESTONE_6.md`: a span-preserving text frontend, resolver/lowering to the
-canonical IR, diagnostics and a `fugue` CLI.
+timing profile and measured behavior. Milestone 6 adds `fugue-compiler` and
+`fugue-cli`: a hand-written span-preserving lexer/parser, resolver and v1
+lowering to the canonical IR, stable diagnostics with rendered source locations,
+`fugue check`, `inspect` and `build`, and textual/Rust graph-equivalence tests.
+`docs/CLI.md` records the implemented source subset, CLI behavior and every
+deferral.
 
 ## Layout
 
@@ -58,6 +61,8 @@ crates/fugue-dist      planner, wire, memory fault matrix, coordinator/node, QUI
 crates/fugue-media     BLAKE3 asset store, Symphonia decoder, DSP, offline and optional CPAL output
 crates/fugue-io        dependency-free OSC and sACN/E1.31 codecs and UDP adapters
 crates/fugue-clock     show/local clock mapping, synthetic/system clocks and admission
+crates/fugue-compiler  text frontend: lexer, parser, resolver, v1 IR lowering and diagnostics
+crates/fugue-cli       the `fugue` binary: check, inspect and build
 crates/fugue-demo      audio/lighting and scheduled-playback fixtures, children and tests
 docs/LANGUAGE_SPEC.md  language draft (0.3)
 docs/DESIGN.md         technical design draft (0.3)
@@ -66,15 +71,18 @@ docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.7 boundary
 docs/MILESTONE_4.md    asset, audio, OSC, sACN and demo plan and 4.1–4.8 status
 docs/MEDIA.md          implemented media profile, reproduction and deferrals
 docs/MILESTONE_5.md    clocks, lifecycle, timing and coordinated-playback plan/status
-docs/MILESTONE_6.md    text frontend, CLI, diagnostics and frontend-equivalence plan
+docs/MILESTONE_6.md    text frontend, CLI, diagnostics and frontend-equivalence plan/status
+docs/CLI.md            implemented text subset, CLI commands, diagnostics and deferrals
 docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 ```
 
 Dependency direction is one way: `fugue-ir` ← `fugue-sdk` ← `fugue-runtime`,
-`fugue-ir` ← `fugue-dist`, `fugue-ir` ← `fugue-sdk` ← `fugue-media`, and
-`fugue-ir` ← `fugue-clock`. `fugue-io` is a standalone protocol/transport crate;
-the audio/OSC bridge lives in the media and demo integration tests. `fugue-demo`
+`fugue-ir` ← `fugue-dist`, `fugue-ir` ← `fugue-sdk` ← `fugue-media`,
+`fugue-ir` ← `fugue-clock`, and `fugue-ir` ← `fugue-sdk` ← `fugue-compiler`.
+`fugue-cli` is the process boundary over `fugue-compiler`, `fugue-dist` and the
+built-in demo registry. `fugue-io` is a standalone protocol/transport crate; the
+audio/OSC bridge lives in the media and demo integration tests. `fugue-demo`
 combines the media, I/O, clock and distributed crates for the two-process demos.
 The IR is data, so a graph authored here can be shipped to a node that has no SDK
 code at all; operators are resolved by `(kind, version)` at deployment.
@@ -82,19 +90,28 @@ code at all; operators are resolved by `(kind, version)` at deployment.
 ## Try it
 
 ```sh
-cargo test          # 138 integration tests and 2 doctests: conformance, validation,
+cargo test          # 170 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
                     # scenario replay, audio contracts, assets, decoding, DSP,
                     # the device callback, OSC/sACN codecs, UDP loopback, clock
-                    # mapping, lifecycle and scheduled two-process playback
-cargo run -p ...    # nothing to run yet: no CLI until milestone 6
+                    # mapping, lifecycle, scheduled two-process playback, the text
+                    # frontend, diagnostics, CLI and frontend equivalence
+cargo run -p fugue-cli --bin fugue -- check FILE
+cargo run -p fugue-cli --bin fugue -- inspect FILE
+cargo run -p fugue-cli --bin fugue -- build FILE --json
 ```
 
 The shortest way to see the shape of the API is
 `crates/fugue-runtime/tests/diamond.rs`: it builds `x → (a = 2x, b = x + 1) → c
 = a + b`, runs it under virtual time, and asserts that `c` commits `31` and `61`
 and never the mixed-version `51` that a naive evaluator would publish.
+
+`crates/fugue-compiler/tests/equivalence.rs` builds the same scalar diamond and a
+clock/edge-policy graph through the text compiler and `GraphBuilder`, then
+asserts semantic graph equality and equal deployment revisions.
+`crates/fugue-cli/tests/cli.rs` exercises check, inspect, build, JSON summaries,
+diagnostic spans, warning policy and exit codes.
 
 `crates/fugue-runtime/tests/trace.rs` shows the recording boundary: enable
 recording, drive the executor, keep the `Trace`, and replay it into a fresh
@@ -163,4 +180,9 @@ datagrams, remote effects and production PKI.
 sample-accurate automation, resampling/downmix/hot-plug, remote asset transfer,
 prepared/armed readiness, video, production devices, the remaining OSC subset,
 and sACN multicast/sync/discovery.
+
+`docs/CLI.md` §7 lists the frontend deferrals: native module loading, full unit
+algebra, assets/events/handlers/sequences in lowering, spatial bind/observe,
+exports and textual delayed edges, `fugue run`/`deploy`, canonical graph
+serialization, complete parser recovery and production packaging.
 

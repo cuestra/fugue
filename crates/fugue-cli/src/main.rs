@@ -36,16 +36,32 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut deny_warnings = false;
     let mut json = false;
     let mut path = None;
-    for arg in &args[1..] {
+    let mut registry_name = None;
+    let mut index = 1usize;
+    while index < args.len() {
+        let arg = &args[index];
         match arg.as_str() {
             "--deny-warnings" => deny_warnings = true,
             "--json" => json = true,
+            "--registry" => {
+                index += 1;
+                let name = args
+                    .get(index)
+                    .ok_or_else(|| "`--registry` needs a name such as `demo`".to_owned())?;
+                if name != "demo" {
+                    return Err(format!(
+                        "unknown registry `{name}`; the built-in registry is `demo`"
+                    ));
+                }
+                registry_name = Some(name.clone());
+            }
             "-" => path = Some("-".to_owned()),
             other if other.starts_with('-') => {
                 return Err(format!("unknown option `{other}`"));
             }
             other => path = Some(other.to_owned()),
         }
+        index += 1;
     }
     let path = path.ok_or_else(|| format!("{command} needs a source file"))?;
     let source = read_source(&path)?;
@@ -54,7 +70,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     } else {
         path.clone()
     };
-    let registry = builtin_registry();
+    let registry = builtin_registry(registry_name.as_deref());
     let output = compile_file("fugue", file, &source, &registry);
 
     match command.as_str() {
@@ -92,8 +108,11 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     }
 }
 
-fn builtin_registry() -> Registry {
-    fugue_demo::fixture::registry()
+fn builtin_registry(name: Option<&str>) -> Registry {
+    match name {
+        None | Some("demo") => fugue_demo::fixture::registry(),
+        Some(other) => panic!("validated registry `{other}` is not implemented"),
+    }
 }
 
 fn read_source(path: &str) -> Result<String, String> {
@@ -159,6 +178,15 @@ fn print_inspect(output: &CompileOutput) {
             .collect::<Vec<_>>()
             .join(", ")
     );
+    println!(
+        "clocks: {}",
+        graph
+            .clocks
+            .iter()
+            .map(|clock| clock.id.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
     println!("operators: {}", graph.operators.len());
     for operator in &graph.operators {
         let placement = operator
@@ -174,8 +202,9 @@ fn print_inspect(output: &CompileOutput) {
     println!("edges: {}", graph.edges.len());
     println!("inputs: {}", graph.inputs.len());
     println!("exports: {}", graph.exports.len());
-    if let Some(revision) = revision(output) {
-        println!("revision: {revision}");
+    match revision(output) {
+        Some(revision) => println!("revision: {revision}"),
+        None => println!("revision: unavailable (graph does not plan)"),
     }
 }
 
@@ -222,7 +251,7 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--deny-warnings]\n  fugue inspect FILE\n  fugue build FILE [--json]\n  fugue --version\n\nUse `-` for stdin.",
+        "fugue {}\n\nUsage:\n  fugue check FILE [--deny-warnings] [--registry demo]\n  fugue inspect FILE [--registry demo]\n  fugue build FILE [--json] [--registry demo]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.",
         env!("CARGO_PKG_VERSION")
     );
 }

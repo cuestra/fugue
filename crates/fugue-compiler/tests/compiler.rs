@@ -59,12 +59,48 @@ fn unknown_operators_and_bindings_are_diagnosed() {
 }
 
 #[test]
+fn duplicate_modules_are_diagnosed() {
+    let found = errors("import audio;\nimport audio;\n");
+    assert!(found.contains(&"E_DUPLICATE_MODULE"), "{found:?}");
+}
+
+#[test]
 fn type_units_and_unsupported_constructs_are_diagnosed() {
     assert!(errors("signal x: Signal<F64> = true;\n").contains(&"E_TYPE_MISMATCH"));
     assert!(errors("signal x: Signal<F64> = 2dB;\n").contains(&"E_UNSUPPORTED_UNIT"));
     assert!(errors("event go: Event<Unit> = input;\n").contains(&"E_UNSUPPORTED_EVENT"));
     assert!(errors("scene room { }\n").contains(&"E_UNSUPPORTED_LOWERING"));
     assert!(errors("asset thunder: Audio = \"thunder.wav\";\n").contains(&"E_UNSUPPORTED_ASSET"));
+}
+
+#[test]
+fn multiple_top_level_parse_errors_are_reported_without_a_graph() {
+    let output = compile("fixture", "let x = ;\nlet y = ;\n", &registry());
+    assert!(output.graph.is_none());
+    assert_eq!(
+        output
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "E_PARSE")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn negative_scalar_initial_values_are_constants() {
+    let source = "signal x: Signal<F64> = -2.5;\n";
+    let output = compile("fixture", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert_eq!(
+        graph
+            .operator(&fugue_ir::OperatorId::new("x"))
+            .unwrap()
+            .params
+            .get("initial"),
+        Some(&fugue_ir::ParamValue::F64(-2.5))
+    );
 }
 
 #[test]
@@ -80,5 +116,12 @@ fn placement_and_deploy_checks_are_structured() {
     assert!(
         errors("node A;\nsignal x: Signal<F64> = 0.0;\nlet y = test.mul2(x);\ny.x <- x;\n")
             .contains(&"E_MULTIPLE_PRODUCERS")
+    );
+    assert!(
+        errors(
+            "node A;\nclock show = monotonic(period: 20ms);\nsignal x: Signal<F64> = 0.0;\n\
+         let y = test.mul2(x);\ndeploy { edge y.x <- x { clock: missing; } }\n"
+        )
+        .contains(&"E_UNKNOWN_CLOCK")
     );
 }

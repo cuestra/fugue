@@ -13,5 +13,5 @@ pub mod source;
 
 pub use compiler::{CompileDiagnostic, CompileOutput, compile, compile_file};
 pub use lexer::{Token, TokenKind, lex};
-pub use parser::{ParseError, parse};
+pub use parser::{ParseError, ParseOutput, parse, parse_with_recovery};
 pub use source::{Location, SourceMap, Span};

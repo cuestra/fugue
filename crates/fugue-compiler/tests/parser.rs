@@ -2,7 +2,7 @@
 
 use fugue_compiler::ast::{BinaryOp, BindingKind, Expr, Item};
 use fugue_compiler::lexer::TokenKind;
-use fugue_compiler::{lex, parse};
+use fugue_compiler::{lex, parse, parse_with_recovery};
 
 #[test]
 fn the_lexer_tracks_units_strings_comments_and_arrows() {
@@ -113,4 +113,38 @@ fn malformed_input_reports_a_span() {
     let error = parse("let x = ;").unwrap_err();
     assert!(error.span.start > 0);
     assert!(error.message.contains("expression"));
+}
+
+#[test]
+fn the_language_spec_opening_example_parses() {
+    let source = r#"
+import audio::{player, gain, output};
+import osc;
+asset thunder: Audio = "assets/thunder.wav";
+clock show = ptp(domain: 0);
+node foh;
+node stage;
+
+@stage event go: Event<Unit> = osc.trigger("/go");
+@foh let p = player(thunder);
+@foh signal level: Signal<Decibels> = constant(-12dB);
+@foh output("main") <- p.audio |> gain(level);
+on go { p.play(at: show.now() + 200ms); }
+"#;
+    let program = parse(source).unwrap();
+    assert_eq!(program.items.len(), 11);
+}
+
+#[test]
+fn top_level_errors_are_recovered_without_dropping_later_items() {
+    let parsed = parse_with_recovery("let x = ;\nlet y = ;\nnode A;\n").unwrap();
+    assert_eq!(parsed.errors.len(), 2, "{:?}", parsed.errors);
+    assert!(matches!(parsed.program.items.as_slice(), [Item::Node(_)]));
+}
+
+#[test]
+fn lexical_errors_have_their_own_code() {
+    let error = parse("let x = 1 & 2;").unwrap_err();
+    assert_eq!(error.code, "E_LEX");
+    assert!(error.span.start >= 8);
 }

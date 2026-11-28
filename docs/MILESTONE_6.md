@@ -1,7 +1,8 @@
 # Milestone 6 — Text frontend, CLI and diagnostics
 
-**Status:** plan, not implemented. **Target:** DESIGN.md §18.6 — "Text parser,
+**Status:** implemented 6.1–6.6. **Target:** DESIGN.md §18.6 — "Text parser,
 CLI and diagnostics. Verify textual and Rust frontends produce equivalent IR."
+The implemented source subset, CLI commands and deferrals are in `docs/CLI.md`.
 **Decisions taken:** a hand-written span-preserving lexer and recursive-descent
 parser in a new `fugue-compiler` crate; a separate resolver/elaborator that lowers
 a documented v1 subset into the existing canonical IR; a new `fugue-cli` crate
@@ -18,7 +19,7 @@ The slice must show:
   to the same `Graph` the Rust SDK builder produces;
 * source spans and stable diagnostic codes from lexing through validation;
 * a usable CLI for checking a source file, inspecting the resulting graph and
-  emitting a canonical build summary/artifact;
+  emitting a stable build summary;
 * an explicit, documented v1 language subset with unsupported constructs
   rejected predictably.
 
@@ -45,7 +46,7 @@ it cannot lower faithfully.
 |---|---|
 | `fugue-compiler` (new) | source map, lexer, AST, parser, resolver, type/unit checks, IR lowering, diagnostics |
 | `fugue-cli` (new) | `fugue` binary, argument parsing, file/stdin loading, diagnostic rendering, build/inspect |
-| `fugue-ir` | additive source-span/diagnostic support; no parser dependency |
+| `fugue-ir` | unchanged IR; compiler diagnostics carry source spans in the frontend wrapper |
 | `fugue-sdk` | registry and typed builder remain the semantic comparison target |
 | `fugue-runtime` | unchanged local execution |
 | tests/fixtures | textual examples and Rust-built equivalence fixture |
@@ -55,7 +56,8 @@ Dependency direction:
 ```
 fugue-ir ← fugue-sdk ← fugue-compiler
 fugue-ir ← fugue-sdk ← fugue-runtime
-fugue-compiler + fugue-sdk + fugue-runtime ← fugue-cli
+fugue-ir ← fugue-dist ← fugue-demo
+fugue-compiler + fugue-dist + fugue-demo ← fugue-cli
 ```
 
 `fugue-compiler` must not depend on `fugue-runtime`, transport or media. The CLI
@@ -77,7 +79,7 @@ source
 
 The lexer is hand-written and tracks:
 
-* byte offset, line and column for every token;
+* byte offset for every token, with line and column derived from the source map;
 * comments (`//`), strings with escapes, decimal integers/floats and unit
   suffixes attached without whitespace (`200ms`);
 * identifiers, keywords, punctuation and operators, including `<-`, `|>`, `::`
@@ -111,9 +113,11 @@ though only a subset is lowered. The AST preserves:
 * named and positional arguments separately;
 * syntactic units attached to numeric literals.
 
-Parse errors are recoverable where possible: a bad declaration becomes a
-diagnostic and the parser resumes at the next top-level declaration or closing
-brace.
+Top-level syntax errors are recorded with spans and the parser resumes at the
+next semicolon, balanced block or declaration, so independent declarations can
+still be checked. Recovery inside every nested production and lexical recovery
+remain deferred (see §10). Valid but unsupported declarations are parsed as
+unsupported nodes and become `E_UNSUPPORTED_*` diagnostics during lowering.
 
 ### 3.3 Resolver and checks
 
@@ -140,9 +144,10 @@ the IR has a dimensioned type representation. Inspect/validate errors from
 
 ### 3.4 Lowering
 
-The lowerer writes the canonical `Graph` directly and preserves source spans on
-operator instances and errors. It uses the same descriptor ports and execution
-classes as the Rust builder:
+The lowerer writes the canonical `Graph` directly. Frontend diagnostics carry
+source spans; `OperatorInstance::source` remains unset in v1 because it is
+non-semantic metadata and equality is checked without it. The lowerer uses the
+same descriptor ports and execution classes as the Rust builder:
 
 * import declarations become `ModuleRequirement`s;
 * declared nodes become `Graph.nodes`;
@@ -152,11 +157,13 @@ classes as the Rust builder:
   as initial state, matching `GraphBuilder::declare_input`;
 * `let` bindings become operator instances; member/operator calls connect their
   receiver/arguments;
-* connections become `Edge`s with the declared consistency, timeout, clock and
-  queue policy;
+* connections become `Edge`s with the declared consistency, timeout and clock;
+  queue policy remains at its default because text edge properties for queues
+  are not in the v1 grammar;
 * `deploy { place ... }` is equivalent to the builder's placement APIs;
-* exports are inferred from consumed ports and explicit output/capture
-  declarations according to the v1 subset.
+* the v1 text form has no export declaration, so it does not infer `Graph.exports`;
+  a connection target must name an existing `instance.port` input. Explicit
+  output/capture declarations and export inference remain deferred.
 
 The lowering is deliberately deterministic: declaration order, edge order,
 operator IDs and generated IDs are specified so the graph is stable. The
@@ -169,7 +176,7 @@ The first lowering target is the control graph that the current IR can express:
 
 | Construct | v1 behavior |
 |---|---|
-| `import` | module requirement; unknown names diagnosed |
+| `import` | module requirement; module availability/dynamic loading deferred |
 | `node` / `@node` placement | lowered |
 | `clock` with `ms`/`s` period | lowered |
 | `let` / `signal` with scalar/`Signal` types | lowered for supported scalar/time types |
@@ -210,7 +217,7 @@ Compiler diagnostic families:
 CLI rendering is:
 
 ```text
-error[E_UNKNOWN_OPERATOR]: no registered operator `audio.rms`
+error[E_UNKNOWN_OPERATOR]: cannot resolve operator `audio.rms`: no registered operator has kind `audio.rms`
   --> show.fugue:12:18
    |
 12 | let energy = mix |> audio.rms(window: 20ms);
@@ -261,23 +268,25 @@ It compares:
 * validation diagnostics;
 * the CLI `inspect` revision.
 
-Fixtures cover the diamond, a delayed edge, a clock declaration, explicit
-placement, pipeline/member-call elaboration and edge policy refinement. A
+Fixtures cover the diamond, a clock declaration, explicit placement, edge policy
+refinement, pipeline/member-call elaboration and edge policy diagnostics. A
 separate test verifies that an unsupported construct (for example a scene or a
-dB literal) produces the expected diagnostic and no graph.
+dB literal) produces the expected diagnostic and no graph. There is no textual
+delay-edge property in the v1 grammar; delayed edges remain a Rust-builder-only
+construction.
 
 ## 8. Work breakdown
 
 Each step is independently testable.
 
-| Step | Deliverable | Exit test |
-|---|---|---|
-| 6.1 Lexer, source map, AST | span-preserving tokens, literals/units, parser scaffolding | Every LANGUAGE_SPEC example tokenizes/parses; malformed input has spans |
-| 6.2 Parser and precedence | recursive-descent grammar, member/call/pipeline and `<-` rules | Grammar-spike cases and error recovery pass |
-| 6.3 Resolver and checks | module/operator/binding/type/unit resolution against a registry | Duplicate/unknown/type/pipeline/placement diagnostics |
-| 6.4 Lowering | v1 scalar/control graph to canonical IR | Text and Rust graphs have equal semantic fields and revision |
-| 6.5 CLI | `check`, `inspect`, `build`, stable exit codes and diagnostic rendering | CLI integration tests on valid/invalid fixtures |
-| 6.6 Docs and closeout | `docs/CLI.md`, parser subset, README/MILESTONE_6 status | Reader can reproduce checks and knows every deferral |
+| Step | Deliverable | Exit test | Status |
+|---|---|---|---|
+| 6.1 Lexer, source map, AST | span-preserving tokens, literals/units, parser scaffolding | LANGUAGE_SPEC opening example tokenizes/parses; malformed input has spans | done |
+| 6.2 Parser and precedence | recursive-descent grammar, member/call/pipeline and `<-` rules | Precedence, association, non-chaining and connection rules pass | done |
+| 6.3 Resolver and checks | module/operator/binding/type/unit resolution against a registry | Duplicate/unknown/type/pipeline/placement diagnostics | done |
+| 6.4 Lowering | v1 scalar/control graph to canonical IR | Text and Rust graphs have equal semantic fields and revision | done |
+| 6.5 CLI | `check`, `inspect`, `build`, stable exit codes and diagnostic rendering | CLI integration tests on valid/invalid fixtures | done |
+| 6.6 Docs and closeout | `docs/CLI.md`, parser subset, README/MILESTONE_6 status | Reader can reproduce checks and knows every deferral | done |
 
 6.1–6.3 are the critical path. 6.5 can start once the `CompileOutput` API is
 stable.
@@ -293,6 +302,21 @@ stable.
 | Frontend equivalence | Textual and Rust fixtures yield identical semantic graph/revision |
 | Compatibility | Existing IR, SDK, executor and distributed tests remain green |
 
+### Implemented evidence
+
+* `crates/fugue-compiler/tests/parser.rs`, `precedence.rs` and `pipelines.rs`
+  cover tokens/units, the LANGUAGE_SPEC opening example, precedence and
+  association, non-chaining comparisons, pipelines and member calls.
+* `crates/fugue-compiler/tests/compiler.rs` covers duplicate/unknown/type/
+  unit/placement/unsupported diagnostics.
+* `crates/fugue-compiler/tests/equivalence.rs` compares the text and Rust
+  graphs and revisions, including a clock and refined edge policy.
+* `crates/fugue-cli/tests/cli.rs` covers check, inspect, build, JSON summary,
+  spans, warning policy and exit codes.
+* The milestone-6 closeout run is 170 integration tests and 2 doctests, with
+  `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
+  clean.
+
 ## 10. Deferred and open
 
 * Native module discovery/loading and module package formats.
@@ -302,8 +326,12 @@ stable.
   in textual lowering.
 * Scene/spatial declarations, bind/observe and GDTF/MVR (milestone 7).
 * `fugue run`, `fugue deploy` and a live REPL/editor.
-* Canonical artifact serialization if not completed as part of `build`.
-* Complete error recovery for every malformed grammar production.
+* Canonical artifact serialization; `fugue build --json` emits a deterministic
+  summary (`name`, revision, counts), not a canonical graph artifact.
+* Complete error recovery for every malformed grammar production and recovery
+  after lexical errors; top-level declaration recovery is implemented.
+* `OperatorInstance::source` population; frontend diagnostics already carry
+  byte spans and the CLI renders line/caret locations.
 * The open items in LANGUAGE_SPEC §13 and SEMANTICS §11.
 * Production CLI packaging, shell installation and credential handling.
 

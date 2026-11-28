@@ -12,9 +12,9 @@ use fugue_sdk::builder::{CORE_VERSION, SOURCE_KIND};
 
 use crate::ast::{
     Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl as AstClock, Connection, DeployStmt,
-    Expr, Item, Literal, Program, TypeExpr, UnsupportedDecl,
+    Expr, Item, Literal, Program, TypeExpr, UnaryOp, UnsupportedDecl,
 };
-use crate::parser::parse;
+use crate::parser::parse_with_recovery;
 use crate::source::{SourceMap, Span};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,22 +61,7 @@ impl CompileOutput {
 }
 
 pub fn compile(name: &str, source: &str, registry: &Registry) -> CompileOutput {
-    let source_map = SourceMap::new("<source>", source);
-    let program = match parse(source) {
-        Ok(program) => program,
-        Err(error) => {
-            return CompileOutput {
-                source_map,
-                graph: None,
-                diagnostics: vec![CompileDiagnostic::error(
-                    "E_PARSE",
-                    error.message,
-                    Some(error.span),
-                )],
-            };
-        }
-    };
-    compile_program(name, source_map, &program, registry)
+    compile_source(name, SourceMap::new("<source>", source), source, registry)
 }
 
 pub fn compile_file(
@@ -85,22 +70,41 @@ pub fn compile_file(
     source: &str,
     registry: &Registry,
 ) -> CompileOutput {
-    let source_map = SourceMap::new(file, source);
-    let program = match parse(source) {
-        Ok(program) => program,
+    compile_source(name, SourceMap::new(file, source), source, registry)
+}
+
+fn compile_source(
+    name: &str,
+    source_map: SourceMap,
+    source: &str,
+    registry: &Registry,
+) -> CompileOutput {
+    let parsed = match parse_with_recovery(source) {
+        Ok(parsed) => parsed,
         Err(error) => {
             return CompileOutput {
                 source_map,
                 graph: None,
                 diagnostics: vec![CompileDiagnostic::error(
-                    "E_PARSE",
+                    error.code,
                     error.message,
                     Some(error.span),
                 )],
             };
         }
     };
-    compile_program(name, source_map, &program, registry)
+    if !parsed.errors.is_empty() {
+        return CompileOutput {
+            source_map,
+            graph: None,
+            diagnostics: parsed
+                .errors
+                .into_iter()
+                .map(|error| CompileDiagnostic::error(error.code, error.message, Some(error.span)))
+                .collect(),
+        };
+    }
+    compile_program(name, source_map, &parsed.program, registry)
 }
 
 fn compile_program(
@@ -186,11 +190,24 @@ impl<'r> Lowerer<'r> {
         for item in &program.items {
             match item {
                 Item::Import(import) => {
-                    let module = import.path.join("::");
-                    self.graph.modules.push(fugue_ir::ModuleRequirement {
-                        module: ModuleName::new(module),
-                        version: "0.3".to_owned(),
-                    });
+                    let module = ModuleName::new(import.path.join("::"));
+                    if self
+                        .graph
+                        .modules
+                        .iter()
+                        .any(|requirement| requirement.module == module)
+                    {
+                        self.error(
+                            "E_DUPLICATE_MODULE",
+                            format!("module `{module}` is imported twice"),
+                            import.span,
+                        );
+                    } else {
+                        self.graph.modules.push(fugue_ir::ModuleRequirement {
+                            module,
+                            version: "0.3".to_owned(),
+                        });
+                    }
                 }
                 Item::Node(_) => {}
                 Item::Clock(clock) => self.lower_clock(clock),
@@ -296,15 +313,22 @@ impl<'r> Lowerer<'r> {
         }
         match binding.kind {
             BindingKind::Let => {
-                let Expr::Call { .. } = &binding.expr else {
+                if !matches!(
+                    &binding.expr,
+                    Expr::Call { .. }
+                        | Expr::Binary {
+                            op: BinaryOp::Pipe,
+                            ..
+                        }
+                ) {
                     self.error(
                         "E_BINDING_EXPRESSION",
                         "`let` bindings must instantiate an operator",
                         binding.span,
                     );
                     return;
-                };
-                let symbol = self.lower_call_expr(
+                }
+                let symbol = self.lower_named_expr(
                     &binding.expr,
                     &binding.name,
                     binding.placement.as_deref(),
@@ -325,8 +349,8 @@ impl<'r> Lowerer<'r> {
                 let Some(schema) = self.type_schema(ty) else {
                     return;
                 };
-                if let Expr::Literal { value, span } = &binding.expr {
-                    let Some(value) = self.literal_value(value, *span) else {
+                if let Some((literal, span)) = constant_literal(&binding.expr) {
+                    let Some(value) = self.literal_value(&literal, span) else {
                         return;
                     };
                     let Some(inner) = schema_element(&schema) else {
@@ -344,7 +368,7 @@ impl<'r> Lowerer<'r> {
                                 "initial value is {} but signal element is {inner}",
                                 value.schema()
                             ),
-                            *span,
+                            span,
                         );
                         return;
                     }
@@ -367,7 +391,32 @@ impl<'r> Lowerer<'r> {
                     self.graph.inputs.push(endpoint.clone());
                     self.symbols
                         .insert(binding.name.clone(), Symbol { endpoint, schema });
-                } else if let Some(symbol) = self.lower_expr(&binding.expr) {
+                } else {
+                    let symbol = match &binding.expr {
+                        Expr::Call { .. }
+                        | Expr::Binary {
+                            op: BinaryOp::Pipe, ..
+                        } => self.lower_named_expr(
+                            &binding.expr,
+                            &binding.name,
+                            binding.placement.as_deref(),
+                        ),
+                        _ => self.lower_expr(&binding.expr),
+                    };
+                    let Some(symbol) = symbol else {
+                        return;
+                    };
+                    if !schema.is_compatible_with(&symbol.schema) {
+                        self.error(
+                            "E_TYPE_MISMATCH",
+                            format!(
+                                "declared signal type is {schema} but producer is {}",
+                                symbol.schema
+                            ),
+                            binding.span,
+                        );
+                        return;
+                    }
                     self.symbols.insert(binding.name.clone(), symbol);
                 }
             }
@@ -400,7 +449,12 @@ impl<'r> Lowerer<'r> {
                     );
                     return;
                 }
-                let id = OperatorId::new(target.first().cloned().unwrap_or_default());
+                let target_name = target.first().cloned().unwrap_or_default();
+                let id = self
+                    .symbols
+                    .get(&target_name)
+                    .map(|symbol| symbol.endpoint.operator.clone())
+                    .unwrap_or_else(|| OperatorId::new(target_name));
                 if let Some(operator) = self
                     .graph
                     .operators
@@ -472,8 +526,22 @@ impl<'r> Lowerer<'r> {
                         }
                         "clock" => {
                             if let Expr::Path { segments, .. } = value {
-                                self.graph.edges[index].clock =
-                                    Some(ClockId::new(segments.join("::")));
+                                let clock = ClockId::new(segments.join("::"));
+                                if self.clocks.contains(&clock) {
+                                    self.graph.edges[index].clock = Some(clock);
+                                } else {
+                                    self.error(
+                                        "E_UNKNOWN_CLOCK",
+                                        format!("edge names undeclared clock `{clock}`"),
+                                        value.span(),
+                                    );
+                                }
+                            } else {
+                                self.error(
+                                    "E_EDGE_CLOCK",
+                                    "edge clock must name a declared clock",
+                                    value.span(),
+                                );
                             }
                         }
                         "fallback" => self.warning(
@@ -539,52 +607,7 @@ impl<'r> Lowerer<'r> {
                 let left = self.lower_expr(left)?;
                 let id = format!("__expr{}", self.next_generated);
                 self.next_generated += 1;
-                match right.as_ref() {
-                    Expr::Call { callee, args, span } => {
-                        let mut all = Vec::with_capacity(args.len() + 1);
-                        all.push(Arg {
-                            name: None,
-                            value: Expr::Path {
-                                segments: vec![left.endpoint.operator.as_str().to_owned()],
-                                span: Span::new(0, left.endpoint.operator.as_str().len()),
-                            },
-                            span: Span::new(0, left.endpoint.operator.as_str().len()),
-                        });
-                        all.extend(args.iter().cloned());
-                        let call = Expr::Call {
-                            callee: callee.clone(),
-                            args: all,
-                            span: *span,
-                        };
-                        self.lower_call_expr(&call, &id, None)
-                    }
-                    Expr::Path { segments, span } => {
-                        let call = Expr::Call {
-                            callee: Box::new(Expr::Path {
-                                segments: segments.clone(),
-                                span: *span,
-                            }),
-                            args: vec![Arg {
-                                name: None,
-                                value: Expr::Path {
-                                    segments: vec![left.endpoint.operator.as_str().to_owned()],
-                                    span: Span::new(0, left.endpoint.operator.as_str().len()),
-                                },
-                                span: Span::new(0, left.endpoint.operator.as_str().len()),
-                            }],
-                            span: *span,
-                        };
-                        self.lower_call_expr(&call, &id, None)
-                    }
-                    _ => {
-                        self.error(
-                            "E_UNSUPPORTED_PIPELINE",
-                            "pipeline source must be a call or operator path",
-                            *span,
-                        );
-                        None
-                    }
-                }
+                self.lower_pipeline_rhs(right, left, &id, None, *span)
             }
             Expr::Literal { span, .. } => {
                 self.error(
@@ -605,6 +628,57 @@ impl<'r> Lowerer<'r> {
         }
     }
 
+    fn lower_named_expr(
+        &mut self,
+        expr: &Expr,
+        instance_id: &str,
+        placement: Option<&str>,
+    ) -> Option<Symbol> {
+        match expr {
+            Expr::Call { .. } => self.lower_call_expr(expr, instance_id, placement),
+            Expr::Binary {
+                op: BinaryOp::Pipe,
+                left,
+                right,
+                span,
+            } => {
+                let left = self.lower_expr(left)?;
+                self.lower_pipeline_rhs(right, left, instance_id, placement, *span)
+            }
+            _ => self.lower_expr(expr),
+        }
+    }
+
+    fn lower_pipeline_rhs(
+        &mut self,
+        right: &Expr,
+        piped: Symbol,
+        instance_id: &str,
+        placement: Option<&str>,
+        span: Span,
+    ) -> Option<Symbol> {
+        match right {
+            Expr::Call { callee, args, .. } => {
+                self.lower_call_parts(callee, args, Some(piped), instance_id, placement, span)
+            }
+            Expr::Path { segments, span } => {
+                let callee = Expr::Path {
+                    segments: segments.clone(),
+                    span: *span,
+                };
+                self.lower_call_parts(&callee, &[], Some(piped), instance_id, placement, *span)
+            }
+            _ => {
+                self.error(
+                    "E_UNSUPPORTED_PIPELINE",
+                    "the right side of `|>` must be an operator call or path",
+                    span,
+                );
+                None
+            }
+        }
+    }
+
     fn lower_call_expr(
         &mut self,
         expr: &Expr,
@@ -615,17 +689,34 @@ impl<'r> Lowerer<'r> {
             self.error("E_CALL", "expected an operator call", expr.span());
             return None;
         };
-        let Expr::Path { segments, .. } = callee.as_ref() else {
+        self.lower_call_parts(callee, args, None, instance_id, placement, *span)
+    }
+
+    /// Resolve and instantiate one operator call.
+    ///
+    /// `receiver` is already-lowered syntax that has to become the first
+    /// positional argument: either the fed value from `|>` or the receiver of
+    /// a member call such as `p.play()`. Ordinary module calls pass `None`.
+    fn lower_call_parts(
+        &mut self,
+        callee: &Expr,
+        args: &[Arg],
+        piped: Option<Symbol>,
+        instance_id: &str,
+        placement: Option<&str>,
+        span: Span,
+    ) -> Option<Symbol> {
+        let Expr::Path { segments, .. } = callee else {
             self.error("E_CALL", "callee must be an operator path", callee.span());
             return None;
         };
-        let kind = segments.join(".");
+        let (kind, receiver) = self.classify_callee(segments);
         let descriptor = match self.registry.resolve(&kind, None) {
             Ok(descriptor) => descriptor,
             Err(error) => {
                 self.error(
                     "E_UNKNOWN_OPERATOR",
-                    format!("no registered operator `{kind}`: {error}"),
+                    format!("cannot resolve operator `{kind}`: {error}"),
                     callee.span(),
                 );
                 return None;
@@ -636,7 +727,7 @@ impl<'r> Lowerer<'r> {
                 self.error(
                     "E_UNKNOWN_NODE",
                     format!("placement names undeclared node `{node}`"),
-                    *span,
+                    span,
                 );
                 return None;
             }
@@ -646,7 +737,7 @@ impl<'r> Lowerer<'r> {
             self.error(
                 "E_DUPLICATE_OPERATOR",
                 format!("operator `{id}` already exists"),
-                *span,
+                span,
             );
             return None;
         }
@@ -684,10 +775,41 @@ impl<'r> Lowerer<'r> {
             source: None,
         });
 
-        let mut named: BTreeSet<&str> = BTreeSet::new();
         let mut positional = 0usize;
+        let mut consumed_named: BTreeSet<String> = BTreeSet::new();
+        let mut injected = Vec::new();
+        if let Some(receiver) = receiver {
+            injected.push(receiver);
+        }
+        if let Some(piped) = piped {
+            injected.push(piped);
+        }
+        for source in injected {
+            let Some(port) = inputs.get(positional).cloned() else {
+                self.error(
+                    "E_TOO_MANY_ARGUMENTS",
+                    format!("operator `{kind}` has too many positional arguments"),
+                    span,
+                );
+                continue;
+            };
+            positional += 1;
+            self.connect_argument(&id, &port, source, span);
+        }
+
+        let mut saw_named = false;
         for arg in args {
-            let port = if let Some(name) = &arg.name {
+            if arg.name.is_some() {
+                saw_named = true;
+            } else if saw_named {
+                self.error(
+                    "E_ARGUMENT_ORDER",
+                    "positional arguments must precede named arguments",
+                    arg.span,
+                );
+                continue;
+            }
+            if let Some(name) = &arg.name {
                 if !inputs.iter().any(|port| &port.name == name) {
                     self.error(
                         "E_UNKNOWN_PORT",
@@ -696,7 +818,7 @@ impl<'r> Lowerer<'r> {
                     );
                     continue;
                 }
-                if !named.insert(name.as_str()) {
+                if !consumed_named.insert(name.clone()) {
                     self.error(
                         "E_DUPLICATE_ARGUMENT",
                         format!("argument `{name}` is repeated"),
@@ -704,46 +826,80 @@ impl<'r> Lowerer<'r> {
                     );
                     continue;
                 }
-                inputs
-                    .iter()
-                    .find(|port| &port.name == name)
-                    .unwrap()
-                    .clone()
-            } else {
-                let Some(port) = inputs.get(positional).cloned() else {
-                    self.error(
-                        "E_TOO_MANY_ARGUMENTS",
-                        format!("operator `{kind}` has too many positional arguments"),
-                        arg.span,
-                    );
-                    continue;
-                };
-                positional += 1;
-                port
-            };
-            let Some(source) = self.lower_expr(&arg.value) else {
-                continue;
-            };
-            if !port.schema.is_compatible_with(&source.schema) {
+            } else if inputs.get(positional).is_none() {
                 self.error(
-                    "E_TYPE_MISMATCH",
-                    format!(
-                        "argument for `{}.{}` is {} but port expects {}",
-                        id, port.name, source.schema, port.schema
-                    ),
+                    "E_TOO_MANY_ARGUMENTS",
+                    format!("operator `{kind}` has too many positional arguments"),
                     arg.span,
                 );
                 continue;
             }
-            self.connect(
-                source.endpoint,
-                Endpoint::new(id.clone(), port.name),
-                arg.span,
-            );
+            let Some(source) = self.lower_expr(&arg.value) else {
+                continue;
+            };
+            let port = if let Some(name) = &arg.name {
+                inputs
+                    .iter()
+                    .find(|port| &port.name == name)
+                    .expect("argument name was checked above")
+                    .clone()
+            } else {
+                let port = inputs[positional].clone();
+                positional += 1;
+                port
+            };
+            self.connect_argument(&id, &port, source, arg.span);
         }
         Some(Symbol {
             endpoint: Endpoint::new(id, output.name),
             schema: output.schema,
+        })
+    }
+
+    fn connect_argument(&mut self, id: &OperatorId, port: &PortSchema, source: Symbol, span: Span) {
+        if port.direction != Direction::Input {
+            return;
+        }
+        if !port.schema.is_compatible_with(&source.schema) {
+            self.error(
+                "E_TYPE_MISMATCH",
+                format!(
+                    "argument for `{}.{}` is {} but port expects {}",
+                    id, port.name, source.schema, port.schema
+                ),
+                span,
+            );
+            return;
+        }
+        self.connect(source.endpoint, Endpoint::new(id.clone(), &port.name), span);
+    }
+
+    /// A dotted callee is either a module-qualified operator (`audio.rms`) or
+    /// a member call on a binding/instance (`p.play`). The latter inserts the
+    /// receiver as the first argument, per LANGUAGE_SPEC §3.2.
+    fn classify_callee(&self, segments: &[String]) -> (String, Option<Symbol>) {
+        if segments.len() >= 2 {
+            let receiver = self.receiver_symbol(&segments[0]);
+            if receiver.is_some() {
+                return (segments[1..].join("."), receiver);
+            }
+        }
+        (segments.join("."), None)
+    }
+
+    fn receiver_symbol(&self, name: &str) -> Option<Symbol> {
+        if let Some(symbol) = self.symbols.get(name) {
+            return Some(symbol.clone());
+        }
+        let id = OperatorId::new(name);
+        let instance = self.graph.operator(&id)?;
+        let port = instance
+            .ports
+            .iter()
+            .find(|port| port.direction == Direction::Output)?;
+        Some(Symbol {
+            endpoint: Endpoint::new(id, &port.name),
+            schema: port.schema.clone(),
         })
     }
 
@@ -939,6 +1095,33 @@ impl<'r> Lowerer<'r> {
 fn schema_element(schema: &TypeSchema) -> Option<TypeSchema> {
     match schema {
         TypeSchema::Signal(inner) => Some((**inner).clone()),
+        _ => None,
+    }
+}
+
+fn constant_literal(expr: &Expr) -> Option<(Literal, Span)> {
+    match expr {
+        Expr::Literal { value, span } => Some((value.clone(), *span)),
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            value,
+            span,
+        } => {
+            let Expr::Literal {
+                value: Literal::Number { value, unit },
+                ..
+            } = value.as_ref()
+            else {
+                return None;
+            };
+            Some((
+                Literal::Number {
+                    value: -*value,
+                    unit: unit.clone(),
+                },
+                *span,
+            ))
+        }
         _ => None,
     }
 }

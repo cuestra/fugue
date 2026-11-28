@@ -38,11 +38,19 @@ fn check_and_inspect_a_valid_source() {
     assert_eq!(code, 0, "stderr: {stderr}");
     assert!(stdout.is_empty(), "{stdout}");
 
-    let (code, stdout, stderr) = run(&["inspect", "-"], Some(source));
+    let (code, stdout, stderr) = run(&["inspect", "-", "--registry", "demo"], Some(source));
     assert_eq!(code, 0, "stderr: {stderr}");
     assert!(stdout.contains("graph: fugue"), "{stdout}");
     assert!(stdout.contains("demo.clamp"), "{stdout}");
+    assert!(stdout.contains("clocks:"), "{stdout}");
     assert!(stdout.contains("revision:"), "{stdout}");
+}
+
+#[test]
+fn unknown_registry_is_a_usage_error() {
+    let (code, _stdout, stderr) = run(&["check", "-", "--registry", "nope"], None);
+    assert_eq!(code, 2);
+    assert!(stderr.contains("unknown registry"), "{stderr}");
 }
 
 #[test]
@@ -66,6 +74,20 @@ fn build_has_text_and_json_summaries() {
     assert_eq!(code, 0);
     assert!(stdout.contains("\"name\":\"fugue\""), "{stdout}");
     assert!(stdout.contains("\"revision\":"), "{stdout}");
+}
+
+#[test]
+fn deny_warnings_changes_the_exit_code_but_not_errors() {
+    let source = "node A;\n@A signal x: Signal<F64> = 0.0;\n@A let y = demo.clamp(x);\ndeploy { edge y.x <- x { fallback: b; } }\n";
+    let (code, stdout, _stderr) = run(&["check", "-"], Some(source));
+    assert_eq!(code, 0, "{stdout}");
+    assert!(
+        stdout.contains("warning[E_UNSUPPORTED_EDGE_PROPERTY]"),
+        "{stdout}"
+    );
+
+    let (code, _stdout, _stderr) = run(&["check", "-", "--deny-warnings"], Some(source));
+    assert_eq!(code, 1);
 }
 
 #[test]

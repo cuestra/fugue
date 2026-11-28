@@ -9,6 +9,7 @@ use crate::source::Span;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseError {
+    pub code: &'static str,
     pub span: Span,
     pub message: String,
 }
@@ -21,17 +22,50 @@ impl std::fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParseOutput {
+    pub program: Program,
+    pub errors: Vec<ParseError>,
+}
+
 pub fn parse(source: &str) -> Result<Program, ParseError> {
     let tokens = lex(source).map_err(|error| ParseError {
+        code: "E_LEX",
         span: error.span,
         message: error.message,
     })?;
-    Parser::new(tokens).parse_program()
+    let mut parser = Parser::new(tokens);
+    let program = parser.parse_program_recovering();
+    if let Some(error) = parser.errors.into_iter().next() {
+        Err(error)
+    } else {
+        Ok(program)
+    }
+}
+
+/// Parse everything that can be recognized and collect top-level errors.
+///
+/// A lexical error still returns `Err`, because there is no useful token
+/// stream. Syntax errors in declarations are recorded and parsing resumes at
+/// the next top-level statement, semicolon or balanced block.
+pub fn parse_with_recovery(source: &str) -> Result<ParseOutput, ParseError> {
+    let tokens = lex(source).map_err(|error| ParseError {
+        code: "E_LEX",
+        span: error.span,
+        message: error.message,
+    })?;
+    let mut parser = Parser::new(tokens);
+    let program = parser.parse_program_recovering();
+    Ok(ParseOutput {
+        program,
+        errors: parser.errors,
+    })
 }
 
 struct Parser {
     tokens: Vec<Token>,
     position: usize,
+    errors: Vec<ParseError>,
 }
 
 impl Parser {
@@ -39,75 +73,103 @@ impl Parser {
         Self {
             tokens,
             position: 0,
+            errors: Vec::new(),
         }
     }
 
-    fn parse_program(mut self) -> Result<Program, ParseError> {
+    fn parse_program_recovering(&mut self) -> Program {
         let mut items = Vec::new();
         while !self.at_eof() {
-            let placement = self.optional_placement();
-            if self.eat_ident("import") {
-                items.push(Item::Import(self.parse_import()?));
-            } else if self.eat_ident("asset") {
-                items.push(Item::Asset(self.parse_asset()?));
-            } else if self.eat_ident("clock") {
-                items.push(Item::Clock(self.parse_clock()?));
-            } else if self.eat_ident("node") {
-                items.push(Item::Node(self.parse_node()?));
-            } else if self.eat_ident("let") {
-                items.push(Item::Binding(self.parse_binding(
-                    placement,
-                    BindingKind::Let,
-                    "let",
-                )?));
-            } else if self.eat_ident("signal") {
-                items.push(Item::Binding(self.parse_binding(
-                    placement,
-                    BindingKind::Signal,
-                    "signal",
-                )?));
-            } else if self.eat_ident("event") {
-                items.push(Item::Binding(self.parse_binding(
-                    placement,
-                    BindingKind::Event,
-                    "event",
-                )?));
-            } else if self.eat_ident("deploy") {
-                items.push(Item::Deploy(self.parse_deploy()?));
-            } else if self.eat_ident("on") {
-                let span = self.previous_span();
-                let _ = self.parse_expr()?;
-                self.skip_block()?;
-                items.push(Item::Unsupported(UnsupportedDecl {
-                    keyword: "on".to_owned(),
-                    span,
-                }));
-            } else if self.eat_ident("sequence") || self.eat_ident("scene") {
-                let keyword = match &self.previous().kind {
-                    TokenKind::Ident(value) => value.clone(),
-                    _ => "sequence".to_owned(),
-                };
-                let span = self.previous_span();
-                if !matches!(self.peek().kind, TokenKind::LBrace) {
-                    let _name = self.expect_ident()?;
+            match self.parse_item() {
+                Ok(item) => items.push(item),
+                Err(error) => {
+                    self.errors.push(error);
+                    self.recover();
                 }
-                self.skip_block()?;
-                items.push(Item::Unsupported(UnsupportedDecl { keyword, span }));
-            } else {
-                let target = self.parse_expr()?;
-                self.expect_arrow()?;
-                let source = self.parse_expr()?;
-                let span = target.span().join(source.span());
-                self.expect_semicolon()?;
-                items.push(Item::Connection(Connection {
-                    placement,
-                    target,
-                    source,
-                    span,
-                }));
             }
         }
-        Ok(Program { items })
+        Program { items }
+    }
+
+    fn parse_item(&mut self) -> Result<Item, ParseError> {
+        let placement = self.optional_placement();
+        if self.eat_ident("import") {
+            Ok(Item::Import(self.parse_import()?))
+        } else if self.eat_ident("asset") {
+            Ok(Item::Asset(self.parse_asset()?))
+        } else if self.eat_ident("clock") {
+            Ok(Item::Clock(self.parse_clock()?))
+        } else if self.eat_ident("node") {
+            Ok(Item::Node(self.parse_node()?))
+        } else if self.eat_ident("let") {
+            Ok(Item::Binding(self.parse_binding(
+                placement,
+                BindingKind::Let,
+                "let",
+            )?))
+        } else if self.eat_ident("signal") {
+            Ok(Item::Binding(self.parse_binding(
+                placement,
+                BindingKind::Signal,
+                "signal",
+            )?))
+        } else if self.eat_ident("event") {
+            Ok(Item::Binding(self.parse_binding(
+                placement,
+                BindingKind::Event,
+                "event",
+            )?))
+        } else if self.eat_ident("deploy") {
+            Ok(Item::Deploy(self.parse_deploy()?))
+        } else if self.eat_ident("on") {
+            let span = self.previous_span();
+            let _ = self.parse_expr()?;
+            self.skip_block()?;
+            Ok(Item::Unsupported(UnsupportedDecl {
+                keyword: "on".to_owned(),
+                span,
+            }))
+        } else if self.eat_ident("sequence") || self.eat_ident("scene") {
+            let keyword = match &self.previous().kind {
+                TokenKind::Ident(value) => value.clone(),
+                _ => "sequence".to_owned(),
+            };
+            let span = self.previous_span();
+            if !matches!(self.peek().kind, TokenKind::LBrace) {
+                let _name = self.expect_ident()?;
+            }
+            self.skip_block()?;
+            Ok(Item::Unsupported(UnsupportedDecl { keyword, span }))
+        } else {
+            let target = self.parse_expr()?;
+            self.expect_arrow()?;
+            let source = self.parse_expr()?;
+            let span = target.span().join(source.span());
+            self.expect_semicolon()?;
+            Ok(Item::Connection(Connection {
+                placement,
+                target,
+                source,
+                span,
+            }))
+        }
+    }
+
+    fn recover(&mut self) {
+        while !self.at_eof() {
+            if self.eat_punct(TokenKind::Semicolon) {
+                return;
+            }
+            if self.at_punct(&TokenKind::LBrace) {
+                let _ = self.skip_block();
+                return;
+            }
+            if self.at_punct(&TokenKind::RBrace) {
+                self.position += 1;
+                return;
+            }
+            self.position += 1;
+        }
     }
 
     fn parse_import(&mut self) -> Result<ImportDecl, ParseError> {
@@ -671,6 +733,7 @@ impl Parser {
 
     fn error_here(&self, message: impl Into<String>) -> ParseError {
         ParseError {
+            code: "E_PARSE",
             span: self.peek().span,
             message: message.into(),
         }
