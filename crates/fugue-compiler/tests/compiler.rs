@@ -70,7 +70,23 @@ fn type_units_and_unsupported_constructs_are_diagnosed() {
     assert!(errors("signal x: Signal<F64> = 2dB;\n").contains(&"E_UNSUPPORTED_UNIT"));
     assert!(errors("event go: Event<Unit> = input;\n").contains(&"E_UNSUPPORTED_EVENT"));
     assert!(errors("scene room { }\n").contains(&"E_UNSUPPORTED_LOWERING"));
-    assert!(errors("asset thunder: Audio = \"thunder.wav\";\n").contains(&"E_UNSUPPORTED_ASSET"));
+}
+
+#[test]
+fn audio_asset_declarations_lower_to_compiler_assets() {
+    let source = "asset track: Audio = \"assets/track.wav\";\n";
+    let output = compile("assets", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    assert_eq!(output.assets.len(), 1);
+    assert_eq!(output.assets[0].name, "track");
+    assert_eq!(output.assets[0].kind, "Audio");
+    assert_eq!(output.assets[0].path, "assets/track.wav");
+
+    assert!(errors("asset x: Video = \"clip.mp4\";\n").contains(&"E_UNSUPPORTED_ASSET_KIND"));
+    assert!(
+        errors("asset x: Audio = \"a.wav\";\nasset x: Audio = \"b.wav\";\n")
+            .contains(&"E_DUPLICATE_ASSET")
+    );
 }
 
 #[test]

@@ -45,6 +45,13 @@ impl CompileDiagnostic {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompiledAsset {
+    pub name: String,
+    pub kind: String,
+    pub path: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScheduledInput {
     pub sequence: String,
@@ -58,6 +65,8 @@ pub struct CompileOutput {
     pub source_map: SourceMap,
     pub graph: Option<Graph>,
     pub diagnostics: Vec<CompileDiagnostic>,
+    /// Assets referenced by the graph, in declaration order.
+    pub assets: Vec<CompiledAsset>,
     /// Deterministic sequence actions lowered to future host input writes.
     pub schedules: Vec<ScheduledInput>,
 }
@@ -100,6 +109,7 @@ fn compile_source(
                     error.message,
                     Some(error.span),
                 )],
+                assets: Vec::new(),
                 schedules: Vec::new(),
             };
         }
@@ -113,6 +123,7 @@ fn compile_source(
                 .into_iter()
                 .map(|error| CompileDiagnostic::error(error.code, error.message, Some(error.span)))
                 .collect(),
+            assets: Vec::new(),
             schedules: Vec::new(),
         };
     }
@@ -128,6 +139,7 @@ fn compile_program(
     let mut lowerer = Lowerer::new(name, registry);
     lowerer.lower_program(program);
     let mut diagnostics = lowerer.diagnostics;
+    let assets = lowerer.assets;
     let schedules = lowerer.schedules;
     let graph = if diagnostics
         .iter()
@@ -160,6 +172,7 @@ fn compile_program(
         source_map,
         graph,
         diagnostics,
+        assets,
         schedules,
     }
 }
@@ -183,6 +196,8 @@ struct Lowerer<'r> {
     nodes: BTreeSet<String>,
     clocks: BTreeSet<ClockId>,
     diagnostics: Vec<CompileDiagnostic>,
+    assets: Vec<CompiledAsset>,
+    asset_names: BTreeSet<String>,
     schedules: Vec<ScheduledInput>,
     next_edge: u64,
     next_generated: u64,
@@ -197,6 +212,8 @@ impl<'r> Lowerer<'r> {
             nodes: BTreeSet::new(),
             clocks: BTreeSet::new(),
             diagnostics: Vec::new(),
+            assets: Vec::new(),
+            asset_names: BTreeSet::new(),
             schedules: Vec::new(),
             next_edge: 1,
             next_generated: 1,
@@ -240,7 +257,7 @@ impl<'r> Lowerer<'r> {
                         self.lower_deploy(statement);
                     }
                 }
-                Item::Asset(asset) => self.unsupported_asset(asset),
+                Item::Asset(asset) => self.lower_asset(asset),
                 Item::Sequence(_) => {}
                 Item::Unsupported(unsupported) => self.unsupported_decl(unsupported),
             }
@@ -1254,12 +1271,30 @@ impl<'r> Lowerer<'r> {
         }
     }
 
-    fn unsupported_asset(&mut self, asset: &AssetDecl) {
-        self.error(
-            "E_UNSUPPORTED_ASSET",
-            format!("asset `{}` is parsed but not lowered in v1", asset.name),
-            asset.span,
-        );
+    fn lower_asset(&mut self, asset: &AssetDecl) {
+        let TypeExpr::Path { path, .. } = &asset.ty;
+        let kind = path.join("::");
+        if kind != "Audio" {
+            self.error(
+                "E_UNSUPPORTED_ASSET_KIND",
+                format!("asset `{}` has unsupported kind `{kind}`", asset.name),
+                asset.span,
+            );
+            return;
+        }
+        if !self.asset_names.insert(asset.name.clone()) {
+            self.error(
+                "E_DUPLICATE_ASSET",
+                format!("asset `{}` is declared twice", asset.name),
+                asset.span,
+            );
+            return;
+        }
+        self.assets.push(CompiledAsset {
+            name: asset.name.clone(),
+            kind,
+            path: asset.path.clone(),
+        });
     }
 
     fn unsupported_decl(&mut self, unsupported: &UnsupportedDecl) {
