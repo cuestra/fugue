@@ -1,7 +1,8 @@
 // Start of the source standard library example.
 //
-// Run/check with:
-//   fugue check examples/stdlib.fugue --package std=lib/std
+// Run/check from the repository root:
+//   fugue check examples/stdlib.fugue
+// `lib/std/fugue.toml` is discovered automatically.
 
 import std;
 use std::{Constant, Identity};

@@ -187,7 +187,7 @@ The first lowering target is the control graph that the current IR can express:
 
 | Construct | v1 behavior |
 |---|---|
-| `import` | module requirement; source packages loaded via `--package NAME=FILE\|DIR`, native packages from the registry |
+| `import` | module requirement; source packages resolved from `fugue.toml`, `--package-root`, `--package NAME=FILE\|DIR`, or native packages |
 | `use package::{Module as Alias};` | resolves imported module constructors under local aliases |
 | `node` / `@node` placement | lowered |
 | `clock` with `ms`/`s` period | lowered |
@@ -340,20 +340,21 @@ stable.
 * `crates/fugue-cli/tests/cli.rs` covers check, inspect, build, local run,
   real-time pacing, inputs, virtual-time advance, an 11-second sequence, sACN
   and OSC loopback sinks, JSON summaries, spans, warning policy and exit codes.
-* The closeout run is 199 integration tests and 2 doctests, with
+* The closeout run is 201 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 
 ## 10. Deferred and open
 
-* Native module discovery/loading and module package formats.
+* Native package manifests, package version pinning and package artifact
+  discovery.
 * Full unit/dimension algebra and dimensioned wire schemas; v1 supports
   dimensionless scalars and `Duration`/time only.
 * Assets, media operators, events and handlers in textual lowering; sequence
   actions beyond deterministic input writes remain deferred.
 * Scene/spatial declarations, bind/observe and GDTF/MVR (milestone 7).
 * `fugue deploy`, full audio stream/DSP graphs, canonical Graph assets (A.7),
-  module state/placement propagation, package manifests and a live REPL/editor.
+  module state/placement propagation, package versioning and a live REPL/editor.
 * Canonical artifact serialization; `fugue build --json` emits a deterministic
   summary (`name`, revision, counts), not a canonical graph artifact.
 * Complete error recovery for every malformed grammar production and recovery

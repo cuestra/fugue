@@ -29,22 +29,25 @@ diagnostic is rendered.
 ## 2. Commands
 
 ```text
-fugue check FILE [--package NAME=FILE|DIR] [--deny-warnings] [--registry demo]
-fugue inspect FILE [--package NAME=FILE|DIR] [--registry demo]
-fugue build FILE [--json] [--package NAME=FILE|DIR] [--registry demo]
+fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--deny-warnings] [--registry demo]
+fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]
+fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]
 fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] \
              [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] \
              [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] \
-             [--json] [--registry demo]
+             [--package-root DIR] [--json] [--registry demo]
 fugue --version
 fugue help
 ```
 
 `FILE` may be `-` to read stdin. `--registry demo` selects the built-in demo
 registry; it is also the default. `--package NAME=FILE|DIR` loads a Fugue source
-package before compiling; a directory package is the concatenation of its sorted
-`.fugue` files, and imported modules are available as `package::Module`
-constructors. `use package::{Module as Alias};` shortens those references.
+package before compiling. Directory packages read `fugue.toml` and their
+`[exports].modules`; `--package-root DIR` scans package directories. A package
+with `fugue.toml` under `lib/std` is discovered automatically from the working
+directory or the source file's directory. Imported modules are available as
+`package::Module` constructors, optionally shortened with
+`use package::{Module as Alias};`.
 
 ### `check`
 

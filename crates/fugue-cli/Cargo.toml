@@ -23,3 +23,4 @@ fugue-ir = { workspace = true }
 fugue-media = { path = "../fugue-media" }
 fugue-runtime = { workspace = true }
 fugue-sdk = { workspace = true }
+toml = "0.8"

@@ -161,6 +161,44 @@ fn stdlib_package_example_checks() {
 }
 
 #[test]
+fn package_root_scans_manifested_standard_library() {
+    let lib = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let lib = lib.to_str().unwrap();
+    let path = example_path("stdlib.fugue");
+    let (code, stdout, stderr) = run(&["check", &path, "--package-root", lib], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+}
+
+#[test]
+fn source_directory_manifest_discovers_standard_library() {
+    let root = std::env::temp_dir().join(format!("fugue-cli-stdlib-{}", std::process::id()));
+    let stdlib = root.join("lib/std");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&stdlib).unwrap();
+    std::fs::write(
+        stdlib.join("fugue.toml"),
+        "[package]\nname = \"std\"\nversion = \"0.1.0\"\n\n[exports]\nmodules = [\"signal\"]\n",
+    )
+    .unwrap();
+    std::fs::copy(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/std/signal.fugue"),
+        stdlib.join("signal.fugue"),
+    )
+    .unwrap();
+    let source = root.join("main.fugue");
+    std::fs::write(
+        &source,
+        "import std;\nuse std::{Constant, Identity};\n\nnode foh;\n\n@foh let constant = Constant { value: 0.5; };\n@foh let identity = Identity { value: constant.result; };\n@foh let output = demo.clamp(identity.result);\n",
+    )
+    .unwrap();
+    let (code, stdout, stderr) = run(&["check", source.to_str().unwrap()], None);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+}
+
+#[test]
 fn run_reports_initial_outputs_and_effects() {
     let basic = example_path("basic-level.fugue");
     let (code, stdout, stderr) = run(&["run", &basic], None);

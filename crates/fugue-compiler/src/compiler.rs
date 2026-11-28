@@ -84,6 +84,7 @@ impl PackageRegistry {
     ) -> Result<(), crate::parser::ParseError> {
         let parsed = crate::parser::parse(source)?;
         self.packages.insert(name.to_owned());
+        self.source_modules.retain(|(package, _)| package != name);
         for item in parsed.items {
             if let Item::Module(module) = item {
                 self.source_modules.push((name.to_owned(), module));

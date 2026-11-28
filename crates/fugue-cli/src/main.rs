@@ -65,6 +65,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut audio_gain = 1.0f32;
     let mut asset_root = None;
     let mut package_specs = Vec::new();
+    let mut package_roots = Vec::new();
     let mut index = 1usize;
     while index < args.len() {
         let arg = &args[index];
@@ -157,6 +158,14 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 }
                 package_specs.push(spec.clone());
             }
+            "--package-root" => {
+                index += 1;
+                package_roots.push(
+                    args.get(index)
+                        .ok_or_else(|| "`--package-root` needs a directory".to_owned())?
+                        .clone(),
+                );
+            }
             "-" => path = Some("-".to_owned()),
             other if other.starts_with('-') => {
                 return Err(format!("unknown option `{other}`"));
@@ -174,14 +183,38 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     };
     let registry = builtin_registry(registry_name.as_deref());
     let mut packages = PackageRegistry::stdlib();
+    let mut stdlib_candidates = Vec::new();
+    if file != "<stdin>" && file != "<source>" {
+        if let Some(parent) = Path::new(&file).parent() {
+            stdlib_candidates.push(parent.join("lib/std"));
+        }
+    }
+    if let Ok(directory) = std::env::current_dir() {
+        stdlib_candidates.push(directory.join("lib/std"));
+    }
+    if let Some(directory) = stdlib_candidates
+        .into_iter()
+        .find(|directory| directory.join("fugue.toml").is_file())
+    {
+        load_package_dir(&directory, None, &mut packages)?;
+    }
+    for root in &package_roots {
+        load_package_root(Path::new(root), &mut packages)?;
+    }
     for spec in &package_specs {
         let (name, path) = spec
             .split_once('=')
             .expect("package syntax was checked before reading");
-        let package_source = read_package_source(path)?;
-        packages
-            .register_source_package(name, &package_source)
-            .map_err(|error| format!("package `{name}`: {error}"))?;
+        let path = Path::new(path);
+        if path.is_dir() {
+            load_package_dir(path, Some(name), &mut packages)?;
+        } else {
+            let package_source =
+                read_source(path.to_str().unwrap_or(path.to_string_lossy().as_ref()))?;
+            packages
+                .register_source_package(name, &package_source)
+                .map_err(|error| format!("package `{name}`: {error}"))?;
+        }
     }
     let output = compile_file_with_packages("fugue", file, &source, &registry, &packages);
 
@@ -248,40 +281,137 @@ fn builtin_registry(name: Option<&str>) -> Registry {
     }
 }
 
-fn read_package_source(path: &str) -> Result<String, String> {
-    let path = Path::new(path);
-    if !path.is_dir() {
-        return read_source(path.to_str().unwrap_or(path.to_string_lossy().as_ref()));
-    }
-    let mut files = std::fs::read_dir(path)
-        .map_err(|error| {
-            format!(
-                "cannot read package directory `{}`: {error}",
-                path.display()
-            )
-        })?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "fugue")
-        })
-        .collect::<Vec<_>>();
-    files.sort();
-    if files.is_empty() {
+#[derive(Clone, Debug)]
+struct PackageManifest {
+    name: String,
+    modules: Vec<String>,
+}
+
+fn load_manifest(directory: &Path) -> Result<PackageManifest, String> {
+    let path = directory.join("fugue.toml");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| format!("cannot read `{}`: {error}", path.display()))?;
+    let value: toml::Value =
+        toml::from_str(&text).map_err(|error| format!("invalid `{}`: {error}", path.display()))?;
+    let package = value
+        .get("package")
+        .and_then(toml::Value::as_table)
+        .ok_or_else(|| format!("`{}` has no [package] table", path.display()))?;
+    let name = package
+        .get("name")
+        .and_then(toml::Value::as_str)
+        .ok_or_else(|| format!("`{}` [package] has no name", path.display()))?
+        .to_owned();
+    if name.trim().is_empty() {
         return Err(format!(
-            "package directory `{}` contains no `.fugue` files",
+            "`{}` [package].name must not be empty",
             path.display()
         ));
     }
+    let modules = value
+        .get("exports")
+        .and_then(toml::Value::as_table)
+        .map(|exports| {
+            let Some(modules) = exports.get("modules") else {
+                return Ok(Vec::new());
+            };
+            let modules = modules.as_array().ok_or_else(|| {
+                format!(
+                    "`{}` [exports].modules must be an array of strings",
+                    path.display()
+                )
+            })?;
+            modules
+                .iter()
+                .map(|module| {
+                    module.as_str().map(str::to_owned).ok_or_else(|| {
+                        format!(
+                            "`{}` [exports].modules must be an array of strings",
+                            path.display()
+                        )
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    Ok(PackageManifest { name, modules })
+}
+
+fn load_package_dir(
+    directory: &Path,
+    expected_name: Option<&str>,
+    packages: &mut PackageRegistry,
+) -> Result<(), String> {
+    let manifest = load_manifest(directory)?;
+    let name = expected_name.unwrap_or(&manifest.name);
+    if let Some(expected) = expected_name
+        && expected != manifest.name
+    {
+        return Err(format!(
+            "package manifest `{}` is named `{}`, not `{expected}`",
+            directory.join("fugue.toml").display(),
+            manifest.name
+        ));
+    }
+    let mut files = if manifest.modules.is_empty() {
+        std::fs::read_dir(directory)
+            .map_err(|error| format!("cannot read package `{}`: {error}", directory.display()))?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "fugue")
+            })
+            .collect::<Vec<_>>()
+    } else {
+        manifest
+            .modules
+            .iter()
+            .map(|module| {
+                if module.ends_with(".fugue") {
+                    directory.join(module)
+                } else {
+                    directory.join(format!("{module}.fugue"))
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    files.sort();
+    if files.is_empty() {
+        return Err(format!(
+            "package `{name}` in `{}` exports no `.fugue` files",
+            directory.display()
+        ));
+    }
     let mut source = String::new();
-    for file in files {
-        let text = std::fs::read_to_string(&file)
+    for file in &files {
+        let text = std::fs::read_to_string(file)
             .map_err(|error| format!("cannot read `{}`: {error}", file.display()))?;
         source.push_str(&text);
         source.push('\n');
     }
-    Ok(source)
+    packages
+        .register_source_package(name, &source)
+        .map_err(|error| format!("package `{name}`: {error}"))
+}
+
+fn load_package_root(root: &Path, packages: &mut PackageRegistry) -> Result<(), String> {
+    if root.join("fugue.toml").is_file() {
+        return load_package_dir(root, None, packages);
+    }
+    let entries = std::fs::read_dir(root)
+        .map_err(|error| format!("cannot read package root `{}`: {error}", root.display()))?;
+    let mut directories = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir() && path.join("fugue.toml").is_file())
+        .collect::<Vec<_>>();
+    directories.sort();
+    for directory in directories {
+        load_package_dir(&directory, None, packages)?;
+    }
+    Ok(())
 }
 
 fn read_source(path: &str) -> Result<String, String> {
@@ -1170,7 +1300,7 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--deny-warnings] [--registry demo]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package (NAME=FILE) before compiling.",
+        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--deny-warnings] [--registry demo]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.",
         env!("CARGO_PKG_VERSION")
     );
 }

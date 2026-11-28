@@ -61,9 +61,9 @@ registers:
 
 Unknown constructors diagnose with `E_UNKNOWN_CONSTRUCTOR`. Source packages can
 be registered with `PackageRegistry::register_source_package`; imported package
-modules become available as `package::Module` constructors. The CLI exposes this
-as `--package NAME=FILE` and supports directory packages such as `--package
-std=lib/std`.
+modules become available as `package::Module` constructors. The CLI resolves
+them from `fugue.toml` manifests or explicit `--package NAME=FILE|DIR`
+overrides.
 
 Rust-like `use` directives shorten constructor paths:
 
@@ -77,6 +77,28 @@ let i = Id { value: c.result; };
 
 `use package::*;` imports all module names from a registered package. Duplicate
 aliases and unknown targets diagnose during resolution.
+
+### Package manifests
+
+Source packages use `fugue.toml`:
+
+```toml
+[package]
+name = "std"
+version = "0.1.0"
+language = "0.4"
+description = "Fugue standard library"
+
+[exports]
+modules = ["signal"]
+```
+
+The resolver loads `lib/std/fugue.toml` automatically when it is found from the
+working directory or the source file's directory. `--package-root DIR` scans
+package directories, and `--package NAME=FILE|DIR` is the explicit override.
+Modules listed under `[exports]` are parsed into the package; when the list is
+absent, sorted `.fugue` files are used. Version pinning, dependency resolution
+and package digests remain deferred.
 
 ### Actions
 
@@ -112,7 +134,8 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 ## Deferred
 
 - module `state` and placement propagation;
-- package manifests, version pinning and package artifact discovery;
+- version pinning, dependency resolution, package digests and package artifact
+  discovery;
 - generic constructors from arbitrary packages;
 - action targets beyond deterministic input writes;
 - event/state runtime semantics;

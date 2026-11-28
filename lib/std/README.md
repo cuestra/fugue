@@ -1,14 +1,19 @@
 # Fugue standard library
 
-This directory is the first source-package home for the Fugue standard
-library. Load it explicitly for now:
+This directory is the source-package home for the Fugue standard library.
+`fugue.toml` declares the package and its exported modules. When the current
+directory or the source file's directory contains `lib/std/fugue.toml`, the CLI
+loads it automatically, so `import std;` works without a package flag.
+
+For an explicit development override:
 
 ```sh
 fugue check FILE --package std=lib/std
 ```
 
-A directory package is parsed as the concatenation of its sorted `.fugue`
-files. Imported modules are then available as `std::Module`.
+A directory package is parsed from its declared modules, or from its sorted
+`.fugue` files when no module list is supplied. Imported modules are available
+as `std::Module`.
 
 Current modules:
 
