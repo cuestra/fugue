@@ -3,6 +3,11 @@
 // `expand` is elaboration-time: it unrolls the finite step list into core
 // one-action schedules. No runtime list or dynamic topology is involved.
 
+record Step {
+    at: Duration;
+    action: Action;
+}
+
 module Sequence(steps: List<Step>) {
     expand (index, step) in steps {
         let scheduled = time::Schedule {

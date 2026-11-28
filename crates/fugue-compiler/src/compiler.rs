@@ -14,7 +14,8 @@ use fugue_sdk::builder::{CLOCK_EVENT_KIND, CORE_VERSION, SOURCE_KIND};
 use crate::ast::{
     Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl as AstClock, Connection,
     ConstructField, DeployStmt, ExpandDecl, Expr, HandlerDecl, Item, Literal, ModuleDecl,
-    ModuleMember, ModulePortDirection, Program, TypeExpr, UnaryOp, UnsupportedDecl, UseDecl,
+    ModuleMember, ModulePortDirection, Program, RecordDecl, TypeExpr, UnaryOp, UnsupportedDecl,
+    UseDecl,
 };
 use crate::parser::parse_with_recovery;
 use crate::source::{SourceMap, Span};
@@ -49,7 +50,6 @@ impl CompileDiagnostic {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConstructorKind {
-    TimeStep,
     TimeSchedule,
 }
 
@@ -58,6 +58,7 @@ pub struct PackageRegistry {
     packages: BTreeSet<String>,
     constructors: BTreeMap<String, ConstructorKind>,
     source_modules: Vec<(String, ModuleDecl)>,
+    source_records: Vec<(String, RecordDecl)>,
 }
 
 impl PackageRegistry {
@@ -65,9 +66,6 @@ impl PackageRegistry {
         let mut registry = Self::default();
         registry.packages.insert("std".to_owned());
         registry.packages.insert("time".to_owned());
-        registry
-            .constructors
-            .insert("time::Step".to_owned(), ConstructorKind::TimeStep);
         registry
             .constructors
             .insert("time::Schedule".to_owned(), ConstructorKind::TimeSchedule);
@@ -86,9 +84,12 @@ impl PackageRegistry {
         let parsed = crate::parser::parse(source)?;
         self.packages.insert(name.to_owned());
         self.source_modules.retain(|(package, _)| package != name);
+        self.source_records.retain(|(package, _)| package != name);
         for item in parsed.items {
-            if let Item::Module(module) = item {
-                self.source_modules.push((name.to_owned(), module));
+            match item {
+                Item::Module(module) => self.source_modules.push((name.to_owned(), module)),
+                Item::Record(record) => self.source_records.push((name.to_owned(), record)),
+                _ => {}
             }
         }
         Ok(())
@@ -105,9 +106,14 @@ impl PackageRegistry {
             .map(|(_, module)| module)
     }
 
+    fn records_for(&self, package: &str) -> impl Iterator<Item = &RecordDecl> {
+        self.source_records
+            .iter()
+            .filter(move |(record_package, _)| record_package == package)
+            .map(|(_, record)| record)
+    }
+
     pub fn register_time_constructors(&mut self) {
-        self.constructors
-            .insert("time::Step".to_owned(), ConstructorKind::TimeStep);
         self.constructors
             .insert("time::Schedule".to_owned(), ConstructorKind::TimeSchedule);
     }
@@ -305,17 +311,16 @@ struct Symbol {
 #[derive(Clone, Debug)]
 enum ElabType {
     Scalar(TypeSchema),
-    Step,
+    Action,
+    Record(String),
     List(Box<ElabType>),
 }
 
 #[derive(Clone, Debug)]
 enum ElabValue {
     Scalar(Value),
-    Step {
-        at: Value,
-        actions: Vec<HandlerAction>,
-    },
+    Action(Vec<HandlerAction>),
+    Record { fields: BTreeMap<String, ElabValue> },
     List(Vec<ElabValue>),
 }
 
@@ -381,10 +386,12 @@ struct Lowerer<'r> {
     modules: Vec<CompiledModule>,
     module_names: BTreeSet<String>,
     module_decls: BTreeMap<String, ModuleDecl>,
+    records: BTreeMap<String, RecordDecl>,
     use_aliases: BTreeMap<String, String>,
     schedules: Vec<ScheduledAction>,
     scope_prefix: String,
     constants: BTreeMap<String, Value>,
+    elab_values: BTreeMap<String, ElabValue>,
     module_values: BTreeMap<String, ElabValue>,
     expand_values: BTreeMap<String, ElabValue>,
     next_edge: u64,
@@ -407,10 +414,12 @@ impl<'r> Lowerer<'r> {
             modules: Vec::new(),
             module_names: BTreeSet::new(),
             module_decls: BTreeMap::new(),
+            records: BTreeMap::new(),
             use_aliases: BTreeMap::new(),
             schedules: Vec::new(),
             scope_prefix: String::new(),
             constants: BTreeMap::new(),
+            elab_values: BTreeMap::new(),
             module_values: BTreeMap::new(),
             expand_values: BTreeMap::new(),
             next_edge: 1,
@@ -423,6 +432,11 @@ impl<'r> Lowerer<'r> {
         for item in &program.items {
             if let Item::Node(node) = item {
                 self.add_node(&node.name, node.span);
+            }
+        }
+        for item in &program.items {
+            if let Item::Record(record) = item {
+                self.add_record(record, None);
             }
         }
         for item in &program.items {
@@ -446,6 +460,14 @@ impl<'r> Lowerer<'r> {
                         let name = format!("{package}::{}", package_module.name);
                         self.module_decls.entry(name).or_insert(package_module);
                     }
+                    for record in self
+                        .packages
+                        .records_for(&package)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                    {
+                        self.add_record(&record, Some(&package));
+                    }
                     let module = ModuleName::new(import.path.join("::"));
                     if self
                         .graph
@@ -466,6 +488,7 @@ impl<'r> Lowerer<'r> {
                     }
                 }
                 Item::Node(_) => {}
+                Item::Record(_) => {}
                 Item::Use(use_decl) => self.lower_use(use_decl),
                 Item::Clock(clock) => self.lower_clock(clock),
                 Item::Binding(binding) => self.lower_binding(binding),
@@ -481,6 +504,26 @@ impl<'r> Lowerer<'r> {
                 Item::Unsupported(unsupported) => self.unsupported_decl(unsupported),
             }
         }
+    }
+
+    fn add_record(&mut self, record: &RecordDecl, package: Option<&str>) {
+        let full = package
+            .map(|package| format!("{package}::{}", record.name))
+            .unwrap_or_else(|| record.name.clone());
+        if let Some(existing) = self.records.get(&full)
+            && existing != record
+        {
+            self.error(
+                "E_DUPLICATE_RECORD",
+                format!("record `{full}` is declared twice"),
+                record.span,
+            );
+            return;
+        }
+        self.records.insert(full, record.clone());
+        self.records
+            .entry(record.name.clone())
+            .or_insert_with(|| record.clone());
     }
 
     fn add_node(&mut self, name: &str, span: Span) {
@@ -563,6 +606,12 @@ impl<'r> Lowerer<'r> {
         span: Span,
         payload: Option<(&str, &TypeSchema)>,
     ) -> Vec<HandlerAction> {
+        if let Expr::Path { segments, .. } = expr
+            && segments.len() == 1
+            && let Some(ElabValue::Action(actions)) = self.elab_values.get(&segments[0])
+        {
+            return actions.clone();
+        }
         if let Expr::Action { statements, .. } = expr {
             let statements = statements.clone();
             return statements
@@ -574,8 +623,8 @@ impl<'r> Lowerer<'r> {
         }
         if let Expr::Path { segments, .. } = expr
             && segments.len() == 2
-            && let Some(ElabValue::Step { actions, .. }) = self.expand_values.get(&segments[0])
-            && segments[1] == "action"
+            && let Some(ElabValue::Record { fields, .. }) = self.expand_values.get(&segments[0])
+            && let Some(ElabValue::Action(actions)) = fields.get(&segments[1])
         {
             return actions.clone();
         }
@@ -1021,14 +1070,6 @@ impl<'r> Lowerer<'r> {
                 self.lower_time_schedule(name.unwrap_or("time::Schedule"), fields, *span);
                 None
             }
-            Some(ConstructorKind::TimeStep) => {
-                self.error(
-                    "E_CONSTRUCTOR_CONTEXT",
-                    "`time::Step` is only valid inside `time::Sequence`",
-                    *span,
-                );
-                None
-            }
             None => {
                 if let Some(module) = self.module_decls.get(&path).cloned() {
                     self.lower_module_instance(&module, fields, name, *span);
@@ -1056,12 +1097,12 @@ impl<'r> Lowerer<'r> {
                 let element = self.elab_type(&args[0])?;
                 Some(ElabType::List(Box::new(element)))
             }
-            "Step" | "time::Step" => {
+            "Action" => {
                 if !args.is_empty() {
-                    self.error("E_ELAB_TYPE", "Step takes no type arguments", *span);
+                    self.error("E_ELAB_TYPE", "Action takes no type arguments", *span);
                     return None;
                 }
-                Some(ElabType::Step)
+                Some(ElabType::Action)
             }
             "Unit" => Some(ElabType::Scalar(TypeSchema::Unit)),
             "Bool" => Some(ElabType::Scalar(TypeSchema::Bool)),
@@ -1070,12 +1111,28 @@ impl<'r> Lowerer<'r> {
             "String" => Some(ElabType::Scalar(TypeSchema::String)),
             "Duration" => Some(ElabType::Scalar(TypeSchema::Duration)),
             _ => {
-                self.error(
-                    "E_UNSUPPORTED_ELAB_TYPE",
-                    format!("elaboration type `{name}` is not supported"),
-                    *span,
-                );
-                None
+                if !args.is_empty() {
+                    self.error(
+                        "E_UNSUPPORTED_ELAB_TYPE",
+                        format!("record type `{name}` takes no type arguments"),
+                        *span,
+                    );
+                    return None;
+                }
+                if self.records.contains_key(&name)
+                    || self
+                        .records
+                        .contains_key(name.rsplit("::").next().unwrap_or(&name))
+                {
+                    Some(ElabType::Record(name))
+                } else {
+                    self.error(
+                        "E_UNSUPPORTED_ELAB_TYPE",
+                        format!("elaboration type `{name}` is not declared"),
+                        *span,
+                    );
+                    None
+                }
             }
         }
     }
@@ -1097,11 +1154,52 @@ impl<'r> Lowerer<'r> {
                 }
                 Some(ElabValue::Scalar(value))
             }
-            ElabType::Step => self.elab_step(expr, span),
+            ElabType::Action => match expr {
+                Expr::Action { .. } => {
+                    let actions = self.lower_action_items(ActionSite::Handler, expr, span, None);
+                    Some(ElabValue::Action(actions))
+                }
+                Expr::Path { segments, .. } if segments.len() == 1 => {
+                    match self.elab_values.get(&segments[0]) {
+                        Some(ElabValue::Action(actions)) => {
+                            Some(ElabValue::Action(actions.clone()))
+                        }
+                        _ => {
+                            self.error(
+                                "E_ELAB_TYPE",
+                                format!("`{}` is not an Action value", segments[0]),
+                                span,
+                            );
+                            None
+                        }
+                    }
+                }
+                _ => {
+                    self.error("E_ELAB_TYPE", "expected an `action { ... }` value", span);
+                    None
+                }
+            },
+            ElabType::Record(name) => {
+                if let Expr::Path { segments, .. } = expr
+                    && segments.len() == 1
+                    && let Some(value) = self
+                        .elab_values
+                        .get(&segments[0])
+                        .or_else(|| self.module_values.get(&segments[0]))
+                        .cloned()
+                {
+                    return Some(value);
+                }
+                self.elab_record(name, expr, span)
+            }
             ElabType::List(element) => {
                 if let Expr::Path { segments, .. } = expr
                     && segments.len() == 1
-                    && let Some(value) = self.module_values.get(&segments[0]).cloned()
+                    && let Some(value) = self
+                        .elab_values
+                        .get(&segments[0])
+                        .or_else(|| self.module_values.get(&segments[0]))
+                        .cloned()
                 {
                     return Some(value);
                 }
@@ -1124,67 +1222,108 @@ impl<'r> Lowerer<'r> {
         }
     }
 
-    fn elab_step(&mut self, expr: &Expr, span: Span) -> Option<ElabValue> {
+    fn elab_record(&mut self, name: &str, expr: &Expr, span: Span) -> Option<ElabValue> {
+        let Some(record) = self.records.get(name).cloned() else {
+            self.error(
+                "E_ELAB_TYPE",
+                format!("record `{name}` is not declared"),
+                span,
+            );
+            return None;
+        };
         let Expr::Construct { path, fields, span } = expr else {
-            self.error("E_ELAB_TYPE", "expected a `time::Step` constructor", span);
+            self.error(
+                "E_ELAB_TYPE",
+                format!("expected a `{}` record constructor", record.name),
+                span,
+            );
             return None;
         };
         let path = self.apply_use_path(&path.join("::"));
-        if path != "time::Step" {
-            self.error("E_ELAB_TYPE", "expected a `time::Step` constructor", *span);
+        let expected = record.name.rsplit("::").next().unwrap_or(&record.name);
+        let found = path.rsplit("::").next().unwrap_or(&path);
+        if found != expected {
+            self.error(
+                "E_ELAB_TYPE",
+                format!(
+                    "expected a `{}` record constructor, found `{path}`",
+                    record.name
+                ),
+                *span,
+            );
             return None;
         }
-        let Some(at) = fields.iter().find(|field| field.name == "at") else {
-            self.error("E_SEQUENCE_STEP", "`time::Step` requires `at`", *span);
-            return None;
-        };
-        let at = self.duration_argument(&at.value, at.span)?;
-        let Some(action) = fields.iter().find(|field| field.name == "action") else {
-            self.error("E_SEQUENCE_STEP", "`time::Step` requires `action`", *span);
-            return None;
-        };
-        let actions =
-            self.lower_action_items(ActionSite::Sequence, &action.value, action.span, None);
+        let mut values = BTreeMap::new();
         for field in fields {
-            if field.name != "at" && field.name != "action" {
+            if values.contains_key(&field.name) {
                 self.error(
-                    "E_SEQUENCE_STEP",
-                    format!("`time::Step` has no field `{}`", field.name),
+                    "E_ELAB_TYPE",
+                    format!("record field `{}` is specified twice", field.name),
                     field.span,
+                );
+                continue;
+            }
+            let Some(definition) = record.fields.iter().find(|item| item.name == field.name) else {
+                self.error(
+                    "E_ELAB_TYPE",
+                    format!("record `{}` has no field `{}`", record.name, field.name),
+                    field.span,
+                );
+                continue;
+            };
+            let Some(ty) = self.elab_type(&definition.ty) else {
+                continue;
+            };
+            if let Some(value) = self.elab_value(&ty, &field.value, field.span) {
+                values.insert(field.name.clone(), value);
+            }
+        }
+        for field in &record.fields {
+            if !values.contains_key(&field.name) {
+                self.error(
+                    "E_ELAB_TYPE",
+                    format!("record `{}` is missing field `{}`", record.name, field.name),
+                    *span,
                 );
             }
         }
-        Some(ElabValue::Step {
-            at: Value::Duration(at),
-            actions,
-        })
+        Some(ElabValue::Record { fields: values })
     }
 
     fn lower_expand(&mut self, expand: &ExpandDecl) {
-        let values = if let Expr::Path { segments, .. } = &expand.list
-            && segments.len() == 1
-            && let Some(ElabValue::List(values)) = self.module_values.get(&segments[0]).cloned()
-        {
-            values
-        } else if let Some(ElabValue::List(values)) = self.elab_value(
-            &ElabType::List(Box::new(ElabType::Step)),
-            &expand.list,
-            expand.list.span(),
-        ) {
-            values
-        } else {
-            self.error(
-                "E_EXPAND_LIST",
-                "`expand` source must be a finite compile-time list",
-                expand.list.span(),
-            );
-            return;
+        let values = match &expand.list {
+            Expr::Path { segments, .. } if segments.len() == 1 => {
+                match self
+                    .module_values
+                    .get(&segments[0])
+                    .or_else(|| self.elab_values.get(&segments[0]))
+                {
+                    Some(ElabValue::List(values)) => values.clone(),
+                    _ => {
+                        self.error(
+                            "E_EXPAND_LIST",
+                            "`expand` source is not a typed list parameter",
+                            expand.list.span(),
+                        );
+                        return;
+                    }
+                }
+            }
+            _ => {
+                self.error(
+                    "E_EXPAND_LIST",
+                    "`expand` source must be a typed compile-time list",
+                    expand.list.span(),
+                );
+                return;
+            }
         };
         for (index, item) in values.iter().enumerate() {
             let outer_prefix = std::mem::take(&mut self.scope_prefix);
             self.scope_prefix = format!("{outer_prefix}__step{index}");
             let outer_symbols = self.symbols.clone();
             let outer_constants = self.constants.clone();
+            let outer_elab = self.elab_values.clone();
             let prior_binding = self.expand_values.insert(expand.item.clone(), item.clone());
             let prior_index = expand.index.as_ref().and_then(|name| {
                 self.constants
@@ -1238,6 +1377,7 @@ impl<'r> Lowerer<'r> {
             }
             self.symbols = outer_symbols;
             self.constants = outer_constants;
+            self.elab_values = outer_elab;
             self.scope_prefix = outer_prefix;
         }
     }
@@ -1401,6 +1541,7 @@ impl<'r> Lowerer<'r> {
 
         let outer_symbols = std::mem::take(&mut self.symbols);
         let outer_constants = std::mem::take(&mut self.constants);
+        let outer_elab = std::mem::take(&mut self.elab_values);
         let outer_values = std::mem::take(&mut self.module_values);
         let outer_expand = std::mem::take(&mut self.expand_values);
         let outer_prefix = std::mem::take(&mut self.scope_prefix);
@@ -1471,6 +1612,7 @@ impl<'r> Lowerer<'r> {
 
         self.symbols = outer_symbols;
         self.constants = outer_constants;
+        self.elab_values = outer_elab;
         self.module_values = outer_values;
         self.expand_values = outer_expand;
         self.scope_prefix = outer_prefix;
@@ -1546,10 +1688,21 @@ impl<'r> Lowerer<'r> {
                     Some(ElabValue::Scalar(value)) => Some(value.clone()),
                     _ => None,
                 })
+                .or_else(|| match self.elab_values.get(&segments[0]) {
+                    Some(ElabValue::Scalar(value)) => Some(value.clone()),
+                    _ => None,
+                })
                 .map(|value| (value, *span)),
             Expr::Path { segments, span } if segments.len() == 2 => {
-                let value = match self.expand_values.get(&segments[0]) {
-                    Some(ElabValue::Step { at, .. }) if segments[1] == "at" => Some(at.clone()),
+                let value = match self
+                    .expand_values
+                    .get(&segments[0])
+                    .or_else(|| self.elab_values.get(&segments[0]))
+                {
+                    Some(ElabValue::Record { fields, .. }) => match fields.get(&segments[1]) {
+                        Some(ElabValue::Scalar(value)) => Some(value.clone()),
+                        _ => None,
+                    },
                     _ => None,
                 }?;
                 Some((value, *span))
@@ -1581,7 +1734,10 @@ impl<'r> Lowerer<'r> {
 
     fn lower_binding(&mut self, binding: &Binding) {
         let binding_id = OperatorId::new(self.scoped_id(&binding.name));
-        if self.symbols.contains_key(&binding.name) || self.graph.operator(&binding_id).is_some() {
+        if self.symbols.contains_key(&binding.name)
+            || self.elab_values.contains_key(&binding.name)
+            || self.graph.operator(&binding_id).is_some()
+        {
             self.error(
                 "E_DUPLICATE_BINDING",
                 format!("binding `{}` is declared twice", binding.name),
@@ -1591,6 +1747,36 @@ impl<'r> Lowerer<'r> {
         }
         match binding.kind {
             BindingKind::Let => {
+                let explicit = binding.ty.as_ref().and_then(|ty| self.elab_type(ty));
+                let inferred = if explicit.is_none()
+                    && let Expr::Construct { path, .. } = &binding.expr
+                {
+                    let path = self.apply_use_path(&path.join("::"));
+                    (self.records.contains_key(&path)
+                        || self
+                            .records
+                            .contains_key(path.rsplit("::").next().unwrap_or(&path)))
+                    .then_some(ElabType::Record(path))
+                } else {
+                    None
+                };
+                if let Some(ty) = explicit.or(inferred) {
+                    if let Some(value) = self.elab_value(&ty, &binding.expr, binding.span) {
+                        self.elab_values.insert(binding.name.clone(), value);
+                    }
+                    return;
+                }
+                if let Expr::Action { .. } = &binding.expr {
+                    let actions = self.lower_action_items(
+                        ActionSite::Handler,
+                        &binding.expr,
+                        binding.span,
+                        None,
+                    );
+                    self.elab_values
+                        .insert(binding.name.clone(), ElabValue::Action(actions));
+                    return;
+                }
                 if !matches!(
                     &binding.expr,
                     Expr::Call { .. }
@@ -2799,6 +2985,7 @@ fn item_span(item: &Item) -> Span {
         Item::Node(value) => value.span,
         Item::Binding(value) => value.span,
         Item::Connection(value) => value.span,
+        Item::Record(value) => value.span,
         Item::Handler(value) => value.span,
         Item::Module(value) => value.span,
         Item::Unsupported(value) => value.span,

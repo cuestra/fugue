@@ -447,10 +447,11 @@ cause. Scheduled effect actions are recorded in the trace and replayed at their
 tags.
 
 Source `Sequence` is in `lib/std/time`. Its `expand` block is elaboration-time:
-it takes a `List<Step>`, checks each `Step`'s `at: Duration` and `action:
-Action` fields, binds the item under a scoped name, and clones the body. No
-runtime loop or list exists. The core `time::Schedule` constructor emits one
-`ScheduledAction` per expanded step.
+it takes a `List<Step>`, checks each `Step` record's `at: Duration` and
+`action: Action` fields, binds the item under a scoped name, and clones the
+body. No runtime loop or list exists. Records and action values are elaboration
+values; action targets are resolved when a plan is constructed. The core
+`time::Schedule` constructor emits one `ScheduledAction` per expanded step.
 
 `time::every(period)` adds a timer clock and a `fugue.core.clock_event` operator
 with an `OnClock` trigger. It emits `Unit` once per tick. The clock is an

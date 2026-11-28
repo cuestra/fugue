@@ -196,7 +196,8 @@ The first lowering target is the control graph that the current IR can express:
 | `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` is periodic and `time::after(delay)` is one-shot |
 | `on event[(payload)] { <host-input>.emit(value); }` | lowered to `Graph.handlers`; the action value may be a literal or the payload |
 | `on event { <operator>.<action>(...); }` | lowered to a typed effect-action plan declared by the operator descriptor |
-| `time::Sequence` / `time::Step` | source `lib/std/time` `Sequence` wraps core list elaboration; `at` offsets lower to scheduled input or effect actions |
+| `record Name { ... }`, `Action`, `List<T>` | elaboration-time records and finite lists; action values can be named and reused |
+| `time::Sequence` / `time::Step` | source `lib/std/time` `Sequence` uses `List<Step>` and `expand`; each step schedules its action |
 | calls, member calls, pipelines | resolved and lowered |
 | connections / `deploy { place; edge }` | lowered |
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; other kinds unsupported |
@@ -347,8 +348,9 @@ stable.
   real-time pacing, inputs, virtual-time advance, an 11-second sequence,
   scheduled effect actions, sACN and OSC loopback sinks, JSON summaries, spans,
   warning policy, payload-bearing events, timer events, typed effect actions,
-  one-shot timers, stateful modules, typed compile-time lists and exit codes.
-* The closeout run is 218 integration tests and 2 doctests, with
+  one-shot timers, stateful modules, typed compile-time lists, records and
+  action values and exit codes.
+* The closeout run is 220 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 

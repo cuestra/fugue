@@ -3,8 +3,9 @@
 **Status:** implemented as the Core 0.5 package/module slice plus the Core 0.6A
 event/handler, Core 0.6B payload/timer, Core 0.6C typed-action, Core 0.6D
 scheduled-action, Core 0.6E one-shot/stateful-module, Core 0.6F
-compile-time-expansion and Core 0.6G typed-elaboration slices. This is still a
-subset of the full DESIGN §21 / LANGUAGE_SPEC §14 package model.
+compile-time-expansion, Core 0.6G typed-elaboration and Core 0.6H
+records/action-value slices. This is still a subset of the full DESIGN §21 /
+LANGUAGE_SPEC §14 package model.
 
 ## Implemented
 
@@ -146,6 +147,34 @@ driven event source and one scheduled Unit write at the delay, so it uses the
 same deterministic sequence-action path as other scheduled actions.
 `examples/stateful-counter.fugue` combines `time::after` with a stateful module.
 
+### Records and action values
+
+Elaboration records are declared at top level:
+
+```fugue
+record Step {
+    at: Duration;
+    action: Action;
+}
+```
+
+Records can be used in `List<T>` parameters, nested fields and `expand` items.
+Action values are finite plans, not runtime closures:
+
+```fugue
+let stop = action {
+    fixture.set(level: 0.0);
+};
+
+on go {
+    do stop;
+}
+```
+
+Records, lists and action values are elaboration-only. They are rejected as
+signal/event/port payloads. Runtime records and runtime action values remain
+deferred.
+
 ### Structural expansion
 
 Modules can unroll a finite compile-time list inside the module body:
@@ -207,8 +236,8 @@ actions are applied at their relative instant, and effect actions queue an
 
 `lib/std/time` is a source package. Its `Sequence` module is the user-facing
 constructor; `expand` unrolls the step list and the core `time::Schedule`
-constructor records each scheduled action. `time::Step` remains native. Use
-`import time;` before `time::Sequence`.
+constructor records each scheduled action. `time::Step` is a source record in
+this package. Use `import time;` before `time::Sequence`.
 
 `fugue run` turns their actions into scheduled input writes or effect plans, and
 auto-advances to the last step when no explicit `--advance` is supplied.

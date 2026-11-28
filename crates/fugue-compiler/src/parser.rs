@@ -3,8 +3,8 @@
 use crate::ast::{
     ActionStmt, Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl, Connection,
     ConstructField, DeployStmt, ExpandDecl, Expr, HandlerDecl, ImportDecl, Item, Literal,
-    ModuleDecl, ModuleMember, ModuleParam, ModulePortDirection, NodeDecl, Program, TypeExpr,
-    UnaryOp, UnsupportedDecl, UseDecl, UseName,
+    ModuleDecl, ModuleMember, ModuleParam, ModulePortDirection, NodeDecl, Program, RecordDecl,
+    RecordField, TypeExpr, UnaryOp, UnsupportedDecl, UseDecl, UseName,
 };
 use crate::lexer::{Token, TokenKind, lex};
 use crate::source::Span;
@@ -105,6 +105,8 @@ impl Parser {
             Ok(Item::Clock(self.parse_clock()?))
         } else if self.eat_ident("node") {
             Ok(Item::Node(self.parse_node()?))
+        } else if self.eat_ident("record") {
+            Ok(Item::Record(self.parse_record()?))
         } else if self.eat_ident("let") {
             Ok(Item::Binding(self.parse_binding(
                 placement,
@@ -286,6 +288,33 @@ impl Parser {
         })
     }
 
+    fn parse_record(&mut self) -> Result<RecordDecl, ParseError> {
+        let start = self.previous_span();
+        let name = self.expect_ident()?;
+        self.expect_punct(TokenKind::LBrace)?;
+        let mut fields = Vec::new();
+        while !self.eat_punct(TokenKind::RBrace) {
+            if self.at_eof() {
+                return Err(self.error_here("unterminated record block"));
+            }
+            let field_start = self.peek().span;
+            let field_name = self.expect_ident()?;
+            self.expect_punct(TokenKind::Colon)?;
+            let ty = self.parse_type()?;
+            let end = self.expect_semicolon()?;
+            fields.push(RecordField {
+                name: field_name,
+                ty,
+                span: field_start.join(end),
+            });
+        }
+        Ok(RecordDecl {
+            name,
+            fields,
+            span: start.join(self.previous_span()),
+        })
+    }
+
     fn parse_handler(&mut self) -> Result<HandlerDecl, ParseError> {
         let start = self.previous_span();
         let event_start = self.peek().span;
@@ -311,6 +340,7 @@ impl Parser {
                 return Err(self.error_here("unterminated handler block"));
             }
             let stmt_start = self.peek().span;
+            self.eat_ident("do");
             let expr = self.parse_expr()?;
             let end = self.expect_semicolon()?;
             actions.push(ActionStmt {
@@ -803,6 +833,7 @@ impl Parser {
                         return Err(self.error_here("unterminated action block"));
                     }
                     let stmt_start = self.peek().span;
+                    self.eat_ident("do");
                     let expr = self.parse_expr()?;
                     let end = self.expect_semicolon()?;
                     statements.push(ActionStmt {

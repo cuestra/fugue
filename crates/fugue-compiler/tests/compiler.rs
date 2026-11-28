@@ -233,8 +233,73 @@ let look = time::Sequence {
 }
 
 #[test]
+fn user_records_and_action_values_expand() {
+    let source = r#"
+record Config {
+    name: String;
+    gain: F64;
+}
+
+module ConfigArray(configs: List<Config>) {
+    expand (index, config) in configs {
+        signal level: Signal<F64> = config.gain;
+    }
+}
+
+let array = ConfigArray {
+    configs: [
+        Config { name: "a"; gain: 0.5; },
+        Config { name: "b"; gain: 0.75; },
+    ];
+};
+"#;
+    let output = compile("records", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert!(
+        graph
+            .operator(&fugue_ir::OperatorId::new("array__step0__level"))
+            .is_some()
+    );
+    assert!(
+        graph
+            .operator(&fugue_ir::OperatorId::new("array__step1__level"))
+            .is_some()
+    );
+}
+
+#[test]
+fn action_values_can_be_named_and_used_by_handlers() {
+    let source = r#"
+let fixture = test.command();
+let stop = action {
+    fixture.set(level: 0.0);
+};
+
+event go: Event<Unit> = time::after(1s);
+on go {
+    do stop;
+}
+"#;
+    let output = compile("action-values", source, &event_registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert_eq!(graph.handlers.len(), 1);
+    assert_eq!(graph.handlers[0].actions.len(), 1);
+    assert_eq!(
+        graph.handlers[0].actions[0].target.to_string(),
+        "fixture.set"
+    );
+}
+
+#[test]
 fn list_step_parameters_are_type_checked() {
     let source = r#"
+record Step {
+    at: Duration;
+    action: Action;
+}
+
 module Bad(steps: List<Step>) {
 }
 

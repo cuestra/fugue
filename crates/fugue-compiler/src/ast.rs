@@ -16,6 +16,7 @@ pub enum Item {
     Node(NodeDecl),
     Binding(Binding),
     Connection(Connection),
+    Record(RecordDecl),
     Handler(HandlerDecl),
     Module(ModuleDecl),
     Unsupported(UnsupportedDecl),
@@ -88,6 +89,20 @@ pub struct Connection {
     pub placement: Option<String>,
     pub target: Expr,
     pub source: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordDecl {
+    pub name: String,
+    pub fields: Vec<RecordField>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordField {
+    pub name: String,
+    pub ty: TypeExpr,
     pub span: Span,
 }
 
