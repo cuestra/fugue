@@ -545,6 +545,7 @@ fn print_packages(report: &PackageReport, json_output: bool) {
                     "name": package.name,
                     "version": package.version,
                     "source": package.source,
+                    "modules": package.modules,
                     "dependencies": package.dependencies
                 })
             })
@@ -562,6 +563,9 @@ fn print_packages(report: &PackageReport, json_output: bool) {
     }
     for package in &report.packages {
         println!("  {} {}  {}", package.name, package.version, package.source);
+        if !package.modules.is_empty() {
+            println!("    modules: {}", package.modules.join(", "));
+        }
         if !package.dependencies.is_empty() {
             println!("    dependencies: {}", package.dependencies.join(", "));
         }

@@ -142,7 +142,9 @@ Reports the source packages discovered for one graph and the state of its lock:
 packages: 2
 lock: fugue.lock (current)
   std 0.1.0  lib/std
+    modules: Constant, Identity
   time 0.1.0  lib/std/time
+    modules: Sequence, Step
 ```
 
 `--json` emits the same data for tooling. `--locked` fails when the lock is
@@ -285,20 +287,21 @@ effects:
 ### `lsp`
 
 Runs the Fugue language server over stdio. The server is built on
-`tower-lsp-server`; it provides compiler diagnostics and whole-document
-formatting, uses full-document text synchronization and shares the `fugue fmt`
-formatter with the CLI. It accepts the same package discovery options as
-`check`:
+`tower-lsp-server`; it provides compiler diagnostics, whole-document formatting,
+completion for keywords/operators/package modules, hover for registry operators
+and packages, local declaration definitions and document symbols. It uses
+full-document text synchronization and shares the `fugue fmt` formatter with the
+CLI. It accepts the same package discovery options as `check`:
 
 ```sh
 fugue lsp
 fugue lsp --package-root lib/std
 ```
 
-The editor client is in `editors/vscode`. It is intentionally minimal: there is
-no completion, hover, go-to-definition or incremental formatting yet. The
-server publishes warnings and errors after open/change/save and clears
-diagnostics on close.
+The editor client is in `editors/vscode`. It is still intentionally small:
+workspace symbols, package-module go-to-definition, rename, semantic tokens and
+incremental synchronization are not implemented yet. The server publishes
+warnings and errors after open/change/save and clears diagnostics on close.
 
 ### Exit codes
 

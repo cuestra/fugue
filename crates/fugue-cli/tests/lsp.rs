@@ -163,3 +163,143 @@ fn lsp_publishes_diagnostics_and_formats_a_document() {
 
     server.close();
 }
+
+#[test]
+fn lsp_provides_completion_hover_definition_and_symbols() {
+    let mut server = Server::start();
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"capabilities": {}}
+    }));
+    let initialized = server.until(|message| message.get("id") == Some(&json!(1)));
+    assert_eq!(
+        initialized.pointer("/result/capabilities/completionProvider"),
+        Some(&json!({"triggerCharacters": [".", ":" ]}))
+    );
+    server.send(&json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+
+    let uri = "file:///tmp/fugue-lsp-intelligence.fugue";
+    let valid = "node foh;\nsignal x: Signal<F64> = 0.0;\nlet y = demo.clamp(x);\n";
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+            "textDocument": {
+                "uri": uri,
+                "languageId": "fugue",
+                "version": 1,
+                "text": valid
+            }
+        }
+    }));
+
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "textDocument/hover",
+        "params": {
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 12}
+        }
+    }));
+    let hover = server.until(|message| message.get("id") == Some(&json!(2)));
+    let hover_text = hover
+        .pointer("/result/contents/value")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    assert!(hover_text.contains("demo.clamp"), "{hover}");
+    assert!(hover_text.contains("pure"), "{hover}");
+
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "textDocument/definition",
+        "params": {
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 19}
+        }
+    }));
+    let definition = server.until(|message| message.get("id") == Some(&json!(3)));
+    assert_eq!(
+        definition.pointer("/result/range/start/line"),
+        Some(&json!(1)),
+        "{definition}"
+    );
+
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "textDocument/documentSymbol",
+        "params": {"textDocument": {"uri": uri}}
+    }));
+    let symbols = server.until(|message| message.get("id") == Some(&json!(4)));
+    let names = symbols
+        .pointer("/result")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|symbol| symbol.get("name").and_then(Value::as_str))
+        .collect::<Vec<_>>();
+    assert!(names.contains(&"foh"), "{symbols}");
+    assert!(names.contains(&"x"), "{symbols}");
+    assert!(names.contains(&"y"), "{symbols}");
+
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": {
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": "node foh;\nsignal x: Signal<F64> = 0.0;\ndemo."}]
+        }
+    }));
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "textDocument/completion",
+        "params": {
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 5}
+        }
+    }));
+    let completion = server.until(|message| message.get("id") == Some(&json!(5)));
+    let labels = completion
+        .pointer("/result")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.get("label").and_then(Value::as_str))
+        .collect::<Vec<_>>();
+    assert!(labels.contains(&"clamp"), "{completion}");
+
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": {
+            "textDocument": {"uri": uri, "version": 3},
+            "contentChanges": [{"text": "import std;\nstd::"}]
+        }
+    }));
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 6,
+        "method": "textDocument/completion",
+        "params": {
+            "textDocument": {"uri": uri},
+            "position": {"line": 1, "character": 5}
+        }
+    }));
+    let completion = server.until(|message| message.get("id") == Some(&json!(6)));
+    let labels = completion
+        .pointer("/result")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.get("label").and_then(Value::as_str))
+        .collect::<Vec<_>>();
+    assert!(labels.contains(&"Constant"), "{completion}");
+    assert!(labels.contains(&"Identity"), "{completion}");
+
+    server.close();
+}

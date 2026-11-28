@@ -8,23 +8,28 @@ use std::collections::HashMap;
 use std::process::ExitCode;
 use std::sync::Mutex;
 
+use fugue_compiler::ast::{BindingKind, Item};
 use fugue_compiler::{
-    CompileDiagnostic, PackageRegistry, compile_file_with_packages, format_source,
+    CompileDiagnostic, PackageRegistry, Span, compile_file_with_packages, format_source,
+    parse_with_recovery,
 };
 use fugue_ir::Severity;
 use fugue_sdk::Registry;
 use tower_lsp_server::jsonrpc::Result as LspResult;
 use tower_lsp_server::ls_types::{
+    CompletionItem, CompletionItemKind, CompletionOptions, CompletionParams, CompletionResponse,
     Diagnostic, DiagnosticSeverity, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DidSaveTextDocumentParams, DocumentFormattingParams,
-    InitializeParams, InitializeResult, MessageType, NumberOrString, OneOf, Position, Range,
-    ServerCapabilities, ServerInfo, TextDocumentSyncCapability, TextDocumentSyncKind,
+    DidOpenTextDocumentParams, DidSaveTextDocumentParams, DocumentFormattingParams, DocumentSymbol,
+    DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse,
+    Hover, HoverContents, HoverParams, HoverProviderCapability, InitializeParams, InitializeResult,
+    Location, MarkupContent, MarkupKind, MessageType, NumberOrString, OneOf, Position, Range,
+    ServerCapabilities, ServerInfo, SymbolKind, TextDocumentSyncCapability, TextDocumentSyncKind,
     TextDocumentSyncOptions, TextDocumentSyncSaveOptions, TextEdit, Uri,
 };
 use tower_lsp_server::{Client, LanguageServer, LspService, Server};
 
 use super::builtin_registry;
-use crate::packages::{self, PackageOptions};
+use crate::packages::{self, PackageOptions, PackageReport};
 
 #[derive(Clone, Debug)]
 struct Document {
@@ -125,6 +130,13 @@ impl LanguageServer for Backend {
                     },
                 )),
                 document_formatting_provider: Some(OneOf::Left(true)),
+                completion_provider: Some(CompletionOptions {
+                    trigger_characters: Some(vec![".".to_owned(), ":".to_owned()]),
+                    ..CompletionOptions::default()
+                }),
+                hover_provider: Some(HoverProviderCapability::Simple(true)),
+                definition_provider: Some(OneOf::Left(true)),
+                document_symbol_provider: Some(OneOf::Left(true)),
                 ..ServerCapabilities::default()
             },
             server_info: Some(ServerInfo {
@@ -193,6 +205,303 @@ impl LanguageServer for Backend {
         self.client.publish_diagnostics(uri, Vec::new(), None).await;
     }
 
+    async fn completion(&self, params: CompletionParams) -> LspResult<Option<CompletionResponse>> {
+        let uri = params.text_document_position.text_document.uri;
+        let position = params.text_document_position.position;
+        let document = {
+            let documents = self.documents.lock().unwrap();
+            documents.get(&uri).cloned()
+        };
+        let Some(document) = document else {
+            return Ok(Some(CompletionResponse::Array(Vec::new())));
+        };
+        let offset = offset_for_position(&document.text, position);
+        let mut items = Vec::new();
+        let prefix = path_prefix(&document.text, offset);
+        if let Some((package, partial)) = prefix.rsplit_once("::") {
+            if let Some(report) = self.package_report(&uri) {
+                for summary in report
+                    .packages
+                    .iter()
+                    .filter(|summary| summary.name == package)
+                {
+                    for module in &summary.modules {
+                        if module.starts_with(partial) {
+                            items.push(CompletionItem {
+                                label: module.clone(),
+                                kind: Some(CompletionItemKind::MODULE),
+                                detail: Some(format!(
+                                    "{}::{} ({})",
+                                    summary.name, module, summary.version
+                                )),
+                                ..CompletionItem::default()
+                            });
+                        }
+                    }
+                }
+            }
+        } else if let Some((owner, partial)) = prefix.rsplit_once('.') {
+            for (kind, version) in self.registry.entries() {
+                if let Some(suffix) = kind.strip_prefix(&format!("{owner}."))
+                    && suffix.starts_with(partial)
+                {
+                    let detail =
+                        self.registry
+                            .resolve(&kind, Some(&version))
+                            .ok()
+                            .map(|descriptor| {
+                                if descriptor.summary.is_empty() {
+                                    format!("{kind}@{version}")
+                                } else {
+                                    format!("{kind}@{version}: {}", descriptor.summary)
+                                }
+                            });
+                    items.push(CompletionItem {
+                        label: suffix.to_owned(),
+                        kind: Some(CompletionItemKind::FUNCTION),
+                        detail,
+                        ..CompletionItem::default()
+                    });
+                }
+            }
+        } else {
+            for keyword in [
+                "asset", "action", "clock", "deploy", "do", "edge", "else", "event", "expand",
+                "if", "import", "input", "let", "module", "node", "on", "output", "place",
+                "record", "return", "signal", "state", "true", "false", "use",
+            ] {
+                if keyword.starts_with(prefix) {
+                    items.push(CompletionItem {
+                        label: keyword.to_owned(),
+                        kind: Some(CompletionItemKind::KEYWORD),
+                        ..CompletionItem::default()
+                    });
+                }
+            }
+            if let Some(report) = self.package_report(&uri) {
+                for summary in &report.packages {
+                    if summary.name.starts_with(prefix) {
+                        items.push(CompletionItem {
+                            label: summary.name.clone(),
+                            kind: Some(CompletionItemKind::MODULE),
+                            detail: Some(format!("package {}", summary.version)),
+                            ..CompletionItem::default()
+                        });
+                    }
+                }
+            }
+            for (kind, version) in self.registry.entries() {
+                if kind.starts_with(prefix) {
+                    let detail = self
+                        .registry
+                        .resolve(&kind, Some(&version))
+                        .ok()
+                        .map(|descriptor| descriptor.summary.clone());
+                    items.push(CompletionItem {
+                        label: kind,
+                        kind: Some(CompletionItemKind::FUNCTION),
+                        detail,
+                        ..CompletionItem::default()
+                    });
+                }
+            }
+        }
+        Ok(Some(CompletionResponse::Array(items)))
+    }
+
+    async fn hover(&self, params: HoverParams) -> LspResult<Option<Hover>> {
+        let uri = params.text_document_position_params.text_document.uri;
+        let position = params.text_document_position_params.position;
+        let document = {
+            let documents = self.documents.lock().unwrap();
+            documents.get(&uri).cloned()
+        };
+        let Some(document) = document else {
+            return Ok(None);
+        };
+        let Some((path, range)) = path_and_range(&document.text, position) else {
+            return Ok(None);
+        };
+        let path = path.trim_end_matches(['.', ':']);
+        if let Ok(descriptor) = self.registry.resolve(path, None) {
+            let mut value = format!(
+                "**{}@{}** ({})
+
+",
+                descriptor.kind,
+                descriptor.version,
+                execution_label(&descriptor.execution)
+            );
+            if !descriptor.summary.is_empty() {
+                value.push_str(&descriptor.summary);
+                value.push_str("\n\n");
+            }
+            let ports = descriptor
+                .ports
+                .iter()
+                .map(|port| {
+                    format!(
+                        "- {} {}: `{}`",
+                        format!("{:?}", port.direction).to_lowercase(),
+                        port.name,
+                        port.schema
+                    )
+                })
+                .collect::<Vec<_>>();
+            if !ports.is_empty() {
+                value.push_str(&ports.join("\n"));
+                value.push_str("\n\n");
+            }
+            for action in &descriptor.actions {
+                let parameters = action
+                    .parameters
+                    .iter()
+                    .map(|parameter| format!("{}: {}", parameter.name, parameter.schema))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                value.push_str(&format!(
+                    "- action {}({parameters}) → `{}`\n",
+                    action.name, action.label
+                ));
+            }
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value,
+                }),
+                range: Some(range),
+            }));
+        }
+        if let Some(report) = self.package_report(&uri) {
+            let (package_name, module_name) = path
+                .rsplit_once("::")
+                .map_or((path, None), |(package, module)| (package, Some(module)));
+            if let Some(summary) = report
+                .packages
+                .iter()
+                .find(|summary| summary.name == package_name)
+            {
+                let mut value = format!("**{} {}**\n\n", summary.name, summary.version);
+                value.push_str(&format!("source: `{}`\n\n", summary.source));
+                if let Some(module) = module_name
+                    && summary.modules.iter().any(|candidate| candidate == module)
+                {
+                    value.push_str(&format!("module `{module}`\n\n"));
+                }
+                if !summary.modules.is_empty() {
+                    value.push_str(&format!("modules: {}\n\n", summary.modules.join(", ")));
+                }
+                if !summary.dependencies.is_empty() {
+                    value.push_str(&format!(
+                        "dependencies: {}\n",
+                        summary.dependencies.join(", ")
+                    ));
+                }
+                return Ok(Some(Hover {
+                    contents: HoverContents::Markup(MarkupContent {
+                        kind: MarkupKind::Markdown,
+                        value,
+                    }),
+                    range: Some(range),
+                }));
+            }
+        }
+        if let Some(span) = find_declaration(&document.text, path) {
+            let declaration_range = range_for_span(&document.text, span);
+            let line = document
+                .text
+                .lines()
+                .nth(declaration_range.start.line as usize)
+                .unwrap_or("")
+                .trim();
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: format!("**{path}**\n\n```fugue\n{line}\n```"),
+                }),
+                range: Some(declaration_range),
+            }));
+        }
+        Ok(None)
+    }
+
+    async fn goto_definition(
+        &self,
+        params: GotoDefinitionParams,
+    ) -> LspResult<Option<GotoDefinitionResponse>> {
+        let uri = params.text_document_position_params.text_document.uri;
+        let position = params.text_document_position_params.position;
+        let document = {
+            let documents = self.documents.lock().unwrap();
+            documents.get(&uri).cloned()
+        };
+        let Some(document) = document else {
+            return Ok(None);
+        };
+        let Some((path, _)) = path_and_range(&document.text, position) else {
+            return Ok(None);
+        };
+        if path.contains("::") || path.contains('.') {
+            return Ok(None);
+        }
+        let Some(span) = find_declaration(&document.text, &path) else {
+            return Ok(None);
+        };
+        Ok(Some(GotoDefinitionResponse::Scalar(Location {
+            uri,
+            range: range_for_span(&document.text, span),
+        })))
+    }
+
+    #[allow(deprecated)]
+    async fn document_symbol(
+        &self,
+        params: DocumentSymbolParams,
+    ) -> LspResult<Option<DocumentSymbolResponse>> {
+        let uri = params.text_document.uri;
+        let document = {
+            let documents = self.documents.lock().unwrap();
+            documents.get(&uri).cloned()
+        };
+        let Some(document) = document else {
+            return Ok(Some(DocumentSymbolResponse::Nested(Vec::new())));
+        };
+        let Ok(parsed) = parse_with_recovery(&document.text) else {
+            return Ok(Some(DocumentSymbolResponse::Nested(Vec::new())));
+        };
+        let mut symbols = Vec::new();
+        for item in parsed.program.items {
+            let (name, kind, span) = match item {
+                Item::Asset(asset) => (asset.name, SymbolKind::FILE, asset.span),
+                Item::Clock(clock) => (clock.name, SymbolKind::EVENT, clock.span),
+                Item::Node(node) => (node.name, SymbolKind::NAMESPACE, node.span),
+                Item::Binding(binding) => {
+                    let kind = match binding.kind {
+                        BindingKind::Let => SymbolKind::VARIABLE,
+                        BindingKind::Signal => SymbolKind::VARIABLE,
+                        BindingKind::Event => SymbolKind::EVENT,
+                    };
+                    (binding.name, kind, binding.span)
+                }
+                Item::Record(record) => (record.name, SymbolKind::STRUCT, record.span),
+                Item::Module(module) => (module.name, SymbolKind::MODULE, module.span),
+                _ => continue,
+            };
+            let range = range_for_span(&document.text, span);
+            symbols.push(DocumentSymbol {
+                name,
+                detail: None,
+                kind,
+                tags: None,
+                deprecated: None,
+                range,
+                selection_range: range,
+                children: None,
+            });
+        }
+        Ok(Some(DocumentSymbolResponse::Nested(symbols)))
+    }
+
     async fn formatting(
         &self,
         params: DocumentFormattingParams,
@@ -219,6 +528,11 @@ impl LanguageServer for Backend {
 }
 
 impl Backend {
+    fn package_report(&self, uri: &Uri) -> Option<PackageReport> {
+        let file = uri_to_path(uri);
+        packages::report(&file, &self.package_options).ok()
+    }
+
     async fn publish(&self, uri: Uri) {
         let document = {
             let documents = self.documents.lock().unwrap();
@@ -301,6 +615,121 @@ fn uri_to_path(uri: &Uri) -> String {
         return path.to_string_lossy().into_owned();
     }
     "<untitled>".to_owned()
+}
+
+fn path_prefix(text: &str, offset: usize) -> &str {
+    let mut start = offset.min(text.len());
+    while start > 0 {
+        let previous = text[..start].chars().next_back();
+        if previous.is_some_and(is_path_character) {
+            start -= previous.unwrap().len_utf8();
+        } else {
+            break;
+        }
+    }
+    &text[start..offset.min(text.len())]
+}
+
+fn path_and_range(text: &str, position: Position) -> Option<(String, Range)> {
+    let offset = offset_for_position(text, position);
+    let mut start = offset;
+    while start > 0 {
+        let previous = text[..start].chars().next_back()?;
+        if is_path_character(previous) {
+            start -= previous.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let mut end = offset;
+    while end < text.len() {
+        let next = text[end..].chars().next()?;
+        if is_path_character(next) {
+            end += next.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if start == end {
+        return None;
+    }
+    Some((
+        text[start..end].to_owned(),
+        range_for_span(text, Span { start, end }),
+    ))
+}
+
+fn is_path_character(character: char) -> bool {
+    character.is_alphanumeric() || character == '_' || character == ':' || character == '.'
+}
+
+fn offset_for_position(text: &str, position: Position) -> usize {
+    let mut line = 0u32;
+    let mut character = 0u32;
+    for (index, current) in text.char_indices() {
+        if line == position.line && character >= position.character {
+            return index;
+        }
+        if current == '\n' {
+            if line == position.line {
+                return index;
+            }
+            line += 1;
+            character = 0;
+        } else {
+            character += current.len_utf16() as u32;
+        }
+    }
+    text.len()
+}
+
+fn range_for_span(text: &str, span: Span) -> Range {
+    Range::new(position(text, span.start), position(text, span.end))
+}
+
+fn find_declaration(text: &str, word: &str) -> Option<Span> {
+    let tokens = fugue_compiler::lex(text).ok()?;
+    for (index, token) in tokens.iter().enumerate() {
+        let fugue_compiler::TokenKind::Ident(name) = &token.kind else {
+            continue;
+        };
+        if name != word {
+            continue;
+        }
+        let Some(previous) = index.checked_sub(1).and_then(|index| tokens.get(index)) else {
+            continue;
+        };
+        let fugue_compiler::TokenKind::Ident(keyword) = &previous.kind else {
+            continue;
+        };
+        if matches!(
+            keyword.as_str(),
+            "asset"
+                | "clock"
+                | "event"
+                | "input"
+                | "let"
+                | "module"
+                | "node"
+                | "output"
+                | "record"
+                | "signal"
+                | "state"
+        ) {
+            return Some(token.span);
+        }
+    }
+    None
+}
+
+fn execution_label(execution: &fugue_ir::ExecutionClass) -> String {
+    match execution {
+        fugue_ir::ExecutionClass::Pure => "pure".to_owned(),
+        fugue_ir::ExecutionClass::Stateful { trigger } => {
+            format!("stateful:{trigger:?}").to_lowercase()
+        }
+        fugue_ir::ExecutionClass::Effect => "effect".to_owned(),
+    }
 }
 
 fn print_help() {

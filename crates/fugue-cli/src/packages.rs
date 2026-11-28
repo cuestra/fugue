@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use fugue_compiler::PackageRegistry;
+use fugue_compiler::ast::Item;
+use fugue_compiler::parse;
 use semver::{Version, VersionReq};
 use toml::Value;
 
@@ -32,6 +34,7 @@ struct Candidate {
     /// Directory package root or explicit `.fugue` source file.
     source: PathBuf,
     files: Vec<PathBuf>,
+    modules: Vec<String>,
     dependencies: BTreeMap<String, VersionReq>,
 }
 
@@ -72,6 +75,7 @@ pub struct PackageSummary {
     pub name: String,
     pub version: String,
     pub source: String,
+    pub modules: Vec<String>,
     pub dependencies: Vec<String>,
 }
 
@@ -133,6 +137,7 @@ pub fn report(file: &str, options: &PackageOptions) -> Result<PackageReport, Str
             name: candidate.name.clone(),
             version: candidate.version.to_string(),
             source: relative_source(&candidate.source, lock_directory),
+            modules: candidate.modules.clone(),
             dependencies: candidate.dependencies.keys().cloned().collect(),
         })
         .collect();
@@ -311,6 +316,7 @@ fn add_package_dir(
             directory.display()
         ));
     }
+    let modules = module_names(&files)?;
     insert_candidate(
         candidates,
         Candidate {
@@ -318,6 +324,7 @@ fn add_package_dir(
             version: manifest.version,
             source: directory.to_path_buf(),
             files,
+            modules,
             dependencies: manifest.dependencies,
         },
         explicit,
@@ -342,6 +349,7 @@ fn add_file_package(
             version: Version::new(0, 0, 0),
             source: file.to_path_buf(),
             files: vec![file.to_path_buf()],
+            modules: module_names(&[file.to_path_buf()])?,
             dependencies: BTreeMap::new(),
         },
         true,
@@ -483,6 +491,26 @@ fn package_files(directory: &Path, modules: &[String]) -> Result<Vec<PathBuf>, S
     };
     files.sort();
     Ok(files)
+}
+
+fn module_names(files: &[PathBuf]) -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    for file in files {
+        let source = std::fs::read_to_string(file)
+            .map_err(|error| format!("cannot read `{}`: {error}", file.display()))?;
+        if let Ok(program) = parse(&source) {
+            for item in program.items {
+                match item {
+                    Item::Module(module) => names.push(module.name),
+                    Item::Record(record) => names.push(record.name),
+                    _ => {}
+                }
+            }
+        }
+    }
+    names.sort();
+    names.dedup();
+    Ok(names)
 }
 
 fn validate_dependencies(candidates: &BTreeMap<String, Candidate>) -> Result<(), String> {

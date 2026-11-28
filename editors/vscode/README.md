@@ -35,8 +35,12 @@ Use `fugue.serverArgs` to pass package options, for example:
 
 - syntax highlighting for `.fugue` files;
 - compile errors and warnings as editor diagnostics;
-- format the whole document with the same formatter as `fugue fmt`;
+- whole-document formatting;
+- completion for keywords, registered operators and package modules;
+- hover for operators and packages;
+- local declaration go-to-definition;
+- document symbols;
 - standard LSP document synchronization for open, change, save and close.
 
-Completions, hover, go-to-definition and incremental formatting are not
-implemented yet.
+Workspace symbols, package-module go-to-definition, rename and incremental sync
+are not implemented yet.
