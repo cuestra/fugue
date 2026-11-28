@@ -92,7 +92,7 @@ code at all; operators are resolved by `(kind, version)` at deployment.
 ## Try it
 
 ```sh
-cargo test          # 180 integration tests and 2 doctests: conformance, validation,
+cargo test          # 181 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
                     # scenario replay, audio contracts, assets, decoding, DSP,
@@ -107,14 +107,17 @@ cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
 ```
 
 `fugue run` is real-time by default; add `--virtual` for an instant deterministic
-run. `--sacn HOST:PORT` and `--osc HOST:PORT` transmit recorded effects.
+run. `--sacn HOST:PORT` and `--osc HOST:PORT` transmit recorded effects, and
+`--audio FILE` plays through the default CPAL device in a `--features cpal-backend`
+build.
 
 `examples/audio-lighting.fugue` mirrors the milestone-4 control graph: an audio
 RMS source, a clamp on a control node, and an sACN lighting effect on a lighting
 node. `fugue run` executes it in one local executor and prints the output values
 plus the recorded sACN effect. With `--sacn HOST:PORT` or `--osc HOST:PORT` it
-transmits those effects; it does not enforce placement. See `examples/README.md`
-for the full set.
+transmits those effects; `--audio FILE` plays a file on the default CPAL output
+in a `cpal-backend` build. It does not enforce placement. See
+`examples/README.md` for the full set.
 
 The shortest way to see the shape of the API is
 `crates/fugue-runtime/tests/diamond.rs`: it builds `x → (a = 2x, b = x + 1) → c
@@ -196,9 +199,10 @@ prepared/armed readiness, video, production devices, the remaining OSC subset,
 and sACN multicast/sync/discovery.
 
 `docs/CLI.md` §7 lists the frontend deferrals: native module loading, full unit
-algebra, assets/events/handlers in lowering, non-input sequence actions,
-spatial bind/observe, exports and textual delayed edges, `fugue deploy`,
-canonical graph serialization, complete parser recovery and production
-packaging. Sequence lowering is limited to deterministic
-`<input>.emit(literal)` scheduled writes.
+algebra, assets/player/media operators in textual lowering, non-input sequence
+actions, spatial bind/observe, exports and textual delayed edges,
+`fugue deploy`, canonical graph serialization, complete parser recovery and
+production packaging. Sequence lowering is limited to deterministic
+`<input>.emit(literal)` scheduled writes; `--audio` is direct file playback, not
+graph-to-audio routing.
 

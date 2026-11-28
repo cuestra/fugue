@@ -23,6 +23,8 @@ cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue --virtual --sacn 127.0.0.1:5568
 cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue --virtual --osc 127.0.0.1:9000
+cargo run -q -p fugue-cli --features cpal-backend --bin fugue -- \
+  run examples/sequence-look.fugue --audio /path/to/tone.wav --audio-gain 0.8
 ```
 
 `check` exits zero with no output for a valid file. `inspect` and `build` print a
@@ -30,5 +32,6 @@ graph summary and a deployment-plan revision. `run` executes locally in virtual
 time in one executor, prints output values and recorded effects, and does not
 enforce placement. `sequence-look.fugue` runs to its final 11s cue in real time;
 add `--virtual` to execute it instantly. `--sacn` and `--osc` transmit effects to
-local UDP sinks. Clocked cross-node edges are not part of the current distributed
-profile, so the clock example stays on one node.
+local UDP sinks. `--audio FILE` plays a file through CPAL when built with
+`--features cpal-backend`. Clocked cross-node edges are not part of the current
+distributed profile, so the clock example stays on one node.

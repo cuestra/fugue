@@ -33,7 +33,8 @@ fugue check FILE [--deny-warnings] [--registry demo]
 fugue inspect FILE [--registry demo]
 fugue build FILE [--json] [--registry demo]
 fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] \
-             [--sacn HOST:PORT] [--osc HOST:PORT] [--json] [--registry demo]
+             [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] \
+             [--audio-gain GAIN] [--json] [--registry demo]
 fugue --version
 fugue help
 ```
@@ -114,6 +115,9 @@ fugue run examples/sequence-look.fugue             # real-time, 11 seconds
 fugue run examples/sequence-look.fugue --virtual   # instant replay
 fugue run examples/audio-lighting.fugue --virtual --sacn 127.0.0.1:5568
 fugue run examples/audio-lighting.fugue --virtual --osc 127.0.0.1:9000
+# Requires a build with --features cpal-backend:
+cargo run -p fugue-cli --features cpal-backend --bin fugue -- \
+  run examples/sequence-look.fugue --audio /path/to/tone.wav --audio-gain 0.8
 ```
 
 Behavior:
@@ -134,7 +138,13 @@ Behavior:
 * `--osc HOST:PORT` sends every effect as an OSC message at
   `/fugue/<operator>/<label>` with alternating key/value arguments;
 * effects are also printed locally. `run` is a local executor probe, not a
-  deployment command; audio-device output is not wired yet;
+  deployment command; the audio path is a direct file output, not yet a
+  text-graph asset/player integration;
+* `--audio FILE` decodes a file and plays it on the default CPAL output when
+  built with `--features cpal-backend`; it requires real-time mode, and the file
+  duration extends the default run end when `--advance` is omitted. `--audio-gain`
+  defaults to `1.0`. On Linux the feature build needs ALSA development headers
+  and `pkg-config`; no audio device is opened by CI tests;
 * placement is not enforced: every operator runs in one local executor. Use
   `inspect`/`build` for the deployment plan and the distributed host APIs for
   real multi-node execution;
@@ -254,9 +264,10 @@ span, warnings with and without `--deny-warnings`, and usage errors.
   accepts a `Registry` and the CLI exposes only the built-in `demo` registry.
 * Full unit/dimension algebra; only `Duration`/time literals in `ms`/`s` are
   lowered. `dB`, `m`, `deg` and other dimensioned literals are rejected.
-* Assets, media operators, events and handlers in the lowering path; sequence
-  actions beyond deterministic `<input>.emit(literal)` writes (player commands,
-  fades, cancellation) remain deferred.
+* Textual assets/player/media operators and graph-to-audio routing; `--audio`
+  is direct file playback only. Sequence actions beyond deterministic
+  `<input>.emit(literal)` writes (player commands, fades, cancellation) remain
+  deferred.
 * Scene/spatial declarations, bind/observe, GDTF/MVR (milestone 7).
 * Explicit output/capture bindings, export inference and textual delayed edges.
 * `fugue deploy` and a live REPL/editor/formatter/language server.

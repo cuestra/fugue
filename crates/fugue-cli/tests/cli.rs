@@ -218,6 +218,15 @@ fn run_sends_osc_effect_messages_to_a_loopback_sink() {
     assert_eq!(message.as_str(0), Some("universe"));
 }
 
+#[cfg(not(feature = "cpal-backend"))]
+#[test]
+fn run_audio_requires_the_cpal_feature() {
+    let path = example_path("basic-level.fugue");
+    let (code, _stdout, stderr) = run(&["run", &path, "--audio", "/tmp/does-not-matter.wav"], None);
+    assert_eq!(code, 2);
+    assert!(stderr.contains("cpal-backend"), "{stderr}");
+}
+
 #[test]
 fn run_rejects_unknown_inputs_and_bad_values() {
     let path = example_path("basic-level.fugue");

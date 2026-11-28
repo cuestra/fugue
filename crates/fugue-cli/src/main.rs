@@ -22,6 +22,8 @@ struct RunOptions {
     virtual_time: bool,
     sacn: Option<String>,
     osc: Option<String>,
+    audio: Option<String>,
+    audio_gain: f32,
     json: bool,
 }
 
@@ -55,6 +57,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut virtual_time = false;
     let mut sacn = None;
     let mut osc = None;
+    let mut audio = None;
+    let mut audio_gain = 1.0f32;
     let mut index = 1usize;
     while index < args.len() {
         let arg = &args[index];
@@ -108,6 +112,26 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                         .ok_or_else(|| "`--osc` needs HOST:PORT".to_owned())?
                         .clone(),
                 );
+            }
+            "--audio" => {
+                index += 1;
+                audio = Some(
+                    args.get(index)
+                        .ok_or_else(|| "`--audio` needs a file path".to_owned())?
+                        .clone(),
+                );
+            }
+            "--audio-gain" => {
+                index += 1;
+                let raw = args
+                    .get(index)
+                    .ok_or_else(|| "`--audio-gain` needs a number".to_owned())?;
+                audio_gain = raw
+                    .parse::<f32>()
+                    .map_err(|_| format!("invalid --audio-gain `{raw}`"))?;
+                if !audio_gain.is_finite() || audio_gain < 0.0 {
+                    return Err(format!("invalid --audio-gain `{raw}`"));
+                }
             }
             "-" => path = Some("-".to_owned()),
             other if other.starts_with('-') => {
@@ -172,6 +196,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     virtual_time,
                     sacn,
                     osc,
+                    audio,
+                    audio_gain,
                     json,
                 },
             )
@@ -315,6 +341,11 @@ fn run_graph(
         return Ok(ExitCode::from(1));
     };
     let mut sinks = EffectSinks::new(options.sacn.as_deref(), options.osc.as_deref())?;
+    let audio = start_audio(
+        options.audio.as_deref(),
+        options.audio_gain,
+        options.virtual_time,
+    )?;
     let mut sent_effects = 0usize;
 
     let mut exec = match Executor::new(graph.clone(), registry) {
@@ -385,13 +416,17 @@ fn run_graph(
         .iter()
         .map(|schedule| schedule.at.as_nanos())
         .max();
+    let audio_end = audio
+        .as_ref()
+        .map(|audio| current.saturating_add(audio.duration_ns))
+        .unwrap_or(current);
     let end_ns = match options.advance.as_deref() {
         Some(advance) => {
             let delta =
                 parse_duration(advance).ok_or_else(|| format!("invalid --advance `{advance}`"))?;
             current.saturating_add(delta.as_nanos())
         }
-        None => sequence_end.unwrap_or(current),
+        None => sequence_end.unwrap_or(current).max(audio_end),
     };
 
     if options.virtual_time {
@@ -417,6 +452,13 @@ fn run_graph(
         return Ok(ExitCode::from(1));
     }
 
+    if let Some(audio) = &audio {
+        audio.stop();
+        if !options.json {
+            audio.print_summary();
+        }
+    }
+
     let failed = exec
         .diagnostics()
         .iter()
@@ -432,6 +474,80 @@ fn run_graph(
     } else {
         ExitCode::SUCCESS
     })
+}
+
+struct AudioOutput {
+    #[cfg(feature = "cpal-backend")]
+    output: fugue_media::CpalOutput,
+    duration_ns: i64,
+    path: String,
+}
+
+impl AudioOutput {
+    fn stop(&self) {
+        #[cfg(feature = "cpal-backend")]
+        self.output.stop();
+    }
+
+    fn print_summary(&self) {
+        #[cfg(feature = "cpal-backend")]
+        {
+            let stats = self.output.stats();
+            println!(
+                "audio: {} ({} frames, callbacks={}, underruns={}, stream_errors={})",
+                self.path,
+                stats.position_frames,
+                stats.callbacks,
+                stats.underrun_events,
+                stats.stream_errors
+            );
+        }
+        #[cfg(not(feature = "cpal-backend"))]
+        {
+            let _ = &self.path;
+            let _ = self.duration_ns;
+        }
+    }
+}
+
+#[cfg(feature = "cpal-backend")]
+fn start_audio(
+    path: Option<&str>,
+    gain: f32,
+    virtual_time: bool,
+) -> Result<Option<AudioOutput>, String> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    if virtual_time {
+        return Err("`--audio` requires real-time mode; remove `--virtual`".to_owned());
+    }
+    let decoded = std::sync::Arc::new(
+        fugue_media::decode_file(path, &fugue_media::DecodeLimits::default())
+            .map_err(|error| format!("cannot decode audio `{path}`: {error}"))?,
+    );
+    let duration_ns = decoded.duration_ns();
+    let output = fugue_media::CpalOutput::open_default(decoded, gain)
+        .map_err(|error| format!("cannot open CPAL output: {error}"))?;
+    output.play();
+    Ok(Some(AudioOutput {
+        output,
+        duration_ns,
+        path: path.to_owned(),
+    }))
+}
+
+#[cfg(not(feature = "cpal-backend"))]
+fn start_audio(
+    path: Option<&str>,
+    _gain: f32,
+    _virtual_time: bool,
+) -> Result<Option<AudioOutput>, String> {
+    if path.is_some() {
+        Err("audio output requires a build with `--features cpal-backend`".to_owned())
+    } else {
+        Ok(None)
+    }
 }
 
 fn run_realtime(
@@ -830,7 +946,7 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--deny-warnings] [--registry demo]\n  fugue inspect FILE [--registry demo]\n  fugue build FILE [--json] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.",
+        "fugue {}\n\nUsage:\n  fugue check FILE [--deny-warnings] [--registry demo]\n  fugue inspect FILE [--registry demo]\n  fugue build FILE [--json] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.",
         env!("CARGO_PKG_VERSION")
     );
 }
