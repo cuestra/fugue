@@ -96,7 +96,7 @@ code at all; operators are resolved by `(kind, version)` at deployment.
 ## Try it
 
 ```sh
-cargo test          # 217 integration tests and 2 doctests: conformance, validation,
+cargo test          # 218 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
                     # scenario replay, audio contracts, assets, decoding, DSP,

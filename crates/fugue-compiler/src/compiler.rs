@@ -302,6 +302,23 @@ struct Symbol {
     schema: TypeSchema,
 }
 
+#[derive(Clone, Debug)]
+enum ElabType {
+    Scalar(TypeSchema),
+    Step,
+    List(Box<ElabType>),
+}
+
+#[derive(Clone, Debug)]
+enum ElabValue {
+    Scalar(Value),
+    Step {
+        at: Value,
+        actions: Vec<HandlerAction>,
+    },
+    List(Vec<ElabValue>),
+}
+
 struct CallOptions<'a> {
     piped: Option<Symbol>,
     placement: Option<&'a str>,
@@ -368,8 +385,8 @@ struct Lowerer<'r> {
     schedules: Vec<ScheduledAction>,
     scope_prefix: String,
     constants: BTreeMap<String, Value>,
-    module_lists: BTreeMap<String, Vec<Expr>>,
-    expand_bindings: BTreeMap<String, BTreeMap<String, Expr>>,
+    module_values: BTreeMap<String, ElabValue>,
+    expand_values: BTreeMap<String, ElabValue>,
     next_edge: u64,
     next_generated: u64,
     next_handler: u64,
@@ -394,8 +411,8 @@ impl<'r> Lowerer<'r> {
             schedules: Vec::new(),
             scope_prefix: String::new(),
             constants: BTreeMap::new(),
-            module_lists: BTreeMap::new(),
-            expand_bindings: BTreeMap::new(),
+            module_values: BTreeMap::new(),
+            expand_values: BTreeMap::new(),
             next_edge: 1,
             next_generated: 1,
             next_handler: 1,
@@ -557,17 +574,10 @@ impl<'r> Lowerer<'r> {
         }
         if let Expr::Path { segments, .. } = expr
             && segments.len() == 2
-            && let Some(fields) = self.expand_bindings.get(&segments[0])
-            && let Some(action) = fields.get(&segments[1])
-            && let Expr::Action { statements, .. } = action
+            && let Some(ElabValue::Step { actions, .. }) = self.expand_values.get(&segments[0])
+            && segments[1] == "action"
         {
-            let statements = statements.clone();
-            return statements
-                .iter()
-                .filter_map(|statement| {
-                    self.lower_action(site, &statement.expr, statement.span, payload)
-                })
-                .collect();
+            return actions.clone();
         }
         self.lower_action(site, expr, span, payload)
             .into_iter()
@@ -1034,68 +1044,148 @@ impl<'r> Lowerer<'r> {
         }
     }
 
-    fn lower_expand(&mut self, expand: &ExpandDecl) {
-        let values: Vec<Expr> = match &expand.list {
-            Expr::List { values, .. } => values.clone(),
-            Expr::Path { segments, .. } if segments.len() == 1 => {
-                let Some(values) = self.module_lists.get(&segments[0]) else {
-                    self.error(
-                        "E_EXPAND_LIST",
-                        "`expand` source is not a list parameter",
-                        expand.list.span(),
-                    );
-                    return;
-                };
-                values.clone()
+    fn elab_type(&mut self, ty: &TypeExpr) -> Option<ElabType> {
+        let TypeExpr::Path { path, args, span } = ty;
+        let name = path.join("::");
+        match name.as_str() {
+            "List" => {
+                if args.len() != 1 {
+                    self.error("E_ELAB_TYPE", "List needs one type argument", *span);
+                    return None;
+                }
+                let element = self.elab_type(&args[0])?;
+                Some(ElabType::List(Box::new(element)))
             }
+            "Step" | "time::Step" => {
+                if !args.is_empty() {
+                    self.error("E_ELAB_TYPE", "Step takes no type arguments", *span);
+                    return None;
+                }
+                Some(ElabType::Step)
+            }
+            "Unit" => Some(ElabType::Scalar(TypeSchema::Unit)),
+            "Bool" => Some(ElabType::Scalar(TypeSchema::Bool)),
+            "I64" => Some(ElabType::Scalar(TypeSchema::I64)),
+            "F64" => Some(ElabType::Scalar(TypeSchema::F64)),
+            "String" => Some(ElabType::Scalar(TypeSchema::String)),
+            "Duration" => Some(ElabType::Scalar(TypeSchema::Duration)),
             _ => {
                 self.error(
-                    "E_EXPAND_LIST",
-                    "`expand` source must be a finite compile-time list",
-                    expand.list.span(),
-                );
-                return;
-            }
-        };
-        for (index, item) in values.iter().enumerate() {
-            let Expr::Construct { path, fields, span } = item else {
-                self.error(
-                    "E_EXPAND_ITEM",
-                    "each expanded item must be a constructor",
-                    item.span(),
-                );
-                continue;
-            };
-            let path = self.apply_use_path(&path.join("::"));
-            if path != "time::Step" {
-                self.error(
-                    "E_EXPAND_ITEM",
-                    "expanded sequence items must be `time::Step` constructors",
+                    "E_UNSUPPORTED_ELAB_TYPE",
+                    format!("elaboration type `{name}` is not supported"),
                     *span,
                 );
-                continue;
+                None
             }
-            let mut fields_by_name = BTreeMap::new();
-            for field in fields {
-                if fields_by_name
-                    .insert(field.name.clone(), field.value.clone())
-                    .is_some()
-                {
-                    self.error(
-                        "E_EXPAND_ITEM",
-                        format!("expanded item field `{}` is repeated", field.name),
-                        field.span,
-                    );
-                }
-            }
+        }
+    }
 
+    fn elab_value(&mut self, ty: &ElabType, expr: &Expr, span: Span) -> Option<ElabValue> {
+        match ty {
+            ElabType::Scalar(schema) => {
+                let (value, value_span) = self.constant_value(expr)?;
+                if !schema.is_compatible_with(&value.schema()) {
+                    self.error(
+                        "E_TYPE_MISMATCH",
+                        format!(
+                            "expected {schema} but elaboration value is {}",
+                            value.schema()
+                        ),
+                        value_span,
+                    );
+                    return None;
+                }
+                Some(ElabValue::Scalar(value))
+            }
+            ElabType::Step => self.elab_step(expr, span),
+            ElabType::List(element) => {
+                if let Expr::Path { segments, .. } = expr
+                    && segments.len() == 1
+                    && let Some(value) = self.module_values.get(&segments[0]).cloned()
+                {
+                    return Some(value);
+                }
+                let Expr::List { values, .. } = expr else {
+                    self.error(
+                        "E_ELAB_TYPE",
+                        "expected a list literal for a List parameter",
+                        span,
+                    );
+                    return None;
+                };
+                let mut items = Vec::with_capacity(values.len());
+                for value in values {
+                    if let Some(value) = self.elab_value(element, value, value.span()) {
+                        items.push(value);
+                    }
+                }
+                Some(ElabValue::List(items))
+            }
+        }
+    }
+
+    fn elab_step(&mut self, expr: &Expr, span: Span) -> Option<ElabValue> {
+        let Expr::Construct { path, fields, span } = expr else {
+            self.error("E_ELAB_TYPE", "expected a `time::Step` constructor", span);
+            return None;
+        };
+        let path = self.apply_use_path(&path.join("::"));
+        if path != "time::Step" {
+            self.error("E_ELAB_TYPE", "expected a `time::Step` constructor", *span);
+            return None;
+        }
+        let Some(at) = fields.iter().find(|field| field.name == "at") else {
+            self.error("E_SEQUENCE_STEP", "`time::Step` requires `at`", *span);
+            return None;
+        };
+        let at = self.duration_argument(&at.value, at.span)?;
+        let Some(action) = fields.iter().find(|field| field.name == "action") else {
+            self.error("E_SEQUENCE_STEP", "`time::Step` requires `action`", *span);
+            return None;
+        };
+        let actions =
+            self.lower_action_items(ActionSite::Sequence, &action.value, action.span, None);
+        for field in fields {
+            if field.name != "at" && field.name != "action" {
+                self.error(
+                    "E_SEQUENCE_STEP",
+                    format!("`time::Step` has no field `{}`", field.name),
+                    field.span,
+                );
+            }
+        }
+        Some(ElabValue::Step {
+            at: Value::Duration(at),
+            actions,
+        })
+    }
+
+    fn lower_expand(&mut self, expand: &ExpandDecl) {
+        let values = if let Expr::Path { segments, .. } = &expand.list
+            && segments.len() == 1
+            && let Some(ElabValue::List(values)) = self.module_values.get(&segments[0]).cloned()
+        {
+            values
+        } else if let Some(ElabValue::List(values)) = self.elab_value(
+            &ElabType::List(Box::new(ElabType::Step)),
+            &expand.list,
+            expand.list.span(),
+        ) {
+            values
+        } else {
+            self.error(
+                "E_EXPAND_LIST",
+                "`expand` source must be a finite compile-time list",
+                expand.list.span(),
+            );
+            return;
+        };
+        for (index, item) in values.iter().enumerate() {
             let outer_prefix = std::mem::take(&mut self.scope_prefix);
             self.scope_prefix = format!("{outer_prefix}__step{index}");
             let outer_symbols = self.symbols.clone();
             let outer_constants = self.constants.clone();
-            let prior_binding = self
-                .expand_bindings
-                .insert(expand.item.clone(), fields_by_name);
+            let prior_binding = self.expand_values.insert(expand.item.clone(), item.clone());
             let prior_index = expand.index.as_ref().and_then(|name| {
                 self.constants
                     .insert(name.clone(), Value::I64(index as i64))
@@ -1130,10 +1220,10 @@ impl<'r> Lowerer<'r> {
 
             match prior_binding {
                 Some(binding) => {
-                    self.expand_bindings.insert(expand.item.clone(), binding);
+                    self.expand_values.insert(expand.item.clone(), binding);
                 }
                 None => {
-                    self.expand_bindings.remove(&expand.item);
+                    self.expand_values.remove(&expand.item);
                 }
             }
             if let Some(name) = &expand.index {
@@ -1235,7 +1325,7 @@ impl<'r> Lowerer<'r> {
 
         let mut consumed = BTreeSet::new();
         let mut module_constants = BTreeMap::new();
-        let mut module_lists = BTreeMap::new();
+        let mut module_values = BTreeMap::new();
         for parameter in &module.params {
             let Some(field) = fields.iter().find(|field| field.name == parameter.name) else {
                 self.error(
@@ -1249,19 +1339,27 @@ impl<'r> Lowerer<'r> {
                 continue;
             };
             consumed.insert(field.name.clone());
-            if let Expr::List { values, .. } = &field.value {
-                module_lists.insert(parameter.name.clone(), values.clone());
-            } else if let Some((value, _)) = self.constant_value(&field.value) {
-                module_constants.insert(parameter.name.clone(), value);
-            } else {
+            let Some(ty) = self.elab_type(&parameter.ty) else {
+                continue;
+            };
+            let Some(value) = self.elab_value(&ty, &field.value, field.span) else {
                 self.error(
                     "E_MODULE_PARAMETER",
                     format!(
-                        "module `{}` parameter `{}` must be a constant or list",
+                        "module `{}` parameter `{}` has the wrong value type",
                         module.name, parameter.name
                     ),
                     field.span,
                 );
+                continue;
+            };
+            match value {
+                ElabValue::Scalar(value) => {
+                    module_constants.insert(parameter.name.clone(), value);
+                }
+                value => {
+                    module_values.insert(parameter.name.clone(), value);
+                }
             }
         }
 
@@ -1303,8 +1401,8 @@ impl<'r> Lowerer<'r> {
 
         let outer_symbols = std::mem::take(&mut self.symbols);
         let outer_constants = std::mem::take(&mut self.constants);
-        let outer_lists = std::mem::take(&mut self.module_lists);
-        let outer_expand = std::mem::take(&mut self.expand_bindings);
+        let outer_values = std::mem::take(&mut self.module_values);
+        let outer_expand = std::mem::take(&mut self.expand_values);
         let outer_prefix = std::mem::take(&mut self.scope_prefix);
         self.scope_prefix = if outer_prefix.is_empty() {
             instance.to_owned()
@@ -1313,8 +1411,8 @@ impl<'r> Lowerer<'r> {
         };
         self.symbols = locals;
         self.constants = module_constants;
-        self.module_lists = module_lists;
-        self.expand_bindings.clear();
+        self.module_values = module_values;
+        self.expand_values.clear();
         for member in &module.members {
             if let ModuleMember::State {
                 name,
@@ -1373,8 +1471,8 @@ impl<'r> Lowerer<'r> {
 
         self.symbols = outer_symbols;
         self.constants = outer_constants;
-        self.module_lists = outer_lists;
-        self.expand_bindings = outer_expand;
+        self.module_values = outer_values;
+        self.expand_values = outer_expand;
         self.scope_prefix = outer_prefix;
         for member in &module.members {
             if let ModuleMember::Port {
@@ -1444,14 +1542,17 @@ impl<'r> Lowerer<'r> {
                 .constants
                 .get(&segments[0])
                 .cloned()
+                .or_else(|| match self.expand_values.get(&segments[0]) {
+                    Some(ElabValue::Scalar(value)) => Some(value.clone()),
+                    _ => None,
+                })
                 .map(|value| (value, *span)),
             Expr::Path { segments, span } if segments.len() == 2 => {
-                let expr = self
-                    .expand_bindings
-                    .get(&segments[0])
-                    .and_then(|fields| fields.get(&segments[1]))
-                    .cloned()?;
-                self.constant_value(&expr).map(|(value, _)| (value, *span))
+                let value = match self.expand_values.get(&segments[0]) {
+                    Some(ElabValue::Step { at, .. }) if segments[1] == "at" => Some(at.clone()),
+                    _ => None,
+                }?;
+                Some((value, *span))
             }
             Expr::Unary {
                 op: UnaryOp::Neg,

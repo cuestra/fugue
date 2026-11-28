@@ -239,7 +239,7 @@ faithfully.
 | `audio.player(asset: NAME)` | lowered as an effect operator; `gain`/`play` inputs and `audio.player` effects |
 | `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` is periodic and `time::after(delay)` is one-shot; `T` must be a supported scalar |
 | `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; body `state`, `on` handlers and `expand` blocks are expanded |
-| `expand (index, item) in list` | elaboration-time unroll of a finite list; current items are `time::Step` constructors |
+| `expand (index, item) in list` | elaboration-time unroll of a finite `List<Step>`; items and fields are type-checked |
 | `time::Sequence { steps: [...] }` | source `lib/std/time` module using `expand`; each `time::Step` becomes a core `time::Schedule` action |
 | `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directory packages read `fugue.toml` and `[exports].modules` |
 | `action { <input>.emit(literal); }` | captured as a finite action plan; sequences and handlers both lower host input writes |

@@ -2,9 +2,9 @@
 
 **Status:** implemented as the Core 0.5 package/module slice plus the Core 0.6A
 event/handler, Core 0.6B payload/timer, Core 0.6C typed-action, Core 0.6D
-scheduled-action, Core 0.6E one-shot/stateful-module and Core 0.6F
-compile-time-expansion slices. This is still a subset of the full DESIGN §21 /
-LANGUAGE_SPEC §14 package model.
+scheduled-action, Core 0.6E one-shot/stateful-module, Core 0.6F
+compile-time-expansion and Core 0.6G typed-elaboration slices. This is still a
+subset of the full DESIGN §21 / LANGUAGE_SPEC §14 package model.
 
 ## Implemented
 
@@ -151,7 +151,7 @@ same deterministic sequence-action path as other scheduled actions.
 Modules can unroll a finite compile-time list inside the module body:
 
 ```fugue
-module Sequence(steps: StepList) {
+module Sequence(steps: List<Step>) {
     expand (index, step) in steps {
         let scheduled = time::Schedule {
             at: step.at;
@@ -163,11 +163,11 @@ module Sequence(steps: StepList) {
 
 `expand` is elaboration-time only: it clones the body once per list element,
 with a scoped `__stepN` identity suffix and an optional numeric index constant.
-Each `time::Step` constructor supplies `at` and `action` fields; the action
-expression is lowered in the expansion scope. Lists cannot depend on signals,
-events or other runtime values, and runtime collection changes cannot create
-topology. The first implementation accepts `time::Step` items specifically;
-general compile-time records and arbitrary action values are deferred.
+Each `time::Step` supplies `at: Duration` and `action: Action` fields; both are
+checked as elaboration values before expansion. `List<Step>` is a compile-time
+type, not a wire type. Lists cannot depend on signals, events or other runtime
+values, and runtime collection changes cannot create topology. General
+compile-time record types remain deferred.
 
 A handler may also issue a typed effect action. Operators publish named actions
 with parameter schemas and fixed payload fields; `demo.command` exposes

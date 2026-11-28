@@ -141,7 +141,7 @@ on go { p.play(at: show.now() + 200ms); }
 #[test]
 fn expand_declarations_parse_inside_modules() {
     let source = r#"
-module Sequence(steps: StepList) {
+module Sequence(steps: List<Step>) {
     expand (index, step) in steps {
         event tick: Event<Unit> = time::after(step.at);
         on tick {

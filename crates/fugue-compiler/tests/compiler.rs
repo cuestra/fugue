@@ -233,6 +233,26 @@ let look = time::Sequence {
 }
 
 #[test]
+fn list_step_parameters_are_type_checked() {
+    let source = r#"
+module Bad(steps: List<Step>) {
+}
+
+let bad = Bad { steps: [1.0]; };
+"#;
+    let output = compile("bad-list", source, &registry());
+    assert!(output.has_errors());
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E_ELAB_TYPE"),
+        "{:?}",
+        output.diagnostics
+    );
+}
+
+#[test]
 fn event_bindings_and_handlers_lower_to_graph_metadata() {
     let source = r#"
 signal level: Signal<F64> = 0.0;

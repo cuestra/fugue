@@ -79,6 +79,7 @@ This is an abstract grammar, not a parser-ready unambiguous grammar. Postfix cal
 | `Asset<T>` | Immutable typed content reference |
 | `Instant<C>`, `Duration` | Clock-specific timestamp and elapsed interval |
 | `Source<T>`, `Sink<T>` | Typed endpoint capabilities |
+| `List<T>`, `Action`, `Step` | Elaboration-time values; not wire payloads |
 
 Types are static; no implicit narrowing, signal-to-event conversion or clock conversion. Record and enum types are initially supplied by registered packages; user-defined algebraic types and generics are planned core composition features. Asset<T> is a standard-library type; media format types are library schemas. Units include ms, s, Hz, kHz, dB, m and deg. Unit conversions are explicit except scale conversions within a dimension. Decibels are logarithmic: conversion to linear gain is explicit, and multiplication of two dB values is invalid. Instants from different clocks cannot be compared without a mapping. Wire types require stable schemas; local handles, GPU textures and native pointers cannot cross nodes as ordinary values.
 

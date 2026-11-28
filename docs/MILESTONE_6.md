@@ -202,7 +202,7 @@ The first lowering target is the control graph that the current IR can express:
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; other kinds unsupported |
 | `audio.player(asset: NAME)` | lowered as one effect-driven player with gain/play inputs |
 | `module` | parameterized modules expand input/output ports, body `let`/`signal`/`state`/handler declarations and stable IDs |
-| `expand (index, item) in list` | elaboration-time unroll of finite `time::Step` lists with scoped IDs; used by the source `time::Sequence` |
+| `expand (index, item) in list` | elaboration-time unroll of a finite `List<Step>` with typed `at`/`action` fields and scoped IDs |
 | `action { ... }` | lowered to scheduled input writes or effect plans |
 | other constructors/action targets, general state expressions, placement propagation | parsed; lowering deferred |
 | `deploy { bind; observe; }` | parsed; spatial lowering deferred |
@@ -347,8 +347,8 @@ stable.
   real-time pacing, inputs, virtual-time advance, an 11-second sequence,
   scheduled effect actions, sACN and OSC loopback sinks, JSON summaries, spans,
   warning policy, payload-bearing events, timer events, typed effect actions,
-  one-shot timers, stateful modules, compile-time expansion and exit codes.
-* The closeout run is 217 integration tests and 2 doctests, with
+  one-shot timers, stateful modules, typed compile-time lists and exit codes.
+* The closeout run is 218 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 
