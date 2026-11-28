@@ -44,7 +44,9 @@ Milestone 5 adds `fugue-clock` and the lifecycle layer: show/local clock
 mapping with drift/step rejection, absolute executor time, prepared/armed
 scheduled players, PREPARE/ARM/START/STOP over QUIC, start reports and a
 two-process coordinated-playback test. `docs/TIMING.md` records the implemented
-timing profile and measured behavior.
+timing profile and measured behavior. Milestone 6 is planned in
+`docs/MILESTONE_6.md`: a span-preserving text frontend, resolver/lowering to the
+canonical IR, diagnostics and a `fugue` CLI.
 
 ## Layout
 
@@ -64,6 +66,7 @@ docs/MILESTONE_3.md    distributed-control plan and the 3.1–3.7 boundary
 docs/MILESTONE_4.md    asset, audio, OSC, sACN and demo plan and 4.1–4.8 status
 docs/MEDIA.md          implemented media profile, reproduction and deferrals
 docs/MILESTONE_5.md    clocks, lifecycle, timing and coordinated-playback plan/status
+docs/MILESTONE_6.md    text frontend, CLI, diagnostics and frontend-equivalence plan
 docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 ```

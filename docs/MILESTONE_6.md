@@ -1,0 +1,324 @@
+# Milestone 6 — Text frontend, CLI and diagnostics
+
+**Status:** plan, not implemented. **Target:** DESIGN.md §18.6 — "Text parser,
+CLI and diagnostics. Verify textual and Rust frontends produce equivalent IR."
+**Decisions taken:** a hand-written span-preserving lexer and recursive-descent
+parser in a new `fugue-compiler` crate; a separate resolver/elaborator that lowers
+a documented v1 subset into the existing canonical IR; a new `fugue-cli` crate
+with `check`, `inspect` and `build`; and an equivalence test that compares the
+textual and Rust-built graphs semantically. Parser coverage is broader than
+lowering coverage: unsupported constructs produce stable diagnostics rather than
+silent degradation.
+
+## 1. Goal and non-goals
+
+The slice must show:
+
+* one source format that can be lexed, parsed, resolved, type-checked and lowered
+  to the same `Graph` the Rust SDK builder produces;
+* source spans and stable diagnostic codes from lexing through validation;
+* a usable CLI for checking a source file, inspecting the resulting graph and
+  emitting a canonical build summary/artifact;
+* an explicit, documented v1 language subset with unsupported constructs
+  rejected predictably.
+
+**Not in this milestone**
+
+* loading native operator modules from shared libraries or network artifacts;
+  the CLI uses a built-in registry and the compiler API accepts a `Registry`;
+* full unit/dimension algebra beyond `Duration`/time in the v1 lowering;
+* assets, media operators, events, handlers, sequences, scenes, bind/observe and
+  the spatial profile in the lowering path; their syntax may parse, but they
+  produce `E_UNSUPPORTED_*` diagnostics until the relevant IR exists;
+* a live/REPL editor, formatter or language server;
+* distributed deployment commands (`fugue deploy`, remote prepare/arm/start)
+  beyond what the milestone-5 host APIs already provide;
+* freezing LANGUAGE_SPEC 0.3 or claiming every open grammar issue is solved.
+
+The source grammar is implemented against LANGUAGE_SPEC 0.3. The compiler is
+allowed to accept a smaller semantic subset, but it must not accept a construct
+it cannot lower faithfully.
+
+## 2. Crates and layout
+
+| Crate | Contents |
+|---|---|
+| `fugue-compiler` (new) | source map, lexer, AST, parser, resolver, type/unit checks, IR lowering, diagnostics |
+| `fugue-cli` (new) | `fugue` binary, argument parsing, file/stdin loading, diagnostic rendering, build/inspect |
+| `fugue-ir` | additive source-span/diagnostic support; no parser dependency |
+| `fugue-sdk` | registry and typed builder remain the semantic comparison target |
+| `fugue-runtime` | unchanged local execution |
+| tests/fixtures | textual examples and Rust-built equivalence fixture |
+
+Dependency direction:
+
+```
+fugue-ir ← fugue-sdk ← fugue-compiler
+fugue-ir ← fugue-sdk ← fugue-runtime
+fugue-compiler + fugue-sdk + fugue-runtime ← fugue-cli
+```
+
+`fugue-compiler` must not depend on `fugue-runtime`, transport or media. The CLI
+is the only crate that owns process-level I/O and exit codes.
+
+## 3. Frontend pipeline
+
+```text
+source
+  → source map + lexer
+  → AST + parser
+  → name/type/unit resolution
+  → graph lowering
+  → existing IR validation
+  → CompileOutput { graph, diagnostics, assets? }
+```
+
+### 3.1 Lexer and source map
+
+The lexer is hand-written and tracks:
+
+* byte offset, line and column for every token;
+* comments (`//`), strings with escapes, decimal integers/floats and unit
+  suffixes attached without whitespace (`200ms`);
+* identifiers, keywords, punctuation and operators, including `<-`, `|>`, `::`
+  and `@`.
+
+The source map owns the file name and source text so diagnostics can render the
+offending line and caret. No parser dependency is selected for the first slice;
+span precision and error recovery are the priority.
+
+### 3.2 AST and parser
+
+The parser is recursive descent with explicit precedence levels matching
+LANGUAGE_SPEC §3.1:
+
+* postfix call/member access;
+* unary;
+* multiplicative, additive;
+* comparison/equality (non-chaining);
+* conjunction/disjunction;
+* pipeline, left-associative;
+* `target <- source` as a statement, never an expression operator.
+
+It parses the core declarations (imports, assets, clocks, nodes, placements,
+bindings, connections, handlers, sequences, deploy blocks and scene blocks) even
+though only a subset is lowered. The AST preserves:
+
+* identifiers and qualified paths;
+* receiver/member/call structure so `.` can be classified during resolution;
+* placement annotations;
+* source spans on declarations, expressions, statements and edge properties;
+* named and positional arguments separately;
+* syntactic units attached to numeric literals.
+
+Parse errors are recoverable where possible: a bad declaration becomes a
+diagnostic and the parser resumes at the next top-level declaration or closing
+brace.
+
+### 3.3 Resolver and checks
+
+Resolution runs with the module/operator table in scope because `.` is not
+classified syntactically (§3.2):
+
+* modules resolve against declared imports and the supplied `Registry`;
+* operator instances resolve to a descriptor, its ports and initial state;
+* bindings resolve in source order; duplicate names are errors;
+* `p.play(...)` inserts the receiver as the first positional argument;
+* `mix |> audio.rms(window: 20ms)` becomes `audio.rms(mix, window: 20ms)`;
+* `show.now()` is classified as a clock read/effect and is rejected by the v1
+  lowering if the clock-read operator is not registered;
+* placement names must refer to declared nodes;
+* a connection target must be a writable input/sink and each input has one
+  producer;
+* `deploy { edge ... }` may only refine an existing connection, never create one.
+
+The v1 type checker supports scalar `Bool`, `I64`, `F64`, `String`, `Unit` and
+`Duration`, and `Signal<T>` over those scalars. Time literals with `ms`/`s`
+lower to `Duration`; other units parse but produce `E_UNSUPPORTED_UNIT` until
+the IR has a dimensioned type representation. Inspect/validate errors from
+`fugue_ir::validate` are merged with frontend diagnostics.
+
+### 3.4 Lowering
+
+The lowerer writes the canonical `Graph` directly and preserves source spans on
+operator instances and errors. It uses the same descriptor ports and execution
+classes as the Rust builder:
+
+* import declarations become `ModuleRequirement`s;
+* declared nodes become `Graph.nodes`;
+* clock declarations become `ClockDecl`s;
+* bindings instantiate operators or externally driven source ports;
+* `signal` bindings with a literal become a host-driven source with the literal
+  as initial state, matching `GraphBuilder::declare_input`;
+* `let` bindings become operator instances; member/operator calls connect their
+  receiver/arguments;
+* connections become `Edge`s with the declared consistency, timeout, clock and
+  queue policy;
+* `deploy { place ... }` is equivalent to the builder's placement APIs;
+* exports are inferred from consumed ports and explicit output/capture
+  declarations according to the v1 subset.
+
+The lowering is deliberately deterministic: declaration order, edge order,
+operator IDs and generated IDs are specified so the graph is stable. The
+canonical graph's revision fingerprint is the primary equivalence check; source
+spans and other non-semantic metadata are excluded.
+
+## 4. v1 source subset
+
+The first lowering target is the control graph that the current IR can express:
+
+| Construct | v1 behavior |
+|---|---|
+| `import` | module requirement; unknown names diagnosed |
+| `node` / `@node` placement | lowered |
+| `clock` with `ms`/`s` period | lowered |
+| `let` / `signal` with scalar/`Signal` types | lowered for supported scalar/time types |
+| `event` | parsed; lowering deferred |
+| calls, member calls, pipelines | resolved and lowered |
+| connections / `deploy { place; edge }` | lowered |
+| `asset` | parsed; lowering/asset IR deferred |
+| `handler`, `sequence` | parsed; lowering deferred |
+| `deploy { bind; observe; }` | parsed; spatial lowering deferred |
+| `scene` / spatial objects | parsed; lowering deferred |
+| units other than time | parsed; `E_UNSUPPORTED_UNIT` |
+| `Option`/`Result`/stream/asset schemas | parsed; unsupported lowering |
+
+Every unsupported construct reports a stable `E_UNSUPPORTED_*`/`E_UNSUPPORTED_TYPE`
+diagnostic at its span. The checker never drops an unsupported construct silently.
+
+## 5. Diagnostics
+
+Add source-span support to the diagnostic path. The existing IR `Diagnostic`
+gains an optional `SourceSpan` (or a compiler wrapper carries it) while preserving
+stable codes and operator/edge attachments. A span includes:
+
+```text
+file, start_line, start_column, end_line, end_column
+```
+
+Compiler diagnostic families:
+
+* `E_LEX_*` — invalid token/string/number;
+* `E_PARSE_*` — unexpected token, missing terminator/brace;
+* `E_DUPLICATE_*` — duplicate binding, module, node or port;
+* `E_UNKNOWN_*` — unknown module, operator, port, clock or node;
+* `E_TYPE_*` — incompatible types/arguments/pipeline sources;
+* `E_UNSUPPORTED_*` — valid grammar whose lowering is not in v1;
+* existing validator codes (`E_CYCLE`, `E_MULTIPLE_PRODUCERS`, `E_UNKNOWN_PORT`,
+  etc.) when the lowered graph is validated.
+
+CLI rendering is:
+
+```text
+error[E_UNKNOWN_OPERATOR]: no registered operator `audio.rms`
+  --> show.fugue:12:18
+   |
+12 | let energy = mix |> audio.rms(window: 20ms);
+   |                    ^^^^^^^^^
+```
+
+Warnings preserve their severity and do not fail `fugue check` unless
+`--deny-warnings` is requested.
+
+## 6. CLI
+
+The `fugue` binary is a thin host around `fugue-compiler`:
+
+* `fugue check FILE` — parse, resolve, lower and validate; print diagnostics;
+  exit non-zero on errors. Supports stdin with `-`.
+* `fugue inspect FILE` — print graph name, revision, nodes, clocks, operators,
+  edges, exported ports and validation summary.
+* `fugue build FILE [--json]` — build the graph and emit a deterministic summary;
+  the JSON option is the canonical artifact once IR serialization lands. If
+  serialization is not in the first slice, `build` emits the revision plus a
+  stable textual summary and says so explicitly.
+* `fugue --version` / `fugue help`.
+
+The CLI accepts `--registry demo` (or an equivalent built-in registry flag) for
+the examples; dynamic native module loading is deferred. `fugue run` and
+`fugue deploy` are intentionally not required in the first slice; the runtime
+and milestone-5 host APIs remain available to Rust hosts.
+
+Exit codes:
+
+* `0` valid/check successful;
+* `1` source or graph errors;
+* `2` usage/IO error.
+
+No CLI command may write partial output before diagnostics are resolved.
+
+## 7. Frontend equivalence
+
+The central acceptance test builds two graphs:
+
+1. a textual fixture using the v1 subset;
+2. the same graph through `GraphBuilder`/`Registry` in Rust.
+
+It compares:
+
+* semantic `Graph` fields (excluding source spans and non-semantic labels);
+* `DeploymentPlan::revision()` after the same placement;
+* validation diagnostics;
+* the CLI `inspect` revision.
+
+Fixtures cover the diamond, a delayed edge, a clock declaration, explicit
+placement, pipeline/member-call elaboration and edge policy refinement. A
+separate test verifies that an unsupported construct (for example a scene or a
+dB literal) produces the expected diagnostic and no graph.
+
+## 8. Work breakdown
+
+Each step is independently testable.
+
+| Step | Deliverable | Exit test |
+|---|---|---|
+| 6.1 Lexer, source map, AST | span-preserving tokens, literals/units, parser scaffolding | Every LANGUAGE_SPEC example tokenizes/parses; malformed input has spans |
+| 6.2 Parser and precedence | recursive-descent grammar, member/call/pipeline and `<-` rules | Grammar-spike cases and error recovery pass |
+| 6.3 Resolver and checks | module/operator/binding/type/unit resolution against a registry | Duplicate/unknown/type/pipeline/placement diagnostics |
+| 6.4 Lowering | v1 scalar/control graph to canonical IR | Text and Rust graphs have equal semantic fields and revision |
+| 6.5 CLI | `check`, `inspect`, `build`, stable exit codes and diagnostic rendering | CLI integration tests on valid/invalid fixtures |
+| 6.6 Docs and closeout | `docs/CLI.md`, parser subset, README/MILESTONE_6 status | Reader can reproduce checks and knows every deferral |
+
+6.1–6.3 are the critical path. 6.5 can start once the `CompileOutput` API is
+stable.
+
+## 9. Acceptance mapping
+
+| DESIGN.md area | M6 evidence |
+|---|---|
+| Text frontend | LANGUAGE_SPEC examples tokenize/parse; v1 fixtures lower to IR |
+| Types and units | Scalar/time checks; unsupported dimensions diagnostic |
+| Diagnostics | Stable codes, spans, line/caret rendering, exit codes |
+| CLI | `check`, `inspect`, `build` on valid and invalid inputs |
+| Frontend equivalence | Textual and Rust fixtures yield identical semantic graph/revision |
+| Compatibility | Existing IR, SDK, executor and distributed tests remain green |
+
+## 10. Deferred and open
+
+* Native module discovery/loading and module package formats.
+* Full unit/dimension algebra and dimensioned wire schemas; v1 supports
+  dimensionless scalars and `Duration`/time only.
+* Assets, media operators, events, handlers, sequences and scheduled commands
+  in textual lowering.
+* Scene/spatial declarations, bind/observe and GDTF/MVR (milestone 7).
+* `fugue run`, `fugue deploy` and a live REPL/editor.
+* Canonical artifact serialization if not completed as part of `build`.
+* Complete error recovery for every malformed grammar production.
+* The open items in LANGUAGE_SPEC §13 and SEMANTICS §11.
+* Production CLI packaging, shell installation and credential handling.
+
+## 11. Risks
+
+* **Grammar vs lowering scope** can surprise users. Make the v1 subset and
+  `E_UNSUPPORTED_*` behavior explicit in `docs/CLI.md` and CLI output.
+* **Receiver classification** must happen after parsing with the module table;
+  trying to decide `.` in the parser will mis-handle module, operator, clock and
+  scene receivers.
+* **Stable graph ordering** is required for equivalence. Specify declaration/
+  edge/operator ID ordering and compare revision, not debug formatting.
+* **Diagnostic span drift** is easy when lowering invents nodes. Propagate the
+  originating AST span through every generated IR element or compiler error.
+* **Unit scope** is the largest semantic gap; do not silently erase `dB`, `m`,
+  `deg` or other dimensions to `F64`.
+* **CLI artifact claims**: if serialization is not complete, do not present a
+  debug dump as a canonical artifact.
