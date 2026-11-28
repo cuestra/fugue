@@ -47,7 +47,8 @@ two-process coordinated-playback test. `docs/TIMING.md` records the implemented
 timing profile and measured behavior. Milestone 6 adds `fugue-compiler` and
 `fugue-cli`: a hand-written span-preserving lexer/parser, resolver and v1
 lowering to the canonical IR, stable diagnostics with rendered source locations,
-`fugue check`, `inspect` and `build`, and textual/Rust graph-equivalence tests.
+`fugue check`, `inspect`, `build` and local `run`, and textual/Rust
+graph-equivalence tests.
 `docs/CLI.md` records the implemented source subset, CLI behavior and every
 deferral.
 
@@ -62,7 +63,7 @@ crates/fugue-media     BLAKE3 asset store, Symphonia decoder, DSP, offline and o
 crates/fugue-io        dependency-free OSC and sACN/E1.31 codecs and UDP adapters
 crates/fugue-clock     show/local clock mapping, synthetic/system clocks and admission
 crates/fugue-compiler  text frontend: lexer, parser, resolver, v1 IR lowering and diagnostics
-crates/fugue-cli       the `fugue` binary: check, inspect and build
+crates/fugue-cli       the `fugue` binary: check, inspect, build and local run
 crates/fugue-demo      audio/lighting and scheduled-playback fixtures, children and tests
 examples/*.fugue       runnable text-frontend examples; see examples/README.md
 docs/LANGUAGE_SPEC.md  language draft (0.3)
@@ -91,7 +92,7 @@ code at all; operators are resolved by `(kind, version)` at deployment.
 ## Try it
 
 ```sh
-cargo test          # 171 integration tests and 2 doctests: conformance, validation,
+cargo test          # 175 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
                     # scenario replay, audio contracts, assets, decoding, DSP,
@@ -101,11 +102,14 @@ cargo test          # 171 integration tests and 2 doctests: conformance, validat
 cargo run -q -p fugue-cli --bin fugue -- check examples/basic-level.fugue
 cargo run -q -p fugue-cli --bin fugue -- inspect examples/clocked-edge.fugue
 cargo run -q -p fugue-cli --bin fugue -- build examples/two-node-latest.fugue --json
+cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue
 ```
 
 `examples/audio-lighting.fugue` mirrors the milestone-4 control graph: an audio
 RMS source, a clamp on a control node, and an sACN lighting effect on a lighting
-node. See `examples/README.md` for the full set.
+node. `fugue run` executes it in one local executor and prints the output values
+plus the recorded sACN effect; it does not transmit to hardware or enforce
+placement. See `examples/README.md` for the full set.
 
 The shortest way to see the shape of the API is
 `crates/fugue-runtime/tests/diamond.rs`: it builds `x → (a = 2x, b = x + 1) → c
@@ -188,6 +192,6 @@ and sACN multicast/sync/discovery.
 
 `docs/CLI.md` §7 lists the frontend deferrals: native module loading, full unit
 algebra, assets/events/handlers/sequences in lowering, spatial bind/observe,
-exports and textual delayed edges, `fugue run`/`deploy`, canonical graph
+exports and textual delayed edges, `fugue deploy`, canonical graph
 serialization, complete parser recovery and production packaging.
 

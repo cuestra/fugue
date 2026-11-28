@@ -1,7 +1,8 @@
 # Milestone 6 — Text frontend, CLI and diagnostics
 
-**Status:** implemented 6.1–6.6. **Target:** DESIGN.md §18.6 — "Text parser,
-CLI and diagnostics. Verify textual and Rust frontends produce equivalent IR."
+**Status:** implemented 6.1–6.6, with a post-closeout local `fugue run`
+extension. **Target:** DESIGN.md §18.6 — "Text parser, CLI and diagnostics.
+Verify textual and Rust frontends produce equivalent IR."
 The implemented source subset, CLI commands and deferrals are in `docs/CLI.md`.
 **Decisions taken:** a hand-written span-preserving lexer and recursive-descent
 parser in a new `fugue-compiler` crate; a separate resolver/elaborator that lowers
@@ -237,20 +238,22 @@ The `fugue` binary is a thin host around `fugue-compiler`:
 * `fugue inspect FILE` — print graph name, revision, nodes, clocks, operators,
   edges, exported ports and validation summary.
 * `fugue build FILE [--json]` — build the graph and emit a deterministic summary;
-  the JSON option is the canonical artifact once IR serialization lands. If
-  serialization is not in the first slice, `build` emits the revision plus a
-  stable textual summary and says so explicitly.
+  the JSON option is a summary once IR serialization lands. If serialization is
+  not present, `build` emits the revision plus a stable textual summary.
+* `fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--json]` — prepare
+  the graph in the local virtual-time executor, seed inputs, optionally advance
+  time and print output values/effects. Effects are recorded, not transmitted to
+  hardware, and placement is not enforced in this single-executor probe.
 * `fugue --version` / `fugue help`.
 
 The CLI accepts `--registry demo` (or an equivalent built-in registry flag) for
-the examples; dynamic native module loading is deferred. `fugue run` and
-`fugue deploy` are intentionally not required in the first slice; the runtime
-and milestone-5 host APIs remain available to Rust hosts.
+the examples; dynamic native module loading is deferred. `fugue deploy` remains
+deferred; the runtime and milestone-5 host APIs remain available to Rust hosts.
 
 Exit codes:
 
-* `0` valid/check successful;
-* `1` source or graph errors;
+* `0` valid/check/run successful;
+* `1` source, graph or runtime errors;
 * `2` usage/IO error.
 
 No CLI command may write partial output before diagnostics are resolved.
@@ -288,6 +291,7 @@ Each step is independently testable.
 | 6.4 Lowering | v1 scalar/control graph to canonical IR | Text and Rust graphs have equal semantic fields and revision | done |
 | 6.5 CLI | `check`, `inspect`, `build`, stable exit codes and diagnostic rendering | CLI integration tests on valid/invalid fixtures | done |
 | 6.6 Docs and closeout | `docs/CLI.md`, parser subset, README/MILESTONE_6 status | Reader can reproduce checks and knows every deferral | done |
+| 6.7 Local run (post-closeout) | `fugue run`, input writes, virtual-time advance, output/effect report | `fugue run` examples pass; inputs and effects are covered by CLI tests | done |
 
 6.1–6.3 are the critical path. 6.5 can start once the `CompileOutput` API is
 stable.
@@ -299,7 +303,7 @@ stable.
 | Text frontend | LANGUAGE_SPEC examples tokenize/parse; v1 fixtures lower to IR |
 | Types and units | Scalar/time checks; unsupported dimensions diagnostic |
 | Diagnostics | Stable codes, spans, line/caret rendering, exit codes |
-| CLI | `check`, `inspect`, `build` on valid and invalid inputs |
+| CLI | `check`, `inspect`, `build`, `run` on valid and invalid inputs |
 | Frontend equivalence | Textual and Rust fixtures yield identical semantic graph/revision |
 | Compatibility | Existing IR, SDK, executor and distributed tests remain green |
 
@@ -312,9 +316,10 @@ stable.
   unit/placement/unsupported diagnostics.
 * `crates/fugue-compiler/tests/equivalence.rs` compares the text and Rust
   graphs and revisions, including a clock and refined edge policy.
-* `crates/fugue-cli/tests/cli.rs` covers check, inspect, build, JSON summary,
-  spans, warning policy and exit codes.
-* The milestone-6 closeout run is 171 integration tests and 2 doctests, with
+* `crates/fugue-cli/tests/cli.rs` covers check, inspect, build, local run,
+  inputs, virtual-time advance, JSON summaries, spans, warning policy and exit
+  codes.
+* The closeout run is 175 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 
@@ -326,7 +331,7 @@ stable.
 * Assets, media operators, events, handlers, sequences and scheduled commands
   in textual lowering.
 * Scene/spatial declarations, bind/observe and GDTF/MVR (milestone 7).
-* `fugue run`, `fugue deploy` and a live REPL/editor.
+* `fugue deploy` and a live REPL/editor.
 * Canonical artifact serialization; `fugue build --json` emits a deterministic
   summary (`name`, revision, counts), not a canonical graph artifact.
 * Complete error recovery for every malformed grammar production and recovery

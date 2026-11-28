@@ -3,6 +3,15 @@
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+fn example_path(name: &str) -> String {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(name)
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+
 fn run(args: &[&str], stdin: Option<&str>) -> (i32, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_fugue"));
     command
@@ -79,13 +88,66 @@ fn build_has_text_and_json_summaries() {
 
 #[test]
 fn audio_lighting_example_checks_and_plans() {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/audio-lighting.fugue");
-    let path = path.to_str().unwrap();
-    let (code, stdout, stderr) = run(&["inspect", path], None);
+    let path = example_path("audio-lighting.fugue");
+    let (code, stdout, stderr) = run(&["inspect", &path], None);
     assert_eq!(code, 0, "stderr: {stderr}");
     assert!(stdout.contains("demo.sacn"), "{stdout}");
     assert!(stdout.contains("revision:"), "{stdout}");
+}
+
+#[test]
+fn run_reports_initial_outputs_and_effects() {
+    let basic = example_path("basic-level.fugue");
+    let (code, stdout, stderr) = run(&["run", &basic], None);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("commits: 1"), "{stdout}");
+    assert!(stdout.contains("level.out = 0"), "{stdout}");
+    assert!(stdout.contains("clamped.out = 0"), "{stdout}");
+
+    let audio = example_path("audio-lighting.fugue");
+    let (code, stdout, stderr) = run(&["run", &audio], None);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("fixture [sacn]"), "{stdout}");
+    assert!(stdout.contains("level=0"), "{stdout}");
+}
+
+#[test]
+fn run_accepts_inputs_and_advances_virtual_time() {
+    let path = example_path("basic-level.fugue");
+    let (code, stdout, stderr) = run(
+        &["run", &path, "--input", "level=2", "--advance", "100ms"],
+        None,
+    );
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("commits: 2"), "{stdout}");
+    assert!(stdout.contains("level.out = 2"), "{stdout}");
+    assert!(stdout.contains("clamped.out = 1"), "{stdout}");
+}
+
+#[test]
+fn run_json_includes_outputs_and_effects() {
+    let path = example_path("audio-lighting.fugue");
+    let (code, stdout, stderr) = run(&["run", &path, "--json"], None);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("\"graph\":\"fugue\""), "{stdout}");
+    assert!(stdout.contains("\"endpoint\":\"level.out\""), "{stdout}");
+    assert!(stdout.contains("\"label\":\"sacn\""), "{stdout}");
+    assert!(stdout.contains("\"diagnostics\":[]"), "{stdout}");
+}
+
+#[test]
+fn run_rejects_unknown_inputs_and_bad_values() {
+    let path = example_path("basic-level.fugue");
+    let (code, _stdout, stderr) = run(&["run", &path, "--input", "missing=1"], None);
+    assert_eq!(code, 2);
+    assert!(stderr.contains("unknown input"), "{stderr}");
+
+    let (code, _stdout, stderr) = run(&["run", &path, "--input", "level=nope"], None);
+    assert_eq!(code, 2);
+    assert!(
+        stderr.contains("expected a floating-point number"),
+        "{stderr}"
+    );
 }
 
 #[test]

@@ -16,8 +16,12 @@ cargo run -q -p fugue-cli --bin fugue -- check examples/basic-level.fugue
 cargo run -q -p fugue-cli --bin fugue -- inspect examples/clocked-edge.fugue
 cargo run -q -p fugue-cli --bin fugue -- build examples/two-node-latest.fugue --json
 cargo run -q -p fugue-cli --bin fugue -- inspect examples/audio-lighting.fugue
+cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue
+cargo run -q -p fugue-cli --bin fugue -- run examples/basic-level.fugue --input level=2
 ```
 
 `check` exits zero with no output for a valid file. `inspect` and `build` print a
-graph summary and a deployment-plan revision. Clocked cross-node edges are not
-part of the current distributed profile, so the clock example stays on one node.
+graph summary and a deployment-plan revision. `run` executes locally in virtual
+time in one executor, prints output values and recorded effects, and does not
+enforce placement or transmit to hardware. Clocked cross-node edges are not part
+of the current distributed profile, so the clock example stays on one node.

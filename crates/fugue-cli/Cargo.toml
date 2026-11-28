@@ -15,4 +15,5 @@ fugue-compiler = { workspace = true }
 fugue-demo = { path = "../fugue-demo" }
 fugue-dist = { workspace = true }
 fugue-ir = { workspace = true }
+fugue-runtime = { workspace = true }
 fugue-sdk = { workspace = true }

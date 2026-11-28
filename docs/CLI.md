@@ -1,8 +1,9 @@
 # Fugue text frontend and CLI
 
-This document records the implemented milestone-6 profile: how source is
-compiled, which language subset the v1 lowering accepts, what the `fugue`
-binary does, and what remains deliberately absent. The plan and acceptance
+This document records the implemented milestone-6 profile and the local
+`fugue run` extension: how source is compiled, which language subset the v1
+lowering accepts, what the `fugue` binary does, and what remains deliberately
+absent. The plan and acceptance
 mapping are in `docs/MILESTONE_6.md`.
 
 ## 1. Pipeline
@@ -31,6 +32,7 @@ diagnostic is rendered.
 fugue check FILE [--deny-warnings] [--registry demo]
 fugue inspect FILE [--registry demo]
 fugue build FILE [--json] [--registry demo]
+fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--json] [--registry demo]
 fugue --version
 fugue help
 ```
@@ -93,13 +95,57 @@ deferred.
 {"name":"fugue","revision":16095322325205572699,"nodes":1,"operators":2,"edges":1}
 ```
 
+### `run`
+
+Builds the graph and executes it locally in the virtual-time executor. It starts
+the graph, applies any `--input` writes, optionally advances virtual time, then
+prints the latest value of every output port and every queued effect.
+
+```sh
+fugue run examples/audio-lighting.fugue
+fugue run examples/audio-lighting.fugue --input rms=0.6 --advance 100ms
+fugue run examples/basic-level.fugue --input level=2 --json
+```
+
+Behavior:
+
+* declared input initial values seed the first commit;
+* `--input NAME=VALUE` may be repeated; `NAME` may be an input operator name
+  such as `rms` or the full endpoint `rms.out`;
+* values are parsed from the input port schema (`F64`, `I64`, `Bool`, `String`,
+  `Duration`, `Unit`);
+* `--advance` moves deterministic virtual time and fires clock ticks; it never
+  sleeps or waits on a wall clock;
+* all output ports are observed so a graph without explicit exports still
+  shows useful values, including host inputs;
+* effects are printed, not transmitted to sACN/OSC/audio devices. `run` is a
+  local executor probe, not a deployment or hardware-I/O command;
+* placement is not enforced: every operator runs in one local executor. Use
+  `inspect`/`build` for the deployment plan and the distributed host APIs for
+  real multi-node execution;
+* `--json` prints a machine-readable report with graph name, commit count, last
+  tag, outputs, effects and runtime diagnostics.
+
+Example output from the audio/lighting example:
+
+```text
+graph: fugue
+commits: 1
+last tag: epoch0@0ns.0
+outputs:
+  rms.out = 0
+  level.out = 0
+effects:
+  fixture [sacn] epoch0@0ns.0 universe=1 channel=1 level=0 priority=100
+```
+
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
-| `0` | source and graph are valid (warnings allowed unless denied) |
-| `1` | source, lowering or graph-validation errors |
-| `2` | usage or I/O error, including an unknown registry |
+| `0` | command completed successfully |
+| `1` | source/lowering/validation error, runtime fault, or denied warning |
+| `2` | usage or I/O error, including an unknown registry or bad `--input`/`--advance` |
 
 ## 3. v1 source subset
 
@@ -196,7 +242,7 @@ span, warnings with and without `--deny-warnings`, and usage errors.
   in the lowering path.
 * Scene/spatial declarations, bind/observe, GDTF/MVR (milestone 7).
 * Explicit output/capture bindings, export inference and textual delayed edges.
-* `fugue run`, `fugue deploy`, a live REPL/editor/formatter/language server.
+* `fugue deploy` and a live REPL/editor/formatter/language server.
 * Canonical graph artifact serialization; `build --json` is a summary.
 * Complete parser error recovery.
 * `OperatorInstance::source` metadata population; diagnostic spans are already
