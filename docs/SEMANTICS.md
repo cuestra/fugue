@@ -41,6 +41,7 @@ slice-1 defaults:
 | Initial commit | `i32::MAX` | `runtime` | 0 |
 | Clock tick | 0 | `clock:<id>` | 0 |
 | Host input | declared, default 0 | `host` | monotonic counter |
+| Handler action | 0 | `handler:<id>` | monotonic handler counter |
 
 A **higher** priority runs first — the direction LANGUAGE_SPEC §5 now states, and
 the reason the initial commit sits at `i32::MAX`: logical zero seeds the graph
@@ -50,13 +51,17 @@ and then sequence.
 So a tick and a host write on the same instant run in that order, in separate
 microsteps.
 
-These origins and priorities are the *defaults* for causes the runtime produces
-on its own. The language now declares priority explicitly — a `priority` named
-argument on an event source, defaulting to 0 (LANGUAGE_SPEC §5) — and a declared
-priority takes precedence over the origin tie-break; origin and sequence remain
-the tie-break *within* one priority. An executor that cannot see a declaration's
-priority (because it arrived as IR that omits it) falls back to the table above,
-which is why the defaults are written down here rather than left to the code.
+A handler action cause is generated after the tag that committed its event. It
+is ordered among other causes on the instant by its origin; in the local
+implementation it runs immediately after that commit, before later simultaneous
+causes. These origins and priorities are the *defaults* for causes the runtime
+produces on its own. The language now declares priority explicitly — a
+`priority` named argument on an event source, defaulting to 0 (LANGUAGE_SPEC
+§5) — and a declared priority takes precedence over the origin tie-break; origin
+and sequence remain the tie-break *within* one priority. An executor that cannot
+see a declaration's priority (because it arrived as IR that omits it) falls back
+to the table above, which is why the defaults are written down here rather than
+left to the code.
 
 Microsteps are numbered per instant, from zero, continuing if another cause
 arrives at an instant already in progress. `max_microsteps_per_instant`
@@ -300,6 +305,10 @@ and change every subsequent microstep. The trace therefore stores the tag
 recorded order at those exact tags; `advance_by` is not used, because the trace,
 not the graph's clock declarations, is the source of time.
 
+Handler causes are not written into the trace: they are deterministic
+consequences of the event that was recorded, and replaying both would apply each
+action twice. The replayed event re-derives them from the same graph state.
+
 **What makes replay valid.** Replay compares the supplied graph with the
 recorded artifact and refuses a difference in topology, parameters or operator
 versions. The registry still supplies the operator implementations, so the
@@ -391,3 +400,41 @@ The implemented two-node profile is documented in `docs/DISTRIBUTED.md`:
 QUIC link-drop resume, per-edge queue lowering, graph/plan transport,
 coordinator failover, regional faulting, wider in-flight windows, distributed
 clocks and production PKI remain deferred.
+
+## 15. Events and handlers
+
+An event port has schema `Event<T>` and stores its payload in the same slot
+table as a signal. The difference is semantic: writing the port means one
+occurrence, while not writing it means no occurrence. Committing the same value
+again is still a new occurrence if the operator writes it again; `Event<T>` does
+not hold and compare a previous value the way a signal does. Operators that
+produce events decide when to write; `demo.changes` is the first such operator.
+
+An `on` handler names an `Event<T>` output endpoint and carries a finite list of
+host-input writes:
+
+```fugue
+event changed: Event<F64> = demo.changes(level);
+on changed {
+    out.emit(1.0);
+}
+```
+
+The compiler resolves `changed` to its event endpoint and lowers each action to
+`HandlerAction { target, value }`. The handler list is part of `Graph`, so it
+travels with the graph artifact. The planner accepts a handler only when its
+event and every action target are on the same node; cross-node handlers are not
+implemented.
+
+At runtime, `commit_tag` records which handler event slots changed in the tag it
+has just committed. It then builds one handler cause per triggered handler. That
+cause stages the handler's writes together, marks their consumers dirty, and
+commits as the next microstep at the same logical instant. Handler writes are
+therefore visible only after the event tag has committed, and independent
+handlers are ordered by their stable handler id.
+
+The first slice deliberately limits handlers to constant host-input writes. It
+does not capture the event payload for an action expression, execute arbitrary
+effect targets, or support handlers declared inside a module. Those remain
+future work; the implemented subset is covered by
+`crates/fugue-runtime/tests/events.rs` and `examples/events.fugue`.

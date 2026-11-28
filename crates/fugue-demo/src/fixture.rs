@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use fugue_dist::{DeploymentPlan, plan};
 use fugue_ir::{
-    Duration, Endpoint, ExecutionClass, ParamMap, PortSchema, Value, schema::signal_of,
+    Duration, Endpoint, ExecutionClass, ParamMap, PortSchema, Trigger, TypeSchema, Value,
+    schema::signal_of,
 };
 use fugue_sdk::{
     ControlOperator, EffectBatch, EvalContext, GraphBuilder, InputSnapshot, OperatorError,
@@ -29,6 +30,25 @@ pub fn registry() -> Registry {
         .register_fn1::<f64, f64, _>("demo.clamp", "0.1.0", |value| value.clamp(0.0, 1.0))
         .unwrap();
     fugue_media::register_audio_operators(&mut registry).expect("audio operators register once");
+    registry
+        .register(
+            OperatorDescriptor::new(
+                "demo.changes",
+                "0.1.0",
+                vec![
+                    PortSchema::input("value", signal_of::<f64>()),
+                    PortSchema::output("out", TypeSchema::event(TypeSchema::F64)),
+                ],
+                ExecutionClass::Stateful {
+                    trigger: Trigger::OnDirty,
+                },
+                Arc::new(|_params: &ParamMap| {
+                    Ok(Box::new(Changes::default()) as Box<dyn ControlOperator>)
+                }),
+            )
+            .summary("emit an event when a signal value changes"),
+        )
+        .unwrap();
     registry
         .register(
             OperatorDescriptor::new(
@@ -78,6 +98,44 @@ pub fn fixture(registry: &Registry) -> AudioLightingFixture {
         plan: deployment,
         rms,
         clamp,
+    }
+}
+
+#[derive(Default)]
+struct Changes {
+    previous: Option<f64>,
+}
+
+impl ControlOperator for Changes {
+    fn evaluate(
+        &mut self,
+        _ctx: &EvalContext,
+        inputs: &InputSnapshot<'_>,
+        outputs: &mut OutputBatch<'_>,
+        _effects: &mut EffectBatch<'_>,
+    ) -> Result<(), OperatorError> {
+        let (value, changed) = inputs
+            .raw("value")
+            .map_err(|error| OperatorError::new(error.to_string()))?;
+        if !changed {
+            return Ok(());
+        }
+        let Some(value) = value else {
+            self.previous = None;
+            return Ok(());
+        };
+        let current = value
+            .as_f64()
+            .ok_or_else(|| OperatorError::new("changes value is not an f64"))?;
+        if let Some(previous) = self.previous {
+            if previous != current {
+                outputs
+                    .set_raw("out", Value::F64(current))
+                    .map_err(|error| OperatorError::new(error.to_string()))?;
+            }
+        }
+        self.previous = Some(current);
+        Ok(())
     }
 }
 

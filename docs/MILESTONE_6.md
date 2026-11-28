@@ -34,10 +34,11 @@ The slice must show:
 * loading native operator modules from shared libraries or network artifacts;
   the CLI uses a built-in registry and the compiler API accepts a `Registry`;
 * full unit/dimension algebra beyond `Duration`/time in the v1 lowering;
-* assets beyond the Audio/player subset, video/media operators, events,
-  handlers, most sequence actions, scenes, bind/observe and the spatial profile
-  in the lowering path; their syntax may parse, but they produce
-  `E_UNSUPPORTED_*` diagnostics until the relevant IR exists;
+* assets beyond the Audio/player subset, video/media operators, event-payload
+  capture, non-constant handler actions, most sequence actions, scenes,
+  bind/observe and the spatial profile in the lowering path; their syntax may
+  parse, but they produce `E_UNSUPPORTED_*` diagnostics until the relevant IR
+  exists;
 * a live/REPL editor, formatter or language server;
 * distributed deployment commands (`fugue deploy`, remote prepare/arm/start)
   beyond what the milestone-5 host APIs already provide;
@@ -192,7 +193,8 @@ The first lowering target is the control graph that the current IR can express:
 | `node` / `@node` placement | lowered |
 | `clock` with `ms`/`s` period | lowered |
 | `let` / `signal` with scalar/`Signal` types | lowered for supported scalar/time types |
-| `event` | parsed; lowering deferred |
+| `event name: Event<T> = operator(...)` | lowered as an event source; the produced `Event<T>` port may feed handlers |
+| `on event { <host-input>.emit(literal); }` | lowered to `Graph.handlers`, executed after the event tag commits |
 | calls, member calls, pipelines | resolved and lowered |
 | connections / `deploy { place; edge }` | lowered |
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; other kinds unsupported |
@@ -200,7 +202,7 @@ The first lowering target is the control graph that the current IR can express:
 | `module` | parameterized modules expand input/output ports, body `let`/`signal` declarations and stable IDs |
 | `time::Sequence` / `time::Step` | package-registered constructors lowered to scheduled host input writes |
 | `action { <input>.emit(literal); }` | lowered to scheduled host input writes |
-| other constructors/action targets, module `state`, placement propagation, `handler` | parsed; lowering deferred |
+| other constructors/action targets, module `state`, placement propagation | parsed; lowering deferred |
 | `deploy { bind; observe; }` | parsed; spatial lowering deferred |
 | `scene` / spatial objects | parsed; lowering deferred |
 | units other than time | parsed; `E_UNSUPPORTED_UNIT` |
@@ -339,8 +341,9 @@ stable.
   graphs and revisions, including a clock and refined edge policy.
 * `crates/fugue-cli/tests/cli.rs` covers check, inspect, build, local run,
   real-time pacing, inputs, virtual-time advance, an 11-second sequence, sACN
-  and OSC loopback sinks, JSON summaries, spans, warning policy and exit codes.
-* The closeout run is 201 integration tests and 2 doctests, with
+  and OSC loopback sinks, JSON summaries, spans, warning policy, events and
+  exit codes.
+* The closeout run is 204 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 
@@ -350,8 +353,9 @@ stable.
   discovery.
 * Full unit/dimension algebra and dimensioned wire schemas; v1 supports
   dimensionless scalars and `Duration`/time only.
-* Assets, media operators, events and handlers in textual lowering; sequence
-  actions beyond deterministic input writes remain deferred.
+* Assets, media operators, event-payload capture and non-constant handler
+  actions in textual lowering; sequence actions beyond deterministic input
+  writes remain deferred.
 * Scene/spatial declarations, bind/observe and GDTF/MVR (milestone 7).
 * `fugue deploy`, full audio stream/DSP graphs, canonical Graph assets (A.7),
   module state/placement propagation, package versioning and a live REPL/editor.

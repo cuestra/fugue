@@ -37,11 +37,11 @@ Start with five crates: `fugue-ir` (schemas and validation), `fugue-sdk` (typed 
 
 ## 4. Canonical IR
 
-Use a versioned, serializable graph with stable IDs, independent of Rust memory layout. Separate graph intent from resolved deployment plan. A graph may additionally contain generic typed structural descriptors referencing graph ports. Scene, UI, score and venue descriptors are library schemas, not special core IR variants. A graph contains module requirements, type schemas, assets, clock declarations, operator instances, edges and exported ports. Each operator records kind/version, parameters, port schemas, execution class and capability requirements. Each edge records endpoints, consistency, clock, queue policy and optional transport constraints. Source locations and editor layout are non-semantic metadata.
+Use a versioned, serializable graph with stable IDs, independent of Rust memory layout. Separate graph intent from resolved deployment plan. A graph may additionally contain generic typed structural descriptors referencing graph ports. Scene, UI, score and venue descriptors are library schemas, not special core IR variants. A graph contains module requirements, type schemas, assets, clock declarations, operator instances, edges, handlers and exported ports. Each operator records kind/version, parameters, port schemas, execution class and capability requirements. Each edge records endpoints, consistency, clock, queue policy and optional transport constraints. Source locations and editor layout are non-semantic metadata.
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "operators": [
     {"id":"rms", "kind":"audio.rms", "version":"0.1.0",
      "parameters":{"window_ns":20000000}, "placement":"foh"},

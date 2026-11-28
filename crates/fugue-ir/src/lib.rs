@@ -22,11 +22,11 @@ pub mod validate;
 pub mod value;
 
 pub use graph::{
-    ClockDecl, Consistency, Direction, Edge, Endpoint, ExecutionClass, Graph, ModuleRequirement,
-    OperatorInstance, OverflowPolicy, ParamMap, ParamValue, PortSchema, QueuePolicy, SourceSpan,
-    Trigger,
+    ClockDecl, Consistency, Direction, Edge, Endpoint, ExecutionClass, Graph, Handler,
+    HandlerAction, ModuleRequirement, OperatorInstance, OverflowPolicy, ParamMap, ParamValue,
+    PortSchema, QueuePolicy, SourceSpan, Trigger,
 };
-pub use ids::{ClockId, EdgeId, ModuleName, NodeName, OperatorId, OriginId};
+pub use ids::{ClockId, EdgeId, HandlerId, ModuleName, NodeName, OperatorId, OriginId};
 pub use schema::{Schema, TypeSchema, element_schema};
 pub use tag::{Duration, Epoch, Tag};
 pub use update::Update;
@@ -36,4 +36,4 @@ pub use value::Value;
 /// Version of the IR schema. Bump when the canonical representation changes in
 /// a way that older readers cannot handle; readers must reject versions they do
 /// not understand rather than guessing (DESIGN.md §4).
-pub const IR_SCHEMA_VERSION: u32 = 1;
+pub const IR_SCHEMA_VERSION: u32 = 2;

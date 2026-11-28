@@ -8,7 +8,9 @@
 
 use std::fmt;
 
-use fugue_ir::{Endpoint, Epoch, OperatorId, Severity, Tag, TypeSchema, ValidationReport};
+use fugue_ir::{
+    Endpoint, Epoch, HandlerId, OperatorId, Severity, Tag, TypeSchema, ValidationReport,
+};
 use fugue_sdk::OperatorError;
 
 #[derive(Clone, Debug)]
@@ -43,6 +45,17 @@ pub enum ExecError {
     /// A declared graph input whose instance is not host-driven.
     InputNotDriven {
         endpoint: Endpoint,
+    },
+    /// A handler names an endpoint that is not an `Event<T>` output.
+    HandlerEvent {
+        handler: HandlerId,
+        endpoint: Endpoint,
+    },
+    /// A handler action target is malformed or names a non-host input.
+    HandlerTarget {
+        handler: HandlerId,
+        endpoint: Endpoint,
+        detail: String,
     },
     /// The endpoint is not a writable graph input.
     NotAnInput {
@@ -198,6 +211,18 @@ impl fmt::Display for ExecError {
                 f,
                 "`{endpoint}` is declared as a host-driven input but its instance is not \
                  host-driven"
+            ),
+            ExecError::HandlerEvent { handler, endpoint } => write!(
+                f,
+                "handler `{handler}` event `{endpoint}` is not an Event<T> output"
+            ),
+            ExecError::HandlerTarget {
+                handler,
+                endpoint,
+                detail,
+            } => write!(
+                f,
+                "handler `{handler}` target `{endpoint}` is invalid: {detail}"
             ),
             ExecError::NotAnInput { endpoint } => {
                 write!(f, "`{endpoint}` is not a declared graph input")

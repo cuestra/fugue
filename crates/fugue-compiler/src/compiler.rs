@@ -4,16 +4,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fugue_ir::{
     ClockDecl, ClockId, Consistency, Direction, Duration, Edge, EdgeId, Endpoint, ExecutionClass,
-    Graph, ModuleName, NodeName, OperatorId, OperatorInstance, ParamMap, PortSchema, QueuePolicy,
-    Severity, TypeSchema, Value,
+    Graph, Handler, HandlerAction, HandlerId, ModuleName, NodeName, OperatorId, OperatorInstance,
+    ParamMap, PortSchema, QueuePolicy, Severity, TypeSchema, Value,
 };
 use fugue_sdk::Registry;
 use fugue_sdk::builder::{CORE_VERSION, SOURCE_KIND};
 
 use crate::ast::{
     Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl as AstClock, Connection,
-    ConstructField, DeployStmt, Expr, Item, Literal, ModuleDecl, ModuleMember, ModulePortDirection,
-    Program, TypeExpr, UnaryOp, UnsupportedDecl, UseDecl,
+    ConstructField, DeployStmt, Expr, HandlerDecl, Item, Literal, ModuleDecl, ModuleMember,
+    ModulePortDirection, Program, TypeExpr, UnaryOp, UnsupportedDecl, UseDecl,
 };
 use crate::parser::parse_with_recovery;
 use crate::source::{SourceMap, Span};
@@ -307,6 +307,49 @@ struct CallOptions<'a> {
     allow_effect: bool,
 }
 
+#[derive(Clone, Copy)]
+enum ActionSite {
+    Sequence,
+    Handler,
+}
+
+impl ActionSite {
+    fn label(self) -> &'static str {
+        match self {
+            ActionSite::Sequence => "sequence",
+            ActionSite::Handler => "handler",
+        }
+    }
+
+    fn action_code(self) -> &'static str {
+        match self {
+            ActionSite::Sequence => "E_SEQUENCE_ACTION",
+            ActionSite::Handler => "E_HANDLER_ACTION",
+        }
+    }
+
+    fn unsupported_code(self) -> &'static str {
+        match self {
+            ActionSite::Sequence => "E_UNSUPPORTED_SEQUENCE_ACTION",
+            ActionSite::Handler => "E_UNSUPPORTED_HANDLER_ACTION",
+        }
+    }
+
+    fn target_code(self) -> &'static str {
+        match self {
+            ActionSite::Sequence => "E_SEQUENCE_TARGET",
+            ActionSite::Handler => "E_HANDLER_TARGET",
+        }
+    }
+
+    fn value_code(self) -> &'static str {
+        match self {
+            ActionSite::Sequence => "E_UNSUPPORTED_SEQUENCE_VALUE",
+            ActionSite::Handler => "E_UNSUPPORTED_HANDLER_VALUE",
+        }
+    }
+}
+
 struct Lowerer<'r> {
     registry: &'r Registry,
     packages: &'r PackageRegistry,
@@ -326,6 +369,7 @@ struct Lowerer<'r> {
     constants: BTreeMap<String, Value>,
     next_edge: u64,
     next_generated: u64,
+    next_handler: u64,
 }
 
 impl<'r> Lowerer<'r> {
@@ -349,6 +393,7 @@ impl<'r> Lowerer<'r> {
             constants: BTreeMap::new(),
             next_edge: 1,
             next_generated: 1,
+            next_handler: 1,
         }
     }
 
@@ -403,6 +448,7 @@ impl<'r> Lowerer<'r> {
                 Item::Clock(clock) => self.lower_clock(clock),
                 Item::Binding(binding) => self.lower_binding(binding),
                 Item::Connection(connection) => self.lower_connection(connection),
+                Item::Handler(handler) => self.lower_handler(handler),
                 Item::Deploy(statements) => {
                     for statement in statements {
                         self.lower_deploy(statement);
@@ -488,30 +534,36 @@ impl<'r> Lowerer<'r> {
         });
     }
 
-    fn lower_action_expr(&mut self, sequence: &str, at: Duration, expr: &Expr, span: Span) {
+    fn lower_action(
+        &mut self,
+        site: ActionSite,
+        expr: &Expr,
+        span: Span,
+    ) -> Option<(Endpoint, Value)> {
+        let label = site.label();
         let Expr::Call { callee, args, span } = expr else {
             self.error(
-                "E_SEQUENCE_ACTION",
-                "v1 sequence actions must be calls",
+                site.action_code(),
+                format!("v1 {label} actions must be calls"),
                 span,
             );
-            return;
+            return None;
         };
         let Expr::Path { segments, .. } = callee.as_ref() else {
             self.error(
-                "E_SEQUENCE_ACTION",
-                "the sequence action target must be a path",
+                site.action_code(),
+                format!("the {label} action target must be a path"),
                 callee.span(),
             );
-            return;
+            return None;
         };
         if segments.len() < 2 || segments.last().map(String::as_str) != Some("emit") {
             self.error(
-                "E_UNSUPPORTED_SEQUENCE_ACTION",
-                "v1 sequence actions support `<input>.emit(value)` only",
+                site.unsupported_code(),
+                format!("v1 {label} actions support `<input>.emit(value)` only"),
                 callee.span(),
             );
-            return;
+            return None;
         }
         let target = segments[..segments.len() - 1].join(".");
         let Some(endpoint) = self
@@ -522,71 +574,66 @@ impl<'r> Lowerer<'r> {
             .cloned()
         else {
             self.error(
-                "E_SEQUENCE_TARGET",
-                format!("sequence action target `{target}` is not a declared input"),
+                site.target_code(),
+                format!("{label} action target `{target}` is not a declared input"),
                 *span,
             );
-            return;
+            return None;
         };
         if args.len() != 1 {
             self.error(
-                "E_SEQUENCE_ACTION",
+                site.action_code(),
                 "`emit` takes exactly one value argument",
                 *span,
             );
-            return;
+            return None;
         }
         let arg = &args[0];
         if arg.name.as_deref().is_some_and(|name| name != "value") {
             self.error(
-                "E_SEQUENCE_ACTION",
+                site.action_code(),
                 "`emit` accepts only the named argument `value`",
                 arg.span,
             );
-            return;
+            return None;
         }
         let Some((value, value_span)) = self.constant_value(&arg.value) else {
             self.error(
-                "E_UNSUPPORTED_SEQUENCE_VALUE",
-                "sequence values must be constants in v1",
+                site.value_code(),
+                format!("{label} values must be constants in v1"),
                 arg.span,
             );
-            return;
+            return None;
         };
         let schema = self.graph.port(&endpoint).map(|port| port.schema.clone());
         let Some(schema) = schema else {
             self.error(
-                "E_SEQUENCE_TARGET",
+                site.target_code(),
                 format!("input `{endpoint}` has no schema"),
                 *span,
             );
-            return;
+            return None;
         };
-        let Some(element) = schema_element(&schema) else {
+        let Some(payload) = schema_payload(&schema) else {
             self.error(
-                "E_SEQUENCE_TARGET",
-                format!("input `{endpoint}` is not a Signal<T>"),
+                site.target_code(),
+                format!("input `{endpoint}` is not a Signal<T> or Event<T>"),
                 *span,
             );
-            return;
+            return None;
         };
-        if !element.is_compatible_with(&value.schema()) {
+        if !payload.is_compatible_with(&value.schema()) {
             self.error(
                 "E_TYPE_MISMATCH",
                 format!(
-                    "sequence value is {} but input expects {element}",
+                    "{label} value is {} but input expects {payload}",
                     value.schema()
                 ),
                 value_span,
             );
-            return;
+            return None;
         }
-        self.schedules.push(ScheduledInput {
-            sequence: sequence.to_owned(),
-            at,
-            endpoint,
-            value,
-        });
+        Some((endpoint, value))
     }
 
     fn lower_construct(&mut self, expr: &Expr, name: Option<&str>) -> Option<Symbol> {
@@ -845,7 +892,16 @@ impl<'r> Lowerer<'r> {
                 continue;
             };
             for statement in statements {
-                self.lower_action_expr(sequence, at, &statement.expr, statement.span);
+                if let Some((endpoint, value)) =
+                    self.lower_action(ActionSite::Sequence, &statement.expr, statement.span)
+                {
+                    self.schedules.push(ScheduledInput {
+                        sequence: sequence.to_owned(),
+                        at,
+                        endpoint,
+                        value,
+                    });
+                }
             }
         }
     }
@@ -1022,11 +1078,61 @@ impl<'r> Lowerer<'r> {
                     self.symbols.insert(binding.name.clone(), symbol);
                 }
             }
-            BindingKind::Event => self.error(
-                "E_UNSUPPORTED_EVENT",
-                "event bindings are parsed but not lowered in v1",
-                binding.span,
-            ),
+            BindingKind::Event => {
+                let Some(ty) = &binding.ty else {
+                    self.error(
+                        "E_EVENT_TYPE",
+                        "`event` bindings need an explicit Event<T> type",
+                        binding.span,
+                    );
+                    return;
+                };
+                let Some(schema) = self.type_schema(ty) else {
+                    return;
+                };
+                if !matches!(schema, TypeSchema::Event(_)) {
+                    self.error(
+                        "E_EVENT_TYPE",
+                        "an event source must be typed Event<T>",
+                        ty.span(),
+                    );
+                    return;
+                }
+                let symbol = match &binding.expr {
+                    Expr::Call { .. }
+                    | Expr::Binary {
+                        op: BinaryOp::Pipe, ..
+                    } => self.lower_named_expr(
+                        &binding.expr,
+                        self.scoped_id(&binding.name).as_str(),
+                        binding.placement.as_deref(),
+                        false,
+                    ),
+                    _ => {
+                        self.error(
+                            "E_EVENT_EXPRESSION",
+                            "an event source must instantiate an operator returning Event<T>",
+                            binding.span,
+                        );
+                        None
+                    }
+                };
+                let Some(symbol) = symbol else {
+                    return;
+                };
+                if !schema.is_compatible_with(&symbol.schema) {
+                    self.error(
+                        "E_TYPE_MISMATCH",
+                        format!(
+                            "declared event type is {schema} but producer is {}",
+                            symbol.schema
+                        ),
+                        binding.span,
+                    );
+                    return;
+                }
+                self.symbols.insert(binding.name.clone(), symbol);
+            }
         }
     }
 
@@ -1693,12 +1799,12 @@ impl<'r> Lowerer<'r> {
                 Some(TypeSchema::signal(inner))
             }
             "Event" => {
-                self.error(
-                    "E_UNSUPPORTED_TYPE",
-                    "event types are parsed but not lowered in v1",
-                    *span,
-                );
-                None
+                if args.len() != 1 {
+                    self.error("E_TYPE_ARITY", "Event needs one type argument", *span);
+                    return None;
+                }
+                let inner = self.type_schema(&args[0])?;
+                Some(TypeSchema::event(inner))
             }
             _ => {
                 self.error(
@@ -1828,6 +1934,61 @@ impl<'r> Lowerer<'r> {
         }
     }
 
+    fn lower_handler(&mut self, handler: &HandlerDecl) {
+        let Expr::Path { segments, span } = &handler.event else {
+            self.error(
+                "E_HANDLER_EVENT",
+                "an `on` handler must name an event binding",
+                handler.event.span(),
+            );
+            return;
+        };
+        let name = segments.join(".");
+        let Some(symbol) = self.symbols.get(&name).cloned() else {
+            self.error(
+                "E_HANDLER_EVENT",
+                format!("handler event `{name}` is not a declared event"),
+                *span,
+            );
+            return;
+        };
+        if !matches!(symbol.schema, TypeSchema::Event(_)) {
+            self.error(
+                "E_HANDLER_EVENT",
+                format!("`{name}` is {}; a handler needs an Event<T>", symbol.schema),
+                *span,
+            );
+            return;
+        }
+        let mut actions = Vec::new();
+        for statement in &handler.actions {
+            let Some((target, value)) =
+                self.lower_action(ActionSite::Handler, &statement.expr, statement.span)
+            else {
+                continue;
+            };
+            if actions
+                .iter()
+                .any(|action: &HandlerAction| action.target == target)
+            {
+                self.error(
+                    "E_DUPLICATE_HANDLER_TARGET",
+                    format!("handler writes input `{target}` more than once"),
+                    statement.span,
+                );
+                continue;
+            }
+            actions.push(HandlerAction { target, value });
+        }
+        let id = HandlerId::new(format!("handler{}", self.next_handler));
+        self.next_handler += 1;
+        self.graph.handlers.push(Handler {
+            id,
+            event: symbol.endpoint,
+            actions,
+        });
+    }
+
     fn lower_module(&mut self, module: &ModuleDecl) {
         if !self.module_names.insert(module.name.clone()) {
             self.error(
@@ -1952,6 +2113,7 @@ fn item_span(item: &Item) -> Span {
         Item::Node(value) => value.span,
         Item::Binding(value) => value.span,
         Item::Connection(value) => value.span,
+        Item::Handler(value) => value.span,
         Item::Module(value) => value.span,
         Item::Unsupported(value) => value.span,
         Item::Deploy(statements) => statements
@@ -1968,6 +2130,13 @@ fn item_span(item: &Item) -> Span {
 fn schema_element(schema: &TypeSchema) -> Option<TypeSchema> {
     match schema {
         TypeSchema::Signal(inner) => Some((**inner).clone()),
+        _ => None,
+    }
+}
+
+fn schema_payload(schema: &TypeSchema) -> Option<TypeSchema> {
+    match schema {
+        TypeSchema::Signal(inner) | TypeSchema::Event(inner) => Some((**inner).clone()),
         _ => None,
     }
 }

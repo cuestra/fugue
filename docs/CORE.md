@@ -1,7 +1,8 @@
-# Core language slice: modules, constructors, actions and time
+# Core language slice: modules, constructors, events, actions and time
 
-**Status:** implemented as the Core 0.5 package/module slice. This is still a
-subset of the full DESIGN §21 / LANGUAGE_SPEC §14 package model.
+**Status:** implemented as the Core 0.5 package/module slice plus the Core 0.6A
+event/handler slice. This is still a subset of the full DESIGN §21 /
+LANGUAGE_SPEC §14 package model.
 
 ## Implemented
 
@@ -100,6 +101,31 @@ Modules listed under `[exports]` are parsed into the package; when the list is
 absent, sorted `.fugue` files are used. Version pinning, dependency resolution
 and package digests remain deferred.
 
+### Events and handlers
+
+An `event` binding instantiates an operator whose output is `Event<T>`:
+
+```fugue
+signal level: Signal<F64> = 0.0;
+event changed: Event<F64> = demo.changes(level);
+signal out: Signal<F64> = 0.0;
+let result = demo.clamp(out);
+
+on changed {
+    out.emit(1.0);
+}
+```
+
+`demo.changes` emits one event when its input value changes. The handler runs
+after the event's tag commits and writes the host input `out` in a following
+microstep. Event payloads are stored like signal payloads but do not hold a
+previous value: a tag that does not write the event port is `NoChange`, not a
+second occurrence.
+
+The first handler slice accepts only `<host-input>.emit(constant)` actions.
+Event-payload capture, non-constant action expressions and handlers inside
+modules remain deferred. `examples/events.fugue` is the executable example.
+
 ### Actions
 
 `action { ... }` captures a finite statement list. In this slice actions support
@@ -109,9 +135,9 @@ only deterministic host-input writes:
 action { rms.emit(0.05); }
 ```
 
-Actions lower into the same `ScheduledInput` metadata used by the sequence
-runner. Other action targets are reported as unsupported rather than silently
-ignored.
+Sequence actions lower into `ScheduledInput` metadata; handler actions become
+`Graph.handlers` entries executed by the runtime. Other action targets are
+reported as unsupported rather than silently ignored.
 
 ### Stdlib time
 
@@ -129,15 +155,16 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - `examples/audio-player.fugue` and `examples/sequence-look.fugue` use
   `time::Sequence`;
 - `fugue run --virtual` executes the time sequence deterministically;
+- `examples/events.fugue` runs an event source and handler under virtual time;
 - existing control, audio and CLI tests remain green.
 
 ## Deferred
 
-- module `state` and placement propagation;
+- module state, stateful-module runtime semantics and placement propagation;
 - version pinning, dependency resolution, package digests and package artifact
   discovery;
 - generic constructors from arbitrary packages;
 - action targets beyond deterministic input writes;
-- event/state runtime semantics;
+- event-payload capture, non-constant handler expressions and module handlers;
 - `Stream`/UI/spatial package libraries;
-- canonical package manifests and registry introspection.
+- registry introspection and native package manifests.

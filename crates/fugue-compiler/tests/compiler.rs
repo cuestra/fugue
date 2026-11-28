@@ -1,8 +1,15 @@
 //! Resolver and v1 lowering diagnostics.
 
+use std::sync::Arc;
+
 use fugue_compiler::{PackageRegistry, compile, compile_with_packages};
-use fugue_ir::Severity;
-use fugue_sdk::Registry;
+use fugue_ir::{
+    ExecutionClass, ParamMap, PortSchema, Severity, Trigger, TypeSchema, schema::signal_of,
+};
+use fugue_sdk::{
+    ControlOperator, EffectBatch, EvalContext, InputSnapshot, OperatorError, OutputBatch, Registry,
+    registry::OperatorDescriptor,
+};
 
 fn registry() -> Registry {
     let mut registry = Registry::new();
@@ -14,6 +21,39 @@ fn registry() -> Registry {
         .unwrap();
     registry
         .register_fn2::<f64, f64, f64, _>("test.add", "0.1.0", |a, b| a + b)
+        .unwrap();
+    registry
+}
+
+fn event_registry() -> Registry {
+    struct EventSource;
+
+    impl ControlOperator for EventSource {
+        fn evaluate(
+            &mut self,
+            _ctx: &EvalContext,
+            _inputs: &InputSnapshot<'_>,
+            _outputs: &mut OutputBatch<'_>,
+            _effects: &mut EffectBatch<'_>,
+        ) -> Result<(), OperatorError> {
+            Ok(())
+        }
+    }
+
+    let mut registry = registry();
+    registry
+        .register(OperatorDescriptor::new(
+            "test.changes",
+            "0.1.0",
+            vec![
+                PortSchema::input("value", signal_of::<f64>()),
+                PortSchema::output("out", TypeSchema::event(TypeSchema::F64)),
+            ],
+            ExecutionClass::Stateful {
+                trigger: Trigger::OnDirty,
+            },
+            Arc::new(|_params: &ParamMap| Ok(Box::new(EventSource) as Box<dyn ControlOperator>)),
+        ))
         .unwrap();
     registry
 }
@@ -73,7 +113,7 @@ fn duplicate_modules_are_diagnosed() {
 fn type_units_and_unsupported_constructs_are_diagnosed() {
     assert!(errors("signal x: Signal<F64> = true;\n").contains(&"E_TYPE_MISMATCH"));
     assert!(errors("signal x: Signal<F64> = 2dB;\n").contains(&"E_UNSUPPORTED_UNIT"));
-    assert!(errors("event go: Event<Unit> = input;\n").contains(&"E_UNSUPPORTED_EVENT"));
+    assert!(errors("event go: Signal<Unit> = 0.0;\n").contains(&"E_EVENT_TYPE"));
     assert!(errors("scene room { }\n").contains(&"E_UNSUPPORTED_LOWERING"));
 }
 
@@ -117,6 +157,28 @@ let look = time::Sequence {
     assert_eq!(output.schedules.len(), 2);
     assert_eq!(output.schedules[1].at, fugue_ir::Duration::from_secs(2));
     assert_eq!(output.schedules[1].value, fugue_ir::Value::F64(0.30));
+}
+
+#[test]
+fn event_bindings_and_handlers_lower_to_graph_metadata() {
+    let source = r#"
+signal level: Signal<F64> = 0.0;
+event changed: Event<F64> = test.changes(level);
+signal out: Signal<F64> = 0.0;
+let result = test.inc1(out);
+on changed {
+    out.emit(1.0);
+}
+"#;
+    let output = compile("events", source, &event_registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert_eq!(graph.handlers.len(), 1);
+    let handler = &graph.handlers[0];
+    assert_eq!(handler.event.to_string(), "changed.out");
+    assert_eq!(handler.actions.len(), 1);
+    assert_eq!(handler.actions[0].target.to_string(), "out.out");
+    assert_eq!(handler.actions[0].value, fugue_ir::Value::F64(1.0));
 }
 
 #[test]

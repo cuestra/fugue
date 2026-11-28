@@ -16,6 +16,7 @@ pub enum Item {
     Node(NodeDecl),
     Binding(Binding),
     Connection(Connection),
+    Handler(HandlerDecl),
     Module(ModuleDecl),
     Unsupported(UnsupportedDecl),
     Deploy(Vec<DeployStmt>),
@@ -87,6 +88,13 @@ pub struct Connection {
     pub placement: Option<String>,
     pub target: Expr,
     pub source: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct HandlerDecl {
+    pub event: Expr,
+    pub actions: Vec<ActionStmt>,
     pub span: Span,
 }
 

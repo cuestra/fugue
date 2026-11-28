@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::ids::{ClockId, EdgeId, ModuleName, NodeName, OperatorId};
+use crate::ids::{ClockId, EdgeId, HandlerId, ModuleName, NodeName, OperatorId};
 use crate::schema::TypeSchema;
 use crate::tag::Duration;
 use crate::value::Value;
@@ -398,6 +398,26 @@ pub struct ModuleRequirement {
     pub version: String,
 }
 
+/// One input write requested by an `on` handler. Handler actions are finite,
+/// typed plans, not native closures (LANGUAGE_SPEC.md §14).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HandlerAction {
+    /// A host-driven graph input.
+    pub target: Endpoint,
+    pub value: Value,
+}
+
+/// A source-level `on event { ... }` handler. The executor runs its actions
+/// after the tag that committed the event, as a new microstep at the same
+/// logical instant.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Handler {
+    pub id: HandlerId,
+    /// An output port whose schema is `Event<T>`.
+    pub event: Endpoint,
+    pub actions: Vec<HandlerAction>,
+}
+
 /// A graph is finite and its topology is fixed before execution (§2).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Graph {
@@ -409,6 +429,8 @@ pub struct Graph {
     pub clocks: Vec<ClockDecl>,
     pub operators: Vec<OperatorInstance>,
     pub edges: Vec<Edge>,
+    /// Source-level event handlers, executed after the event's tag commits.
+    pub handlers: Vec<Handler>,
     /// Ports the host may write (external inputs).
     pub inputs: Vec<Endpoint>,
     /// Ports the host may read (observers, and the graph's own outputs).
@@ -425,6 +447,7 @@ impl Graph {
             clocks: Vec::new(),
             operators: Vec::new(),
             edges: Vec::new(),
+            handlers: Vec::new(),
             inputs: Vec::new(),
             exports: Vec::new(),
         }

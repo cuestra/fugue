@@ -133,6 +133,9 @@ on go { p.play(at: show.now() + 200ms); }
 "#;
     let program = parse(source).unwrap();
     assert_eq!(program.items.len(), 11);
+    assert!(
+        matches!(program.items.last(), Some(Item::Handler(handler)) if handler.actions.len() == 1)
+    );
 }
 
 #[test]

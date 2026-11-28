@@ -69,3 +69,7 @@ string_id!(
     /// (LANGUAGE_SPEC.md §5).
     OriginId
 );
+string_id!(
+    /// Identity of a source-level `on` handler.
+    HandlerId
+);

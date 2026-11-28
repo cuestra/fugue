@@ -616,6 +616,12 @@ impl<'r> GraphBuilder<'r> {
         }
     }
 
+    /// Add a source-level `on` handler. Validation checks that the event is an
+    /// `Event<T>` output and that every action target is a declared host input.
+    pub fn add_handler(&mut self, handler: fugue_ir::Handler) {
+        self.graph.handlers.push(handler);
+    }
+
     /// Mark a port as readable by the host. Observers see committed values
     /// only, and only for tags that actually changed them.
     pub fn export<T: Wire>(&mut self, signal: &Signal<T>) -> Result<(), BuildError> {

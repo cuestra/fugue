@@ -16,6 +16,7 @@
 //! | Code | Meaning |
 //! |---|---|
 //! | `E_UNPLACED_OPERATOR` | Multi-node graph with an operator that has no placement |
+//! | `E_HANDLER_CROSS_NODE` | Handler action target is on a different node from its event |
 //! | `E_CROSS_NODE_DELAY` | Delayed edge between two nodes; cross-node delay is not implemented |
 //! | `E_CROSS_NODE_CLOCK` | Clocked edge between two nodes; there is no distributed clock mapping |
 //! | `E_CONSISTENT_EDGE_NO_TIMEOUT` | Consistent remote edge without a positive deadline |
@@ -113,6 +114,16 @@ impl DeploymentPlan {
                 hash.u8(edge.consistency as u8);
                 hash.i64(edge.timeout.map_or(-1, |timeout| timeout.as_nanos()));
                 hash.u32(edge.queue.depth);
+            }
+            for handler in &node.graph.handlers {
+                hash.str(handler.id.as_str());
+                hash.str(handler.event.operator.as_str());
+                hash.str(&handler.event.port);
+                for action in &handler.actions {
+                    hash.str(action.target.operator.as_str());
+                    hash.str(&action.target.port);
+                    hash.str(&format!("{:?}", action.value));
+                }
             }
         }
         hash.finish()
@@ -229,11 +240,39 @@ pub fn plan(graph: &Graph) -> Result<DeploymentPlan, PlanError> {
     }
 
     check_remote_edges(graph, &node_of, &mut report);
+    check_handlers(graph, &node_of, &mut report);
     if !report.is_ok() {
         return Err(PlanError { report });
     }
 
     build(graph, &nodes, &node_of)
+}
+
+fn check_handlers(
+    graph: &Graph,
+    node_of: &BTreeMap<OperatorId, NodeName>,
+    report: &mut ValidationReport,
+) {
+    for handler in &graph.handlers {
+        let Some(event_node) = node_of.get(&handler.event.operator) else {
+            continue;
+        };
+        for action in &handler.actions {
+            let Some(target_node) = node_of.get(&action.target.operator) else {
+                continue;
+            };
+            if event_node != target_node {
+                report.push(Diagnostic::error(
+                    "E_HANDLER_CROSS_NODE",
+                    format!(
+                        "handler `{}` event is on `{event_node}` but action target `{}` is on \
+                         `{target_node}`; cross-node handlers are not implemented",
+                        handler.id, action.target
+                    ),
+                ));
+            }
+        }
+    }
 }
 
 fn check_remote_edges(
@@ -468,6 +507,12 @@ fn build(
             .exports
             .iter()
             .filter(|endpoint| node_of.get(&endpoint.operator) == Some(&plan.node))
+            .cloned()
+            .collect();
+        plan.graph.handlers = graph
+            .handlers
+            .iter()
+            .filter(|handler| node_of.get(&handler.event.operator) == Some(&plan.node))
             .cloned()
             .collect();
 

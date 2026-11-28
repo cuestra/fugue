@@ -501,6 +501,7 @@ fn print_inspect(output: &CompileOutput) {
         );
     }
     println!("edges: {}", graph.edges.len());
+    println!("handlers: {}", graph.handlers.len());
     println!("inputs: {}", graph.inputs.len());
     println!("schedules: {}", output.schedules.len());
     println!("exports: {}", graph.exports.len());

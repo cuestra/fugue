@@ -3,9 +3,10 @@
 //! Today this is the single-node, virtual-time executor from DESIGN.md §7 and
 //! milestones 1–2 of §18, plus the resumable-tag primitives milestone 3.2 needs:
 //! logical tags, staged writes, commit-then-publish, explicit no-change markers,
-//! delayed edges for feedback, queued effects, a bounded schedule,
-//! recorded-cause replay, and a `begin`/`apply_remote`/`commit` state machine
-//! for tags that wait on remote progress.
+//! delayed edges for feedback, queued effects, executable events and `on`
+//! handlers, a bounded schedule, recorded-cause replay, and a
+//! `begin`/`apply_remote`/`commit` state machine for tags that wait on remote
+//! progress.
 //!
 //! Not here yet, on purpose: transport (milestone 3), assets and audio
 //! (milestone 4), clock mapping and the readiness protocol (milestone 5),

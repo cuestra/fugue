@@ -46,8 +46,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fugue_ir::{
-    Consistency, Duration, Endpoint, Epoch, ExecutionClass, Graph, OperatorId, ParamValue,
-    Severity, Tag, TypeSchema, Value, element_schema, validate,
+    Consistency, Duration, Endpoint, Epoch, ExecutionClass, Graph, HandlerId, OperatorId,
+    ParamValue, Severity, Tag, TypeSchema, Value, element_schema, validate,
 };
 use fugue_sdk::{
     ControlOperator, EffectBatch, EvalContext, InputIndex, InputPortRef, InputSnapshot,
@@ -147,6 +147,8 @@ enum CauseKind {
     External { slot: usize, value: Value },
     /// A tick of a periodic control clock.
     Tick { clock: fugue_ir::ClockId },
+    /// Actions of an `on` handler whose event committed.
+    Handler { handler: usize },
 }
 
 impl Cause {
@@ -165,6 +167,15 @@ impl Cause {
             origin: fugue_ir::OriginId::new(format!("clock:{clock}")),
             sequence: 0,
             kind: CauseKind::Tick { clock },
+        }
+    }
+
+    fn handler(id: &HandlerId, handler: usize, sequence: u64) -> Self {
+        Self {
+            priority: 0,
+            origin: fugue_ir::OriginId::new(format!("handler:{id}")),
+            sequence,
+            kind: CauseKind::Handler { handler },
         }
     }
 }
@@ -188,6 +199,13 @@ struct OpSlot {
     outputs: OutputIndex,
     /// First of this operator's contiguous slot range.
     output_base: usize,
+}
+
+/// A handler lowered onto slots.
+struct HandlerSlot {
+    id: HandlerId,
+    event_slot: usize,
+    actions: Vec<(usize, Value)>,
 }
 
 #[derive(Clone, Debug)]
@@ -255,6 +273,8 @@ pub struct Executor {
     consumer_ops_of_slot: BTreeMap<usize, Vec<usize>>,
     /// Non-delayed consumers of an operator, by operator index.
     consumer_ops_of_op: BTreeMap<usize, Vec<usize>>,
+    handlers: Vec<HandlerSlot>,
+    handler_sequence: u64,
     dirty: Vec<bool>,
     observed: BTreeSet<usize>,
     // per-tag scratch, reused so steady-state execution allocates nothing
@@ -522,6 +542,63 @@ impl Executor {
             }
         }
 
+        let mut handlers = Vec::with_capacity(graph.handlers.len());
+        for handler in &graph.handlers {
+            let Some(&event_slot) = slot_of_endpoint.get(&handler.event) else {
+                return Err(ExecError::HandlerEvent {
+                    handler: handler.id.clone(),
+                    endpoint: handler.event.clone(),
+                });
+            };
+            let event_ok = graph
+                .port(&handler.event)
+                .is_some_and(|port| matches!(port.schema, TypeSchema::Event(_)));
+            if !event_ok {
+                return Err(ExecError::HandlerEvent {
+                    handler: handler.id.clone(),
+                    endpoint: handler.event.clone(),
+                });
+            }
+            let mut actions = Vec::with_capacity(handler.actions.len());
+            for action in &handler.actions {
+                if !graph.is_input(&action.target) {
+                    return Err(ExecError::HandlerTarget {
+                        handler: handler.id.clone(),
+                        endpoint: action.target.clone(),
+                        detail: "an action may only write a host input".to_owned(),
+                    });
+                }
+                let Some(&target_slot) = slot_of_endpoint.get(&action.target) else {
+                    return Err(ExecError::HandlerTarget {
+                        handler: handler.id.clone(),
+                        endpoint: action.target.clone(),
+                        detail: "the target is not a declared port".to_owned(),
+                    });
+                };
+                let Some(target_schema) = graph.port(&action.target) else {
+                    return Err(ExecError::HandlerTarget {
+                        handler: handler.id.clone(),
+                        endpoint: action.target.clone(),
+                        detail: "the target has no schema".to_owned(),
+                    });
+                };
+                let expected = element_schema(&target_schema.schema);
+                if !expected.is_compatible_with(&action.value.schema()) {
+                    return Err(ExecError::HandlerTarget {
+                        handler: handler.id.clone(),
+                        endpoint: action.target.clone(),
+                        detail: format!("expected {expected}, found {}", action.value.schema()),
+                    });
+                }
+                actions.push((target_slot, action.value.clone()));
+            }
+            handlers.push(HandlerSlot {
+                id: handler.id.clone(),
+                event_slot,
+                actions,
+            });
+        }
+
         let mut eval_order = Vec::with_capacity(order.len());
         for id in &order {
             let Some(index) = graph.operator_index(id) else {
@@ -557,6 +634,8 @@ impl Executor {
             priority_of_slot,
             consumer_ops_of_slot,
             consumer_ops_of_op,
+            handlers,
+            handler_sequence: 0,
             dirty: vec![false; op_count],
             observed,
             input_values: Vec::new(),
@@ -866,11 +945,14 @@ impl Executor {
                 awaiting: self.awaiting(),
             });
         }
-        self.commit_tag(pending.tag);
+        let handler_causes = self.commit_tag(pending.tag);
         self.pending = None;
         self.remote_resolved.clear();
         self.remote_updates.clear();
         self.remote_blocks.fill(false);
+        if !handler_causes.is_empty() {
+            self.run_causes(self.current_instant(), handler_causes)?;
+        }
         Ok(())
     }
 
@@ -1428,6 +1510,15 @@ impl Executor {
                     self.mark_dirty_op_and_downstream(index);
                 }
             }
+            CauseKind::Handler { handler } => {
+                let actions = self.handlers[*handler].actions.clone();
+                let slots: Vec<usize> = actions.iter().map(|(slot, _)| *slot).collect();
+                for (slot, value) in actions {
+                    self.slots.staged[slot] = Some(value);
+                    self.slots.staged_dirty[slot] = true;
+                }
+                self.mark_dirty_from_slots(&slots);
+            }
         }
 
         self.run_runnable()
@@ -1514,7 +1605,7 @@ impl Executor {
         self.input_changed.clear();
     }
 
-    fn commit_tag(&mut self, tag: Tag) {
+    fn commit_tag(&mut self, tag: Tag) -> Vec<Cause> {
         for slot in 0..self.slots.len() {
             if self.slots.staged_dirty[slot] {
                 self.slots.committed[slot] = self.slots.staged[slot].clone();
@@ -1550,12 +1641,32 @@ impl Executor {
 
         self.commits.push(tag);
 
+        let triggered: Vec<usize> = self
+            .handlers
+            .iter()
+            .enumerate()
+            .filter(|(_, handler)| {
+                !handler.actions.is_empty() && self.slots.changed[handler.event_slot]
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let mut causes = Vec::with_capacity(triggered.len());
+        for index in triggered {
+            self.handler_sequence = self.handler_sequence.saturating_add(1);
+            causes.push(Cause::handler(
+                &self.handlers[index].id,
+                index,
+                self.handler_sequence,
+            ));
+        }
+
         // Roll forward: this tag's change set becomes what delayed edges read
         // next tag.
         self.slots.prev_changed.copy_from_slice(&self.slots.changed);
         self.slots.changed.fill(false);
         self.slots.staged_dirty.fill(false);
         self.dirty.fill(false);
+        causes
     }
 
     fn mark_dirty_from_slots(&mut self, slots: &[usize]) {
@@ -1636,6 +1747,10 @@ impl Executor {
             CauseKind::Tick { clock } => TraceCause::Tick {
                 clock: clock.clone(),
             },
+            // Handlers are deterministic consequences of a recorded cause;
+            // replay re-runs them from the same event, so storing them would
+            // apply each action twice.
+            CauseKind::Handler { .. } => return None,
         };
         Some(TraceEvent { tag, cause })
     }

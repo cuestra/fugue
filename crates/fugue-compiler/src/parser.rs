@@ -2,9 +2,9 @@
 
 use crate::ast::{
     ActionStmt, Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl, Connection,
-    ConstructField, DeployStmt, Expr, ImportDecl, Item, Literal, ModuleDecl, ModuleMember,
-    ModuleParam, ModulePortDirection, NodeDecl, Program, TypeExpr, UnaryOp, UnsupportedDecl,
-    UseDecl, UseName,
+    ConstructField, DeployStmt, Expr, HandlerDecl, ImportDecl, Item, Literal, ModuleDecl,
+    ModuleMember, ModuleParam, ModulePortDirection, NodeDecl, Program, TypeExpr, UnaryOp,
+    UnsupportedDecl, UseDecl, UseName,
 };
 use crate::lexer::{Token, TokenKind, lex};
 use crate::source::Span;
@@ -126,13 +126,7 @@ impl Parser {
         } else if self.eat_ident("deploy") {
             Ok(Item::Deploy(self.parse_deploy()?))
         } else if self.eat_ident("on") {
-            let span = self.previous_span();
-            let _ = self.parse_expr()?;
-            self.skip_block()?;
-            Ok(Item::Unsupported(UnsupportedDecl {
-                keyword: "on".to_owned(),
-                span,
-            }))
+            Ok(Item::Handler(self.parse_handler()?))
         } else if self.eat_ident("sequence") {
             Err(self
                 .error_here("`sequence` syntax was removed; use a `time::Sequence` constructor"))
@@ -251,6 +245,30 @@ impl Parser {
             name,
             params,
             members,
+            span: start.join(self.previous_span()),
+        })
+    }
+
+    fn parse_handler(&mut self) -> Result<HandlerDecl, ParseError> {
+        let start = self.previous_span();
+        let event = self.parse_expr()?;
+        self.expect_punct(TokenKind::LBrace)?;
+        let mut actions = Vec::new();
+        while !self.eat_punct(TokenKind::RBrace) {
+            if self.at_eof() {
+                return Err(self.error_here("unterminated handler block"));
+            }
+            let stmt_start = self.peek().span;
+            let expr = self.parse_expr()?;
+            let end = self.expect_semicolon()?;
+            actions.push(ActionStmt {
+                expr,
+                span: stmt_start.join(end),
+            });
+        }
+        Ok(HandlerDecl {
+            event,
+            actions,
             span: start.join(self.previous_span()),
         })
     }

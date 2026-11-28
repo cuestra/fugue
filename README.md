@@ -49,7 +49,7 @@ timing profile and measured behavior. Milestone 6 adds `fugue-compiler` and
 lowering to the canonical IR, stable diagnostics with rendered source locations,
 `fugue check`, `inspect`, `build` and local `run`, graph-driven single-player
 audio, and a first library-first core slice with modules, constructors,
-actions and package-backed `time::Sequence`.
+executable events and handlers, actions and package-backed `time::Sequence`.
 `docs/CLI.md` records the implemented source subset, CLI behavior and every
 deferral.
 
@@ -77,7 +77,7 @@ docs/MILESTONE_5.md    clocks, lifecycle, timing and coordinated-playback plan/s
 docs/MILESTONE_6.md    text frontend, CLI, diagnostics and frontend-equivalence plan/status
 docs/CLI.md            implemented text subset, CLI commands, diagnostics and deferrals
 docs/AUDIO_GRAPH.md    implemented A.1–A.6 graph-driven asset, player and CPAL audio profile
-docs/CORE.md           implemented package-backed module, constructor, action and stdlib-time slice
+docs/CORE.md           implemented package-backed modules, events, handlers, actions and stdlib time
 lib/std/               TOML-manifested source standard-library package
 docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
@@ -96,17 +96,19 @@ code at all; operators are resolved by `(kind, version)` at deployment.
 ## Try it
 
 ```sh
-cargo test          # 201 integration tests and 2 doctests: conformance, validation,
+cargo test          # 204 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
                     # scenario replay, audio contracts, assets, decoding, DSP,
                     # the device callback, OSC/sACN codecs, UDP loopback, clock
                     # mapping, lifecycle, scheduled two-process playback, the text
-                    # frontend, diagnostics, CLI and frontend equivalence
+                    # frontend, events and handlers, diagnostics, CLI and frontend
+                    # equivalence
 cargo run -q -p fugue-cli --bin fugue -- check examples/basic-level.fugue
 cargo run -q -p fugue-cli --bin fugue -- inspect examples/clocked-edge.fugue
 cargo run -q -p fugue-cli --bin fugue -- build examples/two-node-latest.fugue --json
 cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue
+cargo run -q -p fugue-cli --bin fugue -- run examples/events.fugue --input level=0.5 --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/audio-player.fugue --virtual
 cargo run -q -p fugue-cli --features cpal-backend --bin fugue -- run examples/audio-player.fugue

@@ -199,6 +199,17 @@ fn source_directory_manifest_discovers_standard_library() {
 }
 
 #[test]
+fn event_handler_example_runs_in_virtual_time() {
+    let path = example_path("events.fugue");
+    let (code, stdout, stderr) = run(&["run", &path, "--input", "level=0.5", "--virtual"], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("commits: 3"), "{stdout}");
+    assert!(stdout.contains("changed.out = 0.5"), "{stdout}");
+    assert!(stdout.contains("out.out = 1"), "{stdout}");
+    assert!(stdout.contains("result.out = 1"), "{stdout}");
+}
+
+#[test]
 fn run_reports_initial_outputs_and_effects() {
     let basic = example_path("basic-level.fugue");
     let (code, stdout, stderr) = run(&["run", &basic], None);

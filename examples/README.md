@@ -9,6 +9,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `two-node-latest.fugue` | Explicit placement on two nodes and an explicit latest edge with a deadline. |
 | `audio-lighting.fugue` | The milestone-4 control graph: an audio RMS source, a control clamp, and an sACN lighting effect across audio/control/lighting nodes. |
 | `sequence-look.fugue` | An 11-second `time::Sequence` of scheduled input writes driving the audio/lighting graph. |
+| `events.fugue` | A `demo.changes` event source and an `on` handler that writes a host input. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
 | `stdlib.fugue` | Uses `std::{Constant, Identity}` from the `lib/std` source package through a `use` directive. |
@@ -22,6 +23,7 @@ cargo run -q -p fugue-cli --bin fugue -- build examples/two-node-latest.fugue --
 cargo run -q -p fugue-cli --bin fugue -- inspect examples/audio-lighting.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/basic-level.fugue --input level=2
+cargo run -q -p fugue-cli --bin fugue -- run examples/events.fugue --input level=0.5 --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue --virtual --sacn 127.0.0.1:5568
@@ -36,5 +38,7 @@ time in one executor, prints output values and recorded effects, and does not
 enforce placement. `sequence-look.fugue` runs to its final 11s cue in real time;
 add `--virtual` to execute it instantly. `--sacn` and `--osc` transmit effects to
 local UDP sinks. `audio-player.fugue` uses the graph-driven audio path; build
-with `--features cpal-backend` to hear it. Clocked cross-node edges are not part
-of the current distributed profile, so the clock example stays on one node.
+with `--features cpal-backend` to hear it. `events.fugue` runs an event source
+and `on` handler; `--input level=0.5` changes the source value. Clocked
+cross-node edges are not part of the current distributed profile, so the clock
+example stays on one node.

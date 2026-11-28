@@ -76,8 +76,8 @@ error[E_UNKNOWN_OPERATOR]: cannot resolve operator `missing.op`: no registered o
 
 ### `inspect`
 
-Prints the graph name, nodes, clocks, operators (with placement), edges, inputs,
-exports and the deployment-plan revision when the graph plans.
+Prints the graph name, nodes, clocks, operators (with placement), edges,
+handlers, inputs, exports and the deployment-plan revision when the graph plans.
 
 ```text
 graph: fugue
@@ -87,6 +87,7 @@ operators: 2
   level  fugue.core.source@0.1.0  foh
   clamped  demo.clamp@0.1.0  foh
 edges: 1
+handlers: 0
 inputs: 1
 exports: 0
 revision: 16095322325205572699
@@ -214,21 +215,23 @@ faithfully.
 | `deploy { edge ... fallback ... }` | parsed, warning, not lowered |
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; duplicate names and non-Audio kinds diagnose |
 | `audio.player(asset: NAME)` | lowered as an effect operator; `gain`/`play` inputs and `audio.player` effects |
-| `event` | parsed; `E_UNSUPPORTED_EVENT` |
+| `event name: Event<T> = operator(...)` | lowered as an event source operator; `T` must be a supported scalar |
 | `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; state/placement propagation deferred |
 | `time::Sequence { steps: [...] }` | package-registered standard-library constructor; lowers `time::Step` offsets and actions to scheduled host input writes |
-| `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directories load sorted `.fugue` files |
+| `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directory packages read `fugue.toml` and `[exports].modules` |
 | `action { <input>.emit(literal); }` | captured as a finite action plan; v1 lowers input writes |
+| `on event { <host-input>.emit(literal); }` | lowered to `Graph.handlers`; runs after the event's tag commits |
 | `list` literals | parsed; currently consumed by `time::Sequence` |
-| other constructor/action targets, module `state`, `on`, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |
+| other constructor/action targets, module `state`, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |
 | `deploy { bind; observe; }` | `E_UNSUPPORTED_DEPLOY` |
 | units other than `ms`/`s` | `E_UNSUPPORTED_UNIT` |
 | `output(...)`, capture and export | not lowered; exports remain empty in v1 |
 | delayed edges | builder-only; the v1 text grammar has no delay edge property |
 
 Scalar types supported by the v1 checker are `Bool`, `I64`, `F64`, `String`,
-`Unit` and `Duration`, plus `Signal<T>` over them. `Signal` bindings require an
-explicit type. Other schemas parse but produce `E_UNSUPPORTED_TYPE`.
+`Unit` and `Duration`, plus `Signal<T>` and `Event<T>` over them. `Signal` and
+`event` bindings require an explicit type. Other schemas parse but produce
+`E_UNSUPPORTED_TYPE`.
 
 Top-level syntax errors are collected and the parser resumes at the next
 semicolon, balanced block or declaration. A lexical error stops immediately, and
@@ -283,8 +286,9 @@ span, warnings with and without `--deny-warnings`, and usage errors.
 
 ## 7. Deferred
 
-* Native module discovery/loading and module package formats; the compiler API
-  accepts a `Registry` and the CLI exposes only the built-in `demo` registry.
+* Native package manifests, package versioning/dependencies and module
+  discovery; the compiler API accepts a `Registry` and the CLI exposes only the
+  built-in `demo` registry.
 * Full unit/dimension algebra; only `Duration`/time literals in `ms`/`s` are
   lowered. `dB`, `m`, `deg` and other dimensioned literals are rejected.
 * Full stream/DSP audio graphs, mixing, sample-accurate automation and

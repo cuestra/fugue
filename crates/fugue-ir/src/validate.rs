@@ -22,6 +22,10 @@
 //! | `E_CLOCK_NOT_PERIODIC` | Clock-triggered operator on a periodless clock |
 //! | `E_UNKNOWN_NODE` | Explicit placement names an undeclared node |
 //! | `E_UNSUPPORTED_PORT` | Port schema a slice-1 runtime cannot carry |
+//! | `E_DUPLICATE_HANDLER` | Repeated handler id |
+//! | `E_HANDLER_EVENT` | Handler event is not an `Event<T>` output |
+//! | `E_HANDLER_TARGET` | Handler action does not target a host input |
+//! | `E_HANDLER_VALUE` | Handler value does not match its target's payload |
 //! | `E_EXPORT_NOT_FOUND` | Exported endpoint does not resolve |
 //! | `W_UNCONNECTED_INPUT` | Input with no producer and no initial value |
 //! | `W_DELAYED_INTO_DIRTY_TRIGGER` | Delayed edge into a dirty-triggered consumer |
@@ -31,7 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::graph::{Consistency, Direction, ExecutionClass, Graph, Trigger};
-use crate::ids::{ClockId, EdgeId, OperatorId};
+use crate::ids::{ClockId, EdgeId, HandlerId, OperatorId};
 use crate::schema::{TypeSchema, element_schema};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -182,6 +186,7 @@ pub fn validate(graph: &Graph) -> ValidationReport {
     check_clocks(graph, &mut report);
     check_placement(graph, &mut report);
     check_ports_carriable(graph, &mut report);
+    check_handlers(graph, &mut report);
     check_exports(graph, &mut report);
     check_connectivity(graph, &mut report);
 
@@ -438,22 +443,93 @@ fn check_placement(graph: &Graph, report: &mut ValidationReport) {
 fn check_ports_carriable(graph: &Graph, report: &mut ValidationReport) {
     for op in &graph.operators {
         for port in &op.ports {
-            // Both directions must be signal ports in slice 1: an input that
-            // were a bare scalar would have no update marker to read, which is
+            // Both directions must be signal or event ports in this slice:
+            // a bare scalar would have no update marker to read, which is
             // exactly the distinction §5 insists on.
-            let carries_scalar = matches!(port.schema, TypeSchema::Signal(_))
-                && element_schema(&port.schema).is_scalar();
+            let carries_scalar =
+                matches!(port.schema, TypeSchema::Signal(_) | TypeSchema::Event(_))
+                    && element_schema(&port.schema).is_scalar();
             if !carries_scalar {
                 report.push(
                     Diagnostic::error(
                         "E_UNSUPPORTED_PORT",
                         format!(
-                            "port `{}.{}` is `{}`; this build carries scalar signal ports only",
+                            "port `{}.{}` is `{}`; this build carries scalar signal and event ports only",
                             op.id, port.name, port.schema
                         ),
                     )
                     .at_operator(&op.id),
                 );
+            }
+        }
+    }
+}
+
+fn check_handlers(graph: &Graph, report: &mut ValidationReport) {
+    let mut seen: BTreeSet<&HandlerId> = BTreeSet::new();
+    for handler in &graph.handlers {
+        if !seen.insert(&handler.id) {
+            report.push(Diagnostic::error(
+                "E_DUPLICATE_HANDLER",
+                format!("handler id `{}` is declared more than once", handler.id),
+            ));
+        }
+
+        match graph.port(&handler.event) {
+            None => report.push(Diagnostic::error(
+                "E_HANDLER_EVENT",
+                format!(
+                    "handler `{}` names event `{}`, which is not a declared port",
+                    handler.id, handler.event
+                ),
+            )),
+            Some(port)
+                if port.direction != Direction::Output
+                    || !matches!(port.schema, TypeSchema::Event(_)) =>
+            {
+                report.push(Diagnostic::error(
+                    "E_HANDLER_EVENT",
+                    format!(
+                        "handler `{}` event `{}` is `{}`; it must be an Event<T> output",
+                        handler.id, handler.event, port.schema
+                    ),
+                ));
+            }
+            Some(_) => {}
+        }
+
+        for action in &handler.actions {
+            let Some(port) = graph.port(&action.target) else {
+                report.push(Diagnostic::error(
+                    "E_HANDLER_TARGET",
+                    format!(
+                        "handler `{}` targets `{}`, which is not a declared port",
+                        handler.id, action.target
+                    ),
+                ));
+                continue;
+            };
+            if !graph.is_input(&action.target) {
+                report.push(Diagnostic::error(
+                    "E_HANDLER_TARGET",
+                    format!(
+                        "handler `{}` targets `{}`; an action may only write a host input",
+                        handler.id, action.target
+                    ),
+                ));
+                continue;
+            }
+            let expected = element_schema(&port.schema);
+            if !expected.is_compatible_with(&action.value.schema()) {
+                report.push(Diagnostic::error(
+                    "E_HANDLER_VALUE",
+                    format!(
+                        "handler `{}` writes {} to `{}`, which carries {expected}",
+                        handler.id,
+                        action.value.schema(),
+                        action.target
+                    ),
+                ));
             }
         }
     }
