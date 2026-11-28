@@ -90,6 +90,86 @@ fn audio_asset_declarations_lower_to_compiler_assets() {
 }
 
 #[test]
+fn time_sequence_constructor_lowers_actions_to_schedules() {
+    let source = r#"
+signal rms: Signal<F64> = 0.0;
+
+let look = time::Sequence {
+    steps: [
+        time::Step {
+            at: 0s;
+            action: action { rms.emit(0.05); };
+        },
+        time::Step {
+            at: 2s;
+            action: action { rms.emit(0.30); };
+        },
+    ];
+};
+"#;
+    let output = compile("sequence", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    assert_eq!(output.schedules.len(), 2);
+    assert_eq!(output.schedules[1].at, fugue_ir::Duration::from_secs(2));
+    assert_eq!(output.schedules[1].value, fugue_ir::Value::F64(0.30));
+}
+
+#[test]
+fn module_declarations_are_parsed_and_bounded_checked() {
+    let source = r#"
+module Clamp {
+    input value: Signal<F64>;
+    output result: Signal<F64>;
+    result <- demo.clamp(value);
+}
+"#;
+    let output = compile("module", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    assert_eq!(output.modules.len(), 1);
+    assert_eq!(output.modules[0].name, "Clamp");
+    assert_eq!(output.modules[0].inputs, vec!["value"]);
+    assert_eq!(output.modules[0].outputs, vec!["result"]);
+}
+
+#[test]
+fn a_module_constructor_elaborates_its_output_ports() {
+    let source = r#"
+module Clamp {
+    input value: Signal<F64>;
+    output result: Signal<F64>;
+    result <- test.mul2(value);
+}
+
+signal level: Signal<F64> = 0.0;
+let c = Clamp { value: level; };
+let out = test.inc1(c.result);
+"#;
+    let output = compile("module", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert!(graph.operator(&fugue_ir::OperatorId::new("out")).is_some());
+    assert!(
+        graph
+            .operator(&fugue_ir::OperatorId::new("__expr1"))
+            .is_some()
+    );
+}
+
+#[test]
+fn duplicate_module_names_and_ports_are_diagnosed() {
+    let source = r#"
+module M {
+    input x: Signal<F64>;
+    input x: Signal<F64>;
+}
+module M { }
+"#;
+    let found = errors(source);
+    assert!(found.contains(&"E_DUPLICATE_PORT"), "{found:?}");
+    assert!(found.contains(&"E_DUPLICATE_MODULE"), "{found:?}");
+}
+
+#[test]
 fn sequences_lower_to_scheduled_input_writes() {
     let source = r#"
 signal rms: Signal<F64> = 0.0;

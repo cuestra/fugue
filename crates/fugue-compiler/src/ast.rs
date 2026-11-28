@@ -16,6 +16,7 @@ pub enum Item {
     Binding(Binding),
     Connection(Connection),
     Sequence(SequenceDecl),
+    Module(ModuleDecl),
     Unsupported(UnsupportedDecl),
     Deploy(Vec<DeployStmt>),
 }
@@ -89,6 +90,57 @@ pub struct SequenceClause {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SequenceAction {
+    pub expr: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModuleDecl {
+    pub name: String,
+    pub params: Vec<ModuleParam>,
+    pub members: Vec<ModuleMember>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModuleParam {
+    pub name: String,
+    pub ty: TypeExpr,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModulePortDirection {
+    Input,
+    Output,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModuleMember {
+    Port {
+        direction: ModulePortDirection,
+        name: String,
+        ty: TypeExpr,
+        span: Span,
+    },
+    State {
+        name: String,
+        ty: TypeExpr,
+        expr: Expr,
+        span: Span,
+    },
+    Item(Item),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConstructField {
+    pub name: String,
+    pub value: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActionStmt {
     pub expr: Expr,
     pub span: Span,
 }
@@ -195,6 +247,19 @@ pub enum Expr {
         values: Vec<Expr>,
         span: Span,
     },
+    List {
+        values: Vec<Expr>,
+        span: Span,
+    },
+    Construct {
+        path: Vec<String>,
+        fields: Vec<ConstructField>,
+        span: Span,
+    },
+    Action {
+        statements: Vec<ActionStmt>,
+        span: Span,
+    },
 }
 
 impl Expr {
@@ -205,7 +270,10 @@ impl Expr {
             | Expr::Call { span, .. }
             | Expr::Unary { span, .. }
             | Expr::Binary { span, .. }
-            | Expr::Tuple { span, .. } => *span,
+            | Expr::Tuple { span, .. }
+            | Expr::List { span, .. }
+            | Expr::Construct { span, .. }
+            | Expr::Action { span, .. } => *span,
         }
     }
 }

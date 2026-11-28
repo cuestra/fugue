@@ -298,6 +298,8 @@ fn print_inspect(output: &CompileOutput) {
             .join(", ")
     );
     println!("operators: {}", graph.operators.len());
+    println!("modules: {}", output.modules.len());
+    println!("assets: {}", output.assets.len());
     for operator in &graph.operators {
         let placement = operator
             .placement
@@ -336,6 +338,8 @@ fn print_build(output: &CompileOutput, json: bool) {
     } else {
         println!("built: {}", graph.name);
         println!("operators: {}", graph.operators.len());
+        println!("modules: {}", output.modules.len());
+        println!("assets: {}", output.assets.len());
         println!("edges: {}", graph.edges.len());
         match revision {
             Some(revision) => println!("revision: {revision}"),

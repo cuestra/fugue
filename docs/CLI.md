@@ -208,8 +208,12 @@ faithfully.
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; duplicate names and non-Audio kinds diagnose |
 | `audio.player(asset: NAME)` | lowered as an effect operator; `gain`/`play` inputs and `audio.player` effects |
 | `event` | parsed; `E_UNSUPPORTED_EVENT` |
-| `sequence` with `<input>.emit(literal)` actions | lowered as scheduled host input writes; `fugue run` executes them in virtual time |
-| other sequence actions, `on`, `scene` | parsed as unsupported declarations; `E_UNSUPPORTED_*` |
+| `module` with input/output ports | parsed and validated; zero-parameter modules expand connection-only bodies through `let c = Module { input: signal; }` |
+| `time::Sequence { steps: [...] }` | standard-library constructor; lowers `time::Step` offsets and actions to scheduled host input writes |
+| `action { <input>.emit(literal); }` | captured as a finite action plan; v1 lowers input writes |
+| `list` literals | parsed; currently consumed by `time::Sequence` |
+| old `sequence` with `<input>.emit(literal)` | compatibility form, lowered like `time::Sequence` |
+| other constructor/action targets, module parameters/body declarations, `on`, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |
 | `deploy { bind; observe; }` | `E_UNSUPPORTED_DEPLOY` |
 | units other than `ms`/`s` | `E_UNSUPPORTED_UNIT` |
 | `output(...)`, capture and export | not lowered; exports remain empty in v1 |

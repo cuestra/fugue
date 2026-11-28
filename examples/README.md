@@ -8,7 +8,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `clocked-edge.fugue` | A clock declaration and a `deploy { edge ... }` refinement of consistency, deadline and clock on one node. |
 | `two-node-latest.fugue` | Explicit placement on two nodes and an explicit latest edge with a deadline. |
 | `audio-lighting.fugue` | The milestone-4 control graph: an audio RMS source, a control clamp, and an sACN lighting effect across audio/control/lighting nodes. |
-| `sequence-look.fugue` | An 11-second sequence of scheduled input writes driving the audio/lighting graph. |
+| `sequence-look.fugue` | An 11-second `time::Sequence` of scheduled input writes driving the audio/lighting graph. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 
 Run them from the repository root:

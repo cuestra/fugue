@@ -11,8 +11,9 @@ use fugue_sdk::Registry;
 use fugue_sdk::builder::{CORE_VERSION, SOURCE_KIND};
 
 use crate::ast::{
-    Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl as AstClock, Connection, DeployStmt,
-    Expr, Item, Literal, Program, SequenceDecl, TypeExpr, UnaryOp, UnsupportedDecl,
+    Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl as AstClock, Connection,
+    ConstructField, DeployStmt, Expr, Item, Literal, ModuleDecl, ModuleMember, ModulePortDirection,
+    Program, SequenceDecl, TypeExpr, UnaryOp, UnsupportedDecl,
 };
 use crate::parser::parse_with_recovery;
 use crate::source::{SourceMap, Span};
@@ -52,6 +53,14 @@ pub struct CompiledAsset {
     pub path: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompiledModule {
+    pub name: String,
+    pub parameters: Vec<String>,
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScheduledInput {
     pub sequence: String,
@@ -67,6 +76,8 @@ pub struct CompileOutput {
     pub diagnostics: Vec<CompileDiagnostic>,
     /// Assets referenced by the graph, in declaration order.
     pub assets: Vec<CompiledAsset>,
+    /// Module declarations, in declaration order.
+    pub modules: Vec<CompiledModule>,
     /// Deterministic sequence actions lowered to future host input writes.
     pub schedules: Vec<ScheduledInput>,
 }
@@ -110,6 +121,7 @@ fn compile_source(
                     Some(error.span),
                 )],
                 assets: Vec::new(),
+                modules: Vec::new(),
                 schedules: Vec::new(),
             };
         }
@@ -124,6 +136,7 @@ fn compile_source(
                 .map(|error| CompileDiagnostic::error(error.code, error.message, Some(error.span)))
                 .collect(),
             assets: Vec::new(),
+            modules: Vec::new(),
             schedules: Vec::new(),
         };
     }
@@ -140,6 +153,7 @@ fn compile_program(
     lowerer.lower_program(program);
     let mut diagnostics = lowerer.diagnostics;
     let assets = lowerer.assets;
+    let modules = lowerer.modules;
     let schedules = lowerer.schedules;
     let graph = if diagnostics
         .iter()
@@ -173,6 +187,7 @@ fn compile_program(
         graph,
         diagnostics,
         assets,
+        modules,
         schedules,
     }
 }
@@ -198,6 +213,9 @@ struct Lowerer<'r> {
     diagnostics: Vec<CompileDiagnostic>,
     assets: Vec<CompiledAsset>,
     asset_names: BTreeSet<String>,
+    modules: Vec<CompiledModule>,
+    module_names: BTreeSet<String>,
+    module_decls: BTreeMap<String, ModuleDecl>,
     schedules: Vec<ScheduledInput>,
     next_edge: u64,
     next_generated: u64,
@@ -214,6 +232,9 @@ impl<'r> Lowerer<'r> {
             diagnostics: Vec::new(),
             assets: Vec::new(),
             asset_names: BTreeSet::new(),
+            modules: Vec::new(),
+            module_names: BTreeSet::new(),
+            module_decls: BTreeMap::new(),
             schedules: Vec::new(),
             next_edge: 1,
             next_generated: 1,
@@ -258,6 +279,7 @@ impl<'r> Lowerer<'r> {
                     }
                 }
                 Item::Asset(asset) => self.lower_asset(asset),
+                Item::Module(module) => self.lower_module(module),
                 Item::Sequence(_) => {}
                 Item::Unsupported(unsupported) => self.unsupported_decl(unsupported),
             }
@@ -361,11 +383,15 @@ impl<'r> Lowerer<'r> {
         at: Duration,
         action: &crate::ast::SequenceAction,
     ) {
-        let Expr::Call { callee, args, span } = &action.expr else {
+        self.lower_action_expr(sequence, at, &action.expr, action.span);
+    }
+
+    fn lower_action_expr(&mut self, sequence: &str, at: Duration, expr: &Expr, span: Span) {
+        let Expr::Call { callee, args, span } = expr else {
             self.error(
                 "E_SEQUENCE_ACTION",
                 "v1 sequence actions must be calls",
-                action.span,
+                span,
             );
             return;
         };
@@ -464,6 +490,237 @@ impl<'r> Lowerer<'r> {
         });
     }
 
+    fn lower_construct(&mut self, expr: &Expr, name: Option<&str>) -> Option<Symbol> {
+        let Expr::Construct { path, fields, span } = expr else {
+            return None;
+        };
+        let path = path.join("::");
+        match path.as_str() {
+            "time::Sequence" | "time.Sequence" => {
+                self.lower_time_sequence(name.unwrap_or("time::Sequence"), fields, *span);
+                None
+            }
+            "time::Step" | "time.Step" => {
+                self.error(
+                    "E_CONSTRUCTOR_CONTEXT",
+                    "`time::Step` is only valid inside `time::Sequence`",
+                    *span,
+                );
+                None
+            }
+            _ => {
+                if let Some(module) = self.module_decls.get(&path).cloned() {
+                    self.lower_module_instance(&module, fields, name, *span);
+                } else {
+                    self.error(
+                        "E_UNKNOWN_CONSTRUCTOR",
+                        format!("no constructor `{path}` is registered"),
+                        *span,
+                    );
+                }
+                None
+            }
+        }
+    }
+
+    fn lower_module_instance(
+        &mut self,
+        module: &ModuleDecl,
+        fields: &[ConstructField],
+        name: Option<&str>,
+        span: Span,
+    ) {
+        let Some(instance) = name else {
+            self.error(
+                "E_MODULE_INSTANCE_NAME",
+                "a module constructor must be bound with `let`",
+                span,
+            );
+            return;
+        };
+        if !module.params.is_empty() {
+            self.error(
+                "E_UNSUPPORTED_MODULE_PARAMETER",
+                "parameterized module expansion is not implemented yet",
+                span,
+            );
+            return;
+        }
+
+        let mut locals = BTreeMap::new();
+        let mut consumed = BTreeSet::new();
+        for member in &module.members {
+            let ModuleMember::Port {
+                direction: ModulePortDirection::Input,
+                name: port,
+                ..
+            } = member
+            else {
+                continue;
+            };
+            let Some(field) = fields.iter().find(|field| &field.name == port) else {
+                self.error(
+                    "E_MODULE_INPUT",
+                    format!("module `{}` requires input `{port}`", module.name),
+                    span,
+                );
+                continue;
+            };
+            consumed.insert(field.name.clone());
+            if let Some(symbol) = self.lower_expr(&field.value) {
+                locals.insert(port.clone(), symbol);
+            }
+        }
+        for field in fields {
+            if !consumed.contains(&field.name) {
+                self.error(
+                    "E_MODULE_FIELD",
+                    format!("module `{}` has no input `{}`", module.name, field.name),
+                    field.span,
+                );
+            }
+        }
+
+        let outer_symbols = std::mem::take(&mut self.symbols);
+        self.symbols = locals;
+        let mut outputs: BTreeMap<String, Symbol> = BTreeMap::new();
+        for member in &module.members {
+            match member {
+                ModuleMember::Port { .. } => {}
+                ModuleMember::State { span, .. } => self.error(
+                    "E_UNSUPPORTED_MODULE_STATE",
+                    "module state is parsed but not expanded in v1",
+                    *span,
+                ),
+                ModuleMember::Item(Item::Connection(connection)) => {
+                    let Expr::Path { segments, .. } = &connection.target else {
+                        self.error(
+                            "E_MODULE_OUTPUT",
+                            "module body connections must target an output port by name",
+                            connection.span,
+                        );
+                        continue;
+                    };
+                    let output = segments.join(".");
+                    if !module.members.iter().any(|member| {
+                        matches!(
+                            member,
+                            ModuleMember::Port {
+                                direction: ModulePortDirection::Output,
+                                name,
+                                ..
+                            } if name == &output
+                        )
+                    }) {
+                        self.error(
+                            "E_MODULE_OUTPUT",
+                            format!("`{output}` is not an output port of `{}`", module.name),
+                            connection.span,
+                        );
+                        continue;
+                    }
+                    if let Some(source) = self.lower_expr(&connection.source) {
+                        if outputs.insert(output.clone(), source).is_some() {
+                            self.error(
+                                "E_MULTIPLE_PRODUCERS",
+                                format!("module output `{output}` has more than one producer"),
+                                connection.span,
+                            );
+                        }
+                    }
+                }
+                ModuleMember::Item(item) => self.error(
+                    "E_UNSUPPORTED_MODULE_BODY",
+                    "module body items other than output connections are not expanded in v1",
+                    item_span(item),
+                ),
+            }
+        }
+        self.symbols = outer_symbols;
+        for member in &module.members {
+            if let ModuleMember::Port {
+                direction: ModulePortDirection::Output,
+                name: output,
+                ..
+            } = member
+            {
+                if let Some(symbol) = outputs.get(output) {
+                    self.symbols
+                        .insert(format!("{instance}.{output}"), symbol.clone());
+                } else {
+                    self.error(
+                        "E_MODULE_OUTPUT",
+                        format!(
+                            "module `{}` does not produce output `{output}`",
+                            module.name
+                        ),
+                        span,
+                    );
+                }
+            }
+        }
+    }
+
+    fn lower_time_sequence(&mut self, sequence: &str, fields: &[ConstructField], span: Span) {
+        let Some(steps) = fields.iter().find(|field| field.name == "steps") else {
+            self.error(
+                "E_SEQUENCE_STEPS",
+                "`time::Sequence` requires a `steps` field",
+                span,
+            );
+            return;
+        };
+        let Expr::List { values, .. } = &steps.value else {
+            self.error(
+                "E_SEQUENCE_STEPS",
+                "`time::Sequence.steps` must be a list",
+                steps.span,
+            );
+            return;
+        };
+        for step in values {
+            let Expr::Construct { path, fields, span } = step else {
+                self.error(
+                    "E_SEQUENCE_STEP",
+                    "each sequence step must be a `time::Step` constructor",
+                    step.span(),
+                );
+                continue;
+            };
+            let path = path.join("::");
+            if path != "time::Step" && path != "time.Step" {
+                self.error(
+                    "E_SEQUENCE_STEP",
+                    "each sequence step must be a `time::Step` constructor",
+                    *span,
+                );
+                continue;
+            }
+            let Some(at) = fields.iter().find(|field| field.name == "at") else {
+                self.error("E_SEQUENCE_STEP", "`time::Step` requires `at`", *span);
+                continue;
+            };
+            let Some(at) = self.duration_argument(&at.value, at.span) else {
+                continue;
+            };
+            let Some(action) = fields.iter().find(|field| field.name == "action") else {
+                self.error("E_SEQUENCE_STEP", "`time::Step` requires `action`", *span);
+                continue;
+            };
+            let Expr::Action { statements, .. } = &action.value else {
+                self.error(
+                    "E_SEQUENCE_ACTION",
+                    "`time::Step.action` must be an `action { ... }` value",
+                    action.span,
+                );
+                continue;
+            };
+            for statement in statements {
+                self.lower_action_expr(sequence, at, &statement.expr, statement.span);
+            }
+        }
+    }
+
     fn lower_binding(&mut self, binding: &Binding) {
         if self.symbols.contains_key(&binding.name)
             || self
@@ -487,6 +744,7 @@ impl<'r> Lowerer<'r> {
                             op: BinaryOp::Pipe,
                             ..
                         }
+                        | Expr::Construct { .. }
                 ) {
                     self.error(
                         "E_BINDING_EXPRESSION",
@@ -783,6 +1041,23 @@ impl<'r> Lowerer<'r> {
                 self.next_generated += 1;
                 self.lower_pipeline_rhs(right, left, &id, None, *span)
             }
+            Expr::Construct { .. } => self.lower_construct(expr, None),
+            Expr::List { span, .. } => {
+                self.error(
+                    "E_UNSUPPORTED_LIST",
+                    "list literals are only supported by constructors in v1",
+                    *span,
+                );
+                None
+            }
+            Expr::Action { span, .. } => {
+                self.error(
+                    "E_UNSUPPORTED_ACTION",
+                    "action values are only supported inside sequence constructors in v1",
+                    *span,
+                );
+                None
+            }
             Expr::Literal { span, .. } => {
                 self.error(
                     "E_UNSUPPORTED_CONSTANT",
@@ -811,6 +1086,7 @@ impl<'r> Lowerer<'r> {
     ) -> Option<Symbol> {
         match expr {
             Expr::Call { .. } => self.lower_call_expr(expr, instance_id, placement, allow_effect),
+            Expr::Construct { .. } => self.lower_construct(expr, Some(instance_id)),
             Expr::Binary {
                 op: BinaryOp::Pipe,
                 left,
@@ -1318,6 +1594,66 @@ impl<'r> Lowerer<'r> {
         }
     }
 
+    fn lower_module(&mut self, module: &ModuleDecl) {
+        if !self.module_names.insert(module.name.clone()) {
+            self.error(
+                "E_DUPLICATE_MODULE",
+                format!("module `{}` is declared twice", module.name),
+                module.span,
+            );
+            return;
+        }
+        let mut parameters = Vec::new();
+        let mut parameter_names = BTreeSet::new();
+        for parameter in &module.params {
+            if !parameter_names.insert(parameter.name.clone()) {
+                self.error(
+                    "E_DUPLICATE_MODULE_PARAMETER",
+                    format!(
+                        "module `{}` parameter `{}` is declared twice",
+                        module.name, parameter.name
+                    ),
+                    parameter.span,
+                );
+            } else {
+                parameters.push(parameter.name.clone());
+            }
+        }
+        let mut inputs = Vec::new();
+        let mut outputs = Vec::new();
+        let mut port_names = BTreeSet::new();
+        for member in &module.members {
+            if let ModuleMember::Port {
+                direction,
+                name,
+                span,
+                ..
+            } = member
+            {
+                if !port_names.insert(name.clone()) {
+                    self.error(
+                        "E_DUPLICATE_PORT",
+                        format!("module `{}` port `{name}` is declared twice", module.name),
+                        *span,
+                    );
+                    continue;
+                }
+                match direction {
+                    ModulePortDirection::Input => inputs.push(name.clone()),
+                    ModulePortDirection::Output => outputs.push(name.clone()),
+                }
+            }
+        }
+        self.modules.push(CompiledModule {
+            name: module.name.clone(),
+            parameters,
+            inputs,
+            outputs,
+        });
+        self.module_decls
+            .insert(module.name.clone(), module.clone());
+    }
+
     fn lower_asset(&mut self, asset: &AssetDecl) {
         let TypeExpr::Path { path, .. } = &asset.ty;
         let kind = path.join("::");
@@ -1370,6 +1706,28 @@ impl<'r> Lowerer<'r> {
     fn warning(&mut self, code: &'static str, message: impl Into<String>, span: Span) {
         self.diagnostics
             .push(CompileDiagnostic::warning(code, message, Some(span)));
+    }
+}
+
+fn item_span(item: &Item) -> Span {
+    match item {
+        Item::Import(value) => value.span,
+        Item::Asset(value) => value.span,
+        Item::Clock(value) => value.span,
+        Item::Node(value) => value.span,
+        Item::Binding(value) => value.span,
+        Item::Connection(value) => value.span,
+        Item::Sequence(value) => value.span,
+        Item::Module(value) => value.span,
+        Item::Unsupported(value) => value.span,
+        Item::Deploy(statements) => statements
+            .first()
+            .map(|statement| match statement {
+                DeployStmt::Place { span, .. }
+                | DeployStmt::Edge { span, .. }
+                | DeployStmt::Unsupported { span, .. } => *span,
+            })
+            .unwrap_or(Span::new(0, 0)),
     }
 }
 

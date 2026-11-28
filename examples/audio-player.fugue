@@ -18,8 +18,10 @@ node foh;
 @foh music.gain <- level;
 @foh music.play <- playing;
 
-sequence playback {
-    at 0s { playing.emit(true); }
-    at 2s { level.emit(0.2); }
-    at 3s { playing.emit(false); }
-}
+let playback = time::Sequence {
+    steps: [
+        time::Step { at: 0s; action: action { playing.emit(true); }; },
+        time::Step { at: 2s; action: action { level.emit(0.2); }; },
+        time::Step { at: 3s; action: action { playing.emit(false); }; },
+    ];
+};

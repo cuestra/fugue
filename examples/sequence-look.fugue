@@ -1,11 +1,8 @@
-// A virtual-time sequence lasting 11 seconds.
+// An 11-second virtual-time sequence using the stdlib time constructor API.
 //
-// The sequence schedules host input writes. `fugue run` auto-advances to the
-// final cue, so this executes entirely in the local executor without sleeping
-// or touching audio/lighting hardware. The sACN effects are printed.
-//
-// The asset/player/media path is not lowered by the v1 text frontend yet; this
-// is the control-graph sequence profile.
+// `fugue run` auto-advances to the final step, so this executes entirely in
+// the local executor without sleeping or touching audio/lighting hardware.
+// Use `--virtual` for instant deterministic execution.
 
 node audio;
 node control;
@@ -15,12 +12,14 @@ node lighting;
 @control let level = demo.clamp(rms);
 @lighting let fixture = demo.sacn(level);
 
-sequence look {
-    at 0s  { rms.emit(0.05); }
-    at 2s  { rms.emit(0.30); }
-    at 6s  { rms.emit(0.70); }
-    at 11s { rms.emit(0.15); }
-}
+let look = time::Sequence {
+    steps: [
+        time::Step { at: 0s;  action: action { rms.emit(0.05); }; },
+        time::Step { at: 2s;  action: action { rms.emit(0.30); }; },
+        time::Step { at: 6s;  action: action { rms.emit(0.70); }; },
+        time::Step { at: 11s; action: action { rms.emit(0.15); }; },
+    ];
+};
 
 deploy {
     edge level.x <- rms {

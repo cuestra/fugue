@@ -12,7 +12,8 @@ pub mod parser;
 pub mod source;
 
 pub use compiler::{
-    CompileDiagnostic, CompileOutput, CompiledAsset, ScheduledInput, compile, compile_file,
+    CompileDiagnostic, CompileOutput, CompiledAsset, CompiledModule, ScheduledInput, compile,
+    compile_file,
 };
 pub use lexer::{Token, TokenKind, lex};
 pub use parser::{ParseError, ParseOutput, parse, parse_with_recovery};

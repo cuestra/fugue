@@ -1,9 +1,10 @@
 //! Recursive-descent parser for the core source grammar.
 
 use crate::ast::{
-    Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl, Connection, DeployStmt, Expr,
-    ImportDecl, Item, Literal, NodeDecl, Program, SequenceAction, SequenceClause, SequenceDecl,
-    TypeExpr, UnaryOp, UnsupportedDecl,
+    ActionStmt, Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl, Connection,
+    ConstructField, DeployStmt, Expr, ImportDecl, Item, Literal, ModuleDecl, ModuleMember,
+    ModuleParam, ModulePortDirection, NodeDecl, Program, SequenceAction, SequenceClause,
+    SequenceDecl, TypeExpr, UnaryOp, UnsupportedDecl,
 };
 use crate::lexer::{Token, TokenKind, lex};
 use crate::source::Span;
@@ -132,6 +133,8 @@ impl Parser {
             }))
         } else if self.eat_ident("sequence") {
             Ok(Item::Sequence(self.parse_sequence()?))
+        } else if self.eat_ident("module") {
+            Ok(Item::Module(self.parse_module()?))
         } else if self.eat_ident("scene") {
             let keyword = match &self.previous().kind {
                 TokenKind::Ident(value) => value.clone(),
@@ -173,6 +176,80 @@ impl Parser {
             }
             self.position += 1;
         }
+    }
+
+    fn parse_module(&mut self) -> Result<ModuleDecl, ParseError> {
+        let start = self.previous_span();
+        let name = self.expect_ident()?;
+        let mut params = Vec::new();
+        if self.eat_punct(TokenKind::LParen) && !self.eat_punct(TokenKind::RParen) {
+            loop {
+                let param_start = self.peek().span;
+                let param_name = self.expect_ident()?;
+                self.expect_punct(TokenKind::Colon)?;
+                let ty = self.parse_type()?;
+                params.push(ModuleParam {
+                    name: param_name,
+                    ty,
+                    span: param_start.join(self.previous_span()),
+                });
+                if self.eat_punct(TokenKind::Comma) {
+                    continue;
+                }
+                self.expect_punct(TokenKind::RParen)?;
+                break;
+            }
+        }
+        self.expect_punct(TokenKind::LBrace)?;
+        let mut members = Vec::new();
+        while !self.eat_punct(TokenKind::RBrace) {
+            if self.at_eof() {
+                return Err(self.error_here("unterminated module block"));
+            }
+            let member_start = self.peek().span;
+            let direction = if self.eat_ident("input") {
+                Some(ModulePortDirection::Input)
+            } else if self.eat_ident("output") {
+                Some(ModulePortDirection::Output)
+            } else {
+                None
+            };
+            if let Some(direction) = direction {
+                let port_name = self.expect_ident()?;
+                self.expect_punct(TokenKind::Colon)?;
+                let ty = self.parse_type()?;
+                let end = self.expect_semicolon()?;
+                members.push(ModuleMember::Port {
+                    direction,
+                    name: port_name,
+                    ty,
+                    span: member_start.join(end),
+                });
+                continue;
+            }
+            if self.eat_ident("state") {
+                let state_name = self.expect_ident()?;
+                self.expect_punct(TokenKind::Colon)?;
+                let ty = self.parse_type()?;
+                self.expect_punct(TokenKind::Eq)?;
+                let expr = self.parse_expr()?;
+                let end = self.expect_semicolon()?;
+                members.push(ModuleMember::State {
+                    name: state_name,
+                    ty,
+                    expr,
+                    span: member_start.join(end),
+                });
+                continue;
+            }
+            members.push(ModuleMember::Item(self.parse_item()?));
+        }
+        Ok(ModuleDecl {
+            name,
+            params,
+            members,
+            span: start.join(self.previous_span()),
+        })
     }
 
     fn parse_import(&mut self) -> Result<ImportDecl, ParseError> {
@@ -622,13 +699,90 @@ impl Parser {
                     span,
                 })
             }
+            TokenKind::Ident(name)
+                if name == "action"
+                    && matches!(
+                        self.tokens.get(self.position + 1).map(|token| &token.kind),
+                        Some(TokenKind::LBrace)
+                    ) =>
+            {
+                self.position += 1;
+                self.expect_punct(TokenKind::LBrace)?;
+                let mut statements = Vec::new();
+                while !self.eat_punct(TokenKind::RBrace) {
+                    if self.at_eof() {
+                        return Err(self.error_here("unterminated action block"));
+                    }
+                    let stmt_start = self.peek().span;
+                    let expr = self.parse_expr()?;
+                    let end = self.expect_semicolon()?;
+                    statements.push(ActionStmt {
+                        expr,
+                        span: stmt_start.join(end),
+                    });
+                }
+                Ok(Expr::Action {
+                    statements,
+                    span: start.join(self.previous_span()),
+                })
+            }
             TokenKind::Ident(_) => {
                 let mut segments = vec![self.expect_ident()?];
                 while self.eat_punct(TokenKind::Dot) || self.eat_punct(TokenKind::ColonColon) {
                     segments.push(self.expect_ident()?);
                 }
-                let span = start.join(self.previous_span());
-                Ok(Expr::Path { segments, span })
+                let construct_angle = segments.len() > 1
+                    || segments
+                        .first()
+                        .and_then(|segment| segment.chars().next())
+                        .is_some_and(|character| character.is_ascii_uppercase());
+                if construct_angle && self.eat_punct(TokenKind::LBrace) {
+                    let mut fields = Vec::new();
+                    while !self.eat_punct(TokenKind::RBrace) {
+                        if self.at_eof() {
+                            return Err(self.error_here("unterminated constructor"));
+                        }
+                        let field_start = self.peek().span;
+                        let name = self.expect_ident()?;
+                        self.expect_punct(TokenKind::Colon)?;
+                        let value = self.parse_expr()?;
+                        let end = self.expect_semicolon()?;
+                        fields.push(ConstructField {
+                            name,
+                            value,
+                            span: field_start.join(end),
+                        });
+                    }
+                    Ok(Expr::Construct {
+                        path: segments,
+                        fields,
+                        span: start.join(self.previous_span()),
+                    })
+                } else {
+                    let span = start.join(self.previous_span());
+                    Ok(Expr::Path { segments, span })
+                }
+            }
+            TokenKind::LBracket => {
+                self.position += 1;
+                let mut values = Vec::new();
+                if !self.eat_punct(TokenKind::RBracket) {
+                    loop {
+                        values.push(self.parse_expr()?);
+                        if self.eat_punct(TokenKind::Comma) {
+                            if self.eat_punct(TokenKind::RBracket) {
+                                break;
+                            }
+                            continue;
+                        }
+                        self.expect_punct(TokenKind::RBracket)?;
+                        break;
+                    }
+                }
+                Ok(Expr::List {
+                    values,
+                    span: start.join(self.previous_span()),
+                })
             }
             TokenKind::LParen => {
                 self.position += 1;

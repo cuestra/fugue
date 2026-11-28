@@ -48,7 +48,8 @@ timing profile and measured behavior. Milestone 6 adds `fugue-compiler` and
 `fugue-cli`: a hand-written span-preserving lexer/parser, resolver and v1
 lowering to the canonical IR, stable diagnostics with rendered source locations,
 `fugue check`, `inspect`, `build` and local `run`, graph-driven single-player
-audio, and textual/Rust graph-equivalence tests.
+audio, and a first library-first core slice with modules, constructors,
+actions and `time::Sequence`.
 `docs/CLI.md` records the implemented source subset, CLI behavior and every
 deferral.
 
@@ -76,6 +77,7 @@ docs/MILESTONE_5.md    clocks, lifecycle, timing and coordinated-playback plan/s
 docs/MILESTONE_6.md    text frontend, CLI, diagnostics and frontend-equivalence plan/status
 docs/CLI.md            implemented text subset, CLI commands, diagnostics and deferrals
 docs/AUDIO_GRAPH.md    implemented A.1–A.6 graph-driven asset, player and CPAL audio profile
+docs/CORE.md           implemented module, constructor, action and stdlib-time slice
 docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 ```
@@ -93,7 +95,7 @@ code at all; operators are resolved by `(kind, version)` at deployment.
 ## Try it
 
 ```sh
-cargo test          # 188 integration tests and 2 doctests: conformance, validation,
+cargo test          # 192 integration tests and 2 doctests: conformance, validation,
                     # semantics, effects, replay, placement, resumable tags, wire,
                     # distributed control, latest edges, failure injection, QUIC,
                     # scenario replay, audio contracts, assets, decoding, DSP,

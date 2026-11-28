@@ -1,12 +1,14 @@
 # Milestone 6 — Text frontend, CLI and diagnostics
 
 **Status:** implemented 6.1–6.6, with post-closeout local `fugue run`,
-sequence-scheduling, sACN/OSC effect sinks, direct CPAL audio output and a
-graph-driven single-player audio extension. **Target:**
+sequence-scheduling, sACN/OSC effect sinks, direct CPAL audio output, a
+graph-driven single-player audio extension, and a first core module/constructor/
+action/stdlib-time slice. **Target:**
 DESIGN.md §18.6 — "Text parser, CLI and diagnostics. Verify textual and Rust
 frontends produce equivalent IR."
 The implemented source subset, CLI commands and deferrals are in `docs/CLI.md`.
 The implemented graph-driven audio A.1–A.6 profile is in `docs/AUDIO_GRAPH.md`.
+The core module/constructor/action/time subset is in `docs/CORE.md`.
 **Decisions taken:** a hand-written span-preserving lexer and recursive-descent
 parser in a new `fugue-compiler` crate; a separate resolver/elaborator that lowers
 a documented v1 subset into the existing canonical IR; a new `fugue-cli` crate
@@ -194,8 +196,11 @@ The first lowering target is the control graph that the current IR can express:
 | connections / `deploy { place; edge }` | lowered |
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; other kinds unsupported |
 | `audio.player(asset: NAME)` | lowered as one effect-driven player with gain/play inputs |
-| `sequence` with `<input>.emit(literal)` | lowered to scheduled host input writes |
-| other sequence actions, `handler` | parsed; lowering deferred |
+| `module` | parsed/validated; zero-parameter connection-only modules expand through constructors |
+| `time::Sequence` / `time::Step` | lowered to scheduled host input writes |
+| `action { <input>.emit(literal); }` | lowered to scheduled host input writes |
+| old `sequence` with `<input>.emit(literal)` | compatibility form, lowered to scheduled host input writes |
+| other constructors/action targets, module parameters/body declarations, `handler` | parsed; lowering deferred |
 | `deploy { bind; observe; }` | parsed; spatial lowering deferred |
 | `scene` / spatial objects | parsed; lowering deferred |
 | units other than time | parsed; `E_UNSUPPORTED_UNIT` |
@@ -335,7 +340,7 @@ stable.
 * `crates/fugue-cli/tests/cli.rs` covers check, inspect, build, local run,
   real-time pacing, inputs, virtual-time advance, an 11-second sequence, sACN
   and OSC loopback sinks, JSON summaries, spans, warning policy and exit codes.
-* The closeout run is 188 integration tests and 2 doctests, with
+* The closeout run is 192 integration tests and 2 doctests, with
   `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
   clean.
 
@@ -348,7 +353,7 @@ stable.
   actions beyond deterministic input writes remain deferred.
 * Scene/spatial declarations, bind/observe and GDTF/MVR (milestone 7).
 * `fugue deploy`, full audio stream/DSP graphs, canonical Graph assets (A.7),
-  and a live REPL/editor.
+  parameterized/full module expansion and a live REPL/editor.
 * Canonical artifact serialization; `fugue build --json` emits a deterministic
   summary (`name`, revision, counts), not a canonical graph artifact.
 * Complete error recovery for every malformed grammar production and recovery
