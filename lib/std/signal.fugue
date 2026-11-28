@@ -1,0 +1,15 @@
+// Fundamental signal constructors in the std package.
+//
+// Load with: --package std=lib/std
+
+module Constant(value: F64) {
+    signal source: Signal<F64> = value;
+    output result: Signal<F64>;
+    result <- source;
+}
+
+module Identity {
+    input value: Signal<F64>;
+    output result: Signal<F64>;
+    result <- value;
+}

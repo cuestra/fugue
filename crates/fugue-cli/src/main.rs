@@ -178,7 +178,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         let (name, path) = spec
             .split_once('=')
             .expect("package syntax was checked before reading");
-        let package_source = read_source(path)?;
+        let package_source = read_package_source(path)?;
         packages
             .register_source_package(name, &package_source)
             .map_err(|error| format!("package `{name}`: {error}"))?;
@@ -246,6 +246,42 @@ fn builtin_registry(name: Option<&str>) -> Registry {
         None | Some("demo") => fugue_demo::fixture::registry(),
         Some(other) => panic!("validated registry `{other}` is not implemented"),
     }
+}
+
+fn read_package_source(path: &str) -> Result<String, String> {
+    let path = Path::new(path);
+    if !path.is_dir() {
+        return read_source(path.to_str().unwrap_or(path.to_string_lossy().as_ref()));
+    }
+    let mut files = std::fs::read_dir(path)
+        .map_err(|error| {
+            format!(
+                "cannot read package directory `{}`: {error}",
+                path.display()
+            )
+        })?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "fugue")
+        })
+        .collect::<Vec<_>>();
+    files.sort();
+    if files.is_empty() {
+        return Err(format!(
+            "package directory `{}` contains no `.fugue` files",
+            path.display()
+        ));
+    }
+    let mut source = String::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file)
+            .map_err(|error| format!("cannot read `{}`: {error}", file.display()))?;
+        source.push_str(&text);
+        source.push('\n');
+    }
+    Ok(source)
 }
 
 fn read_source(path: &str) -> Result<String, String> {
@@ -1134,7 +1170,7 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE] [--deny-warnings] [--registry demo]\n  fugue inspect FILE [--package NAME=FILE] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package (NAME=FILE) before compiling.",
+        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--deny-warnings] [--registry demo]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package (NAME=FILE) before compiling.",
         env!("CARGO_PKG_VERSION")
     );
 }

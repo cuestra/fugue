@@ -29,20 +29,21 @@ diagnostic is rendered.
 ## 2. Commands
 
 ```text
-fugue check FILE [--package NAME=FILE] [--deny-warnings] [--registry demo]
-fugue inspect FILE [--package NAME=FILE] [--registry demo]
-fugue build FILE [--json] [--package NAME=FILE] [--registry demo]
+fugue check FILE [--package NAME=FILE|DIR] [--deny-warnings] [--registry demo]
+fugue inspect FILE [--package NAME=FILE|DIR] [--registry demo]
+fugue build FILE [--json] [--package NAME=FILE|DIR] [--registry demo]
 fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] \
              [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] \
-             [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE] \
+             [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] \
              [--json] [--registry demo]
 fugue --version
 fugue help
 ```
 
 `FILE` may be `-` to read stdin. `--registry demo` selects the built-in demo
-registry; it is also the default. `--package NAME=FILE` loads a Fugue source
-package before compiling; imported modules are available as `package::Module`
+registry; it is also the default. `--package NAME=FILE|DIR` loads a Fugue source
+package before compiling; a directory package is the concatenation of its sorted
+`.fugue` files, and imported modules are available as `package::Module`
 constructors.
 
 ### `check`
@@ -212,7 +213,7 @@ faithfully.
 | `event` | parsed; `E_UNSUPPORTED_EVENT` |
 | `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; state/placement propagation deferred |
 | `time::Sequence { steps: [...] }` | package-registered standard-library constructor; lowers `time::Step` offsets and actions to scheduled host input writes |
-| `--package NAME=FILE` | source package modules are available after `import NAME` |
+| `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directories load sorted `.fugue` files |
 | `action { <input>.emit(literal); }` | captured as a finite action plan; v1 lowers input writes |
 | `list` literals | parsed; currently consumed by `time::Sequence` |
 | other constructor/action targets, module `state`, `on`, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |

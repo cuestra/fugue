@@ -151,6 +151,16 @@ fn check_loads_source_package_modules() {
 }
 
 #[test]
+fn stdlib_package_example_checks() {
+    let path = example_path("stdlib.fugue");
+    let stdlib = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/std");
+    let package = format!("std={}", stdlib.to_str().unwrap());
+    let (code, stdout, stderr) = run(&["check", &path, "--package", &package], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+}
+
+#[test]
 fn run_reports_initial_outputs_and_effects() {
     let basic = example_path("basic-level.fugue");
     let (code, stdout, stderr) = run(&["run", &basic], None);

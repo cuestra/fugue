@@ -11,6 +11,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `sequence-look.fugue` | An 11-second `time::Sequence` of scheduled input writes driving the audio/lighting graph. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
+| `stdlib.fugue` | Uses `std::Constant` and `std::Identity` from the `lib/std` source package. |
 
 Run them from the repository root:
 

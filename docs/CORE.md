@@ -62,7 +62,8 @@ registers:
 Unknown constructors diagnose with `E_UNKNOWN_CONSTRUCTOR`. Source packages can
 be registered with `PackageRegistry::register_source_package`; imported package
 modules become available as `package::Module` constructors. The CLI exposes this
-as `--package NAME=FILE`.
+as `--package NAME=FILE` and supports directory packages such as `--package
+std=lib/std`.
 
 ### Actions
 

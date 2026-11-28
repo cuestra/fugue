@@ -1,0 +1,12 @@
+// Start of the source standard library example.
+//
+// Run/check with:
+//   fugue check examples/stdlib.fugue --package std=lib/std
+
+import std;
+
+node foh;
+
+@foh let constant = std::Constant { value: 0.5; };
+@foh let identity = std::Identity { value: constant.result; };
+@foh let output = demo.clamp(identity.result);
