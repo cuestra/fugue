@@ -50,6 +50,9 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut index = 0usize;
     while index < args.len() {
         match args[index].as_str() {
+            // `--stdio` is the conventional LSP transport flag. This server
+            // always uses stdio, so accept it as a no-op for editor clients.
+            "--stdio" => {}
             "--help" | "-h" => {
                 print_help();
                 return Ok(ExitCode::SUCCESS);
