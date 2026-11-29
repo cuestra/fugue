@@ -21,30 +21,18 @@ let look = time::Sequence {
     start: start;
     stop: stop;
     steps: [
-        time::Step {
-            at: 0s;
-            action: action {
-                rms.emit(0.05);
-            };
-        },
-        time::Step {
-            at: 2s;
-            action: action {
-                rms.emit(0.30);
-            };
-        },
-        time::Step {
-            at: 6s;
-            action: action {
-                rms.emit(0.70);
-            };
-        },
-        time::Step {
-            at: 11s;
-            action: action {
-                rms.emit(0.15);
-            };
-        },
+        time::Step(0s, => {
+            rms.emit(0.05);
+        }),
+        time::Step(2s, => {
+            rms.emit(0.30);
+        }),
+        time::Step(6s, => {
+            rms.emit(0.70);
+        }),
+        time::Step(11s, => {
+            rms.emit(0.15);
+        }),
     ];
 };
 

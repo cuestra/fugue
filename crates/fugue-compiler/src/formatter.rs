@@ -250,6 +250,7 @@ impl<'a> Formatter<'a> {
             TokenKind::At => self.writer.write(text),
             TokenKind::Eq
             | TokenKind::Arrow
+            | TokenKind::FatArrow
             | TokenKind::Pipe
             | TokenKind::Plus
             | TokenKind::Slash
@@ -316,6 +317,7 @@ fn unary_context(previous: Option<&Token>) -> bool {
             token.kind,
             TokenKind::Eq
                 | TokenKind::Arrow
+                | TokenKind::FatArrow
                 | TokenKind::Pipe
                 | TokenKind::Plus
                 | TokenKind::Minus
@@ -375,6 +377,7 @@ fn needs_space_before_open(previous: Option<&Token>) -> bool {
             token.kind,
             TokenKind::Eq
                 | TokenKind::Arrow
+                | TokenKind::FatArrow
                 | TokenKind::Pipe
                 | TokenKind::Plus
                 | TokenKind::Minus

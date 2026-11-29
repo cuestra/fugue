@@ -1398,15 +1398,68 @@ impl<'r> Lowerer<'r> {
             );
             return None;
         };
-        let Expr::Construct { path, fields, span } = expr else {
-            self.error(
-                "E_ELAB_TYPE",
-                format!("expected a `{}` record constructor", record.name),
-                span,
-            );
-            return None;
+        let (path, fields, span) = match expr {
+            Expr::Construct { path, fields, span } => (path.join("::"), fields.clone(), *span),
+            Expr::Call { callee, args, span } => {
+                let Expr::Path { segments, .. } = callee.as_ref() else {
+                    self.error(
+                        "E_ELAB_TYPE",
+                        format!("expected a `{}` record constructor", record.name),
+                        *span,
+                    );
+                    return None;
+                };
+                let mut fields = Vec::new();
+                let mut positional = 0usize;
+                let mut saw_named = false;
+                for arg in args {
+                    if let Some(name) = &arg.name {
+                        saw_named = true;
+                        fields.push(ConstructField {
+                            name: name.clone(),
+                            value: arg.value.clone(),
+                            span: arg.span,
+                        });
+                    } else {
+                        if saw_named {
+                            self.error(
+                                "E_ARGUMENT_ORDER",
+                                "positional arguments must precede named arguments",
+                                arg.span,
+                            );
+                            continue;
+                        }
+                        let Some(field) = record.fields.get(positional) else {
+                            self.error(
+                                "E_TOO_MANY_ARGUMENTS",
+                                format!(
+                                    "record `{}` has no positional field {positional}",
+                                    record.name
+                                ),
+                                arg.span,
+                            );
+                            continue;
+                        };
+                        positional += 1;
+                        fields.push(ConstructField {
+                            name: field.name.clone(),
+                            value: arg.value.clone(),
+                            span: arg.span,
+                        });
+                    }
+                }
+                (segments.join("::"), fields, *span)
+            }
+            _ => {
+                self.error(
+                    "E_ELAB_TYPE",
+                    format!("expected a `{}` record constructor", record.name),
+                    expr.span(),
+                );
+                return None;
+            }
         };
-        let path = self.apply_use_path(&path.join("::"));
+        let path = self.apply_use_path(&path);
         let expected = record.name.rsplit("::").next().unwrap_or(&record.name);
         let found = path.rsplit("::").next().unwrap_or(&path);
         if found != expected {
@@ -1416,7 +1469,7 @@ impl<'r> Lowerer<'r> {
                     "expected a `{}` record constructor, found `{path}`",
                     record.name
                 ),
-                *span,
+                span,
             );
             return None;
         }
@@ -1450,7 +1503,7 @@ impl<'r> Lowerer<'r> {
                 self.error(
                     "E_ELAB_TYPE",
                     format!("record `{}` is missing field `{}`", record.name, field.name),
-                    *span,
+                    span,
                 );
             }
         }

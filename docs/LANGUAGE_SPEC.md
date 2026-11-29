@@ -54,7 +54,8 @@ expand     = "expand" [ "(" ident "," ident ")" | ident ] "in" expr "{" { declar
 parameter  = ident ":" type ;
 port       = ("input" | "output") ident ":" type [ "capability" string ] ";" ;
 state      = "state" ident ":" type "=" expr ";" ;
-expr       = tuple | literal | path | call | field | unary | binary | construct | list | "(" expr ")" ;
+expr       = tuple | literal | path | call | field | unary | binary | construct | action_expr | list | "(" expr ")" ;
+action_expr= "action" "{" { action } "}" | "=>" "{" { action } "}" ;
 call       = expr "(" [ argument { "," argument } ] ")" ;
 argument   = [ ident ":" ] expr ;
 field      = expr "." ident ;
@@ -107,8 +108,8 @@ let finale = time::Sequence {
     start: go;
     stop: end;
     steps: [
-        time::Step { at: 0s; action: action { music.play(); film.play(); }; },
-        time::Step { at: 2s; action: action { wash.fade(to: 1.0, over: 3s); }; },
+        time::Step(0s, => { music.play(); film.play(); }),
+        time::Step(2s, => { wash.fade(to: 1.0, over: 3s); }),
     ];
 };
 ```

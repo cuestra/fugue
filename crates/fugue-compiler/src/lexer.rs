@@ -24,6 +24,7 @@ pub enum TokenKind {
     Dot,
     ColonColon,
     Arrow,
+    FatArrow,
     Pipe,
     Eq,
     Plus,
@@ -163,6 +164,9 @@ pub fn lex(source: &str) -> Result<Vec<Token>, LexError> {
                 if bytes.get(index + 1) == Some(&b'=') {
                     index += 2;
                     TokenKind::EqEq
+                } else if bytes.get(index + 1) == Some(&b'>') {
+                    index += 2;
+                    TokenKind::FatArrow
                 } else {
                     index += 1;
                     TokenKind::Eq

@@ -817,6 +817,28 @@ impl Parser {
         Ok(expr)
     }
 
+    fn parse_action_block(&mut self, start: Span) -> Result<Expr, ParseError> {
+        self.expect_punct(TokenKind::LBrace)?;
+        let mut statements = Vec::new();
+        while !self.eat_punct(TokenKind::RBrace) {
+            if self.at_eof() {
+                return Err(self.error_here("unterminated action block"));
+            }
+            let stmt_start = self.peek().span;
+            self.eat_ident("do");
+            let expr = self.parse_expr()?;
+            let end = self.expect_semicolon()?;
+            statements.push(ActionStmt {
+                expr,
+                span: stmt_start.join(end),
+            });
+        }
+        Ok(Expr::Action {
+            statements,
+            span: start.join(self.previous_span()),
+        })
+    }
+
     fn parse_primary(&mut self) -> Result<Expr, ParseError> {
         let start = self.peek().span;
         match &self.peek().kind {
@@ -856,25 +878,16 @@ impl Parser {
                     ) =>
             {
                 self.position += 1;
-                self.expect_punct(TokenKind::LBrace)?;
-                let mut statements = Vec::new();
-                while !self.eat_punct(TokenKind::RBrace) {
-                    if self.at_eof() {
-                        return Err(self.error_here("unterminated action block"));
-                    }
-                    let stmt_start = self.peek().span;
-                    self.eat_ident("do");
-                    let expr = self.parse_expr()?;
-                    let end = self.expect_semicolon()?;
-                    statements.push(ActionStmt {
-                        expr,
-                        span: stmt_start.join(end),
-                    });
-                }
-                Ok(Expr::Action {
-                    statements,
-                    span: start.join(self.previous_span()),
-                })
+                self.parse_action_block(start)
+            }
+            TokenKind::FatArrow
+                if matches!(
+                    self.tokens.get(self.position + 1).map(|token| &token.kind),
+                    Some(TokenKind::LBrace)
+                ) =>
+            {
+                self.position += 1;
+                self.parse_action_block(start)
             }
             TokenKind::Ident(_) => {
                 let mut segments = vec![self.expect_ident()?];

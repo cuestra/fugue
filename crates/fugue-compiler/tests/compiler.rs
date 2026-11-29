@@ -889,3 +889,50 @@ let out = test.mul2(guard.result);
     let operator = graph.operator(&input.operator).unwrap();
     assert_eq!(operator.capabilities, vec!["lighting.control"]);
 }
+
+#[test]
+fn positional_step_constructor_and_fat_arrow_actions_lower() {
+    let source = r#"
+import time;
+signal rms: Signal<F64> = 0.0;
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(3s);
+
+let look = time::Sequence {
+    start: start;
+    stop: stop;
+    steps: [
+        time::Step(0s, => {
+            rms.emit(0.25);
+        }),
+        time::Step(at: 2s, action: => {
+            rms.emit(0.75);
+        }),
+    ];
+};
+"#;
+    let output = compile_with_packages("sequence", source, &registry(), &time_packages());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    assert_eq!(output.schedules.len(), 2);
+    let graph = output.graph.as_ref().unwrap();
+    let schedule = graph
+        .handlers
+        .iter()
+        .flat_map(|handler| &handler.actions)
+        .find_map(|action| match &action.target {
+            fugue_ir::HandlerActionTarget::Schedule { delay, actions, .. }
+                if *delay == fugue_ir::Duration::from_secs(2) =>
+            {
+                Some(actions)
+            }
+            _ => None,
+        })
+        .expect("scheduled second step");
+    assert_eq!(
+        schedule[0].arguments,
+        vec![(
+            "value".to_owned(),
+            fugue_ir::HandlerActionValue::Constant(fugue_ir::Value::F64(0.75))
+        )]
+    );
+}

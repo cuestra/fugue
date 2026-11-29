@@ -31,8 +31,9 @@ use std::{Constant, Identity as Id};
 user-facing finite-sequence constructor; it uses elaboration-time `expand` to
 unroll steps into per-step `start` handlers and schedules each action relative
 to the start event. Starting again cancels the previous invocation, and the
-`stop` event cancels pending actions for that instance. `time::Step` is a source
-record in `lib/fugue/std/time/sequence.fugue`.
+`stop` event cancels pending actions for that instance. `time::Step` is the
+source record in `lib/fugue/std/time/sequence.fugue`; it can be constructed
+positionally and `=> { ... }` is shorthand for an action block.
 
 Use it after importing the package:
 
