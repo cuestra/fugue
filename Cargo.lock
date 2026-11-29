@@ -411,6 +411,7 @@ dependencies = [
  "fugue-media",
  "fugue-runtime",
  "fugue-sdk",
+ "fugue-spatial",
  "semver",
  "serde_json",
  "tokio",
@@ -431,6 +432,7 @@ version = "0.1.0"
 dependencies = [
  "fugue-ir",
  "fugue-sdk",
+ "fugue-spatial",
 ]
 
 [[package]]
@@ -496,6 +498,14 @@ name = "fugue-sdk"
 version = "0.1.0"
 dependencies = [
  "fugue-ir",
+]
+
+[[package]]
+name = "fugue-spatial"
+version = "0.1.0"
+dependencies = [
+ "fugue-ir",
+ "fugue-sdk",
 ]
 
 [[package]]

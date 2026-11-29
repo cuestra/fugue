@@ -13,6 +13,7 @@ use fugue_sdk::{
 
 fn registry() -> Registry {
     let mut registry = Registry::new();
+    fugue_spatial::register_math_operators(&mut registry).unwrap();
     registry
         .register_fn1::<f64, f64, _>("test.mul2", "0.1.0", |value| value * 2.0)
         .unwrap();
@@ -157,6 +158,41 @@ fn audio_asset_declarations_lower_to_compiler_assets() {
     assert!(
         errors("asset x: Audio = \"a.wav\";\nasset x: Audio = \"b.wav\";\n")
             .contains(&"E_DUPLICATE_ASSET")
+    );
+}
+
+#[test]
+fn scalar_arithmetic_expressions_are_lowered_to_pure_operators() {
+    let source = r#"
+signal base: Signal<F64> = 2.0;
+signal result: Signal<F64> = (base * 3.0) + 1.0;
+"#;
+    let output = compile("math", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    let kinds = graph
+        .operators
+        .iter()
+        .map(|operator| operator.kind.as_str())
+        .collect::<Vec<_>>();
+    assert!(kinds.contains(&"math.mul"), "{kinds:?}");
+    assert!(kinds.contains(&"math.add"), "{kinds:?}");
+    assert!(kinds.contains(&"fugue.core.constant"), "{kinds:?}");
+}
+
+#[test]
+fn constant_arithmetic_folds_before_lowering() {
+    let output = compile(
+        "math",
+        "signal result: Signal<F64> = (2.0 + 3.0) * 4.0;\n",
+        &registry(),
+    );
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert_eq!(graph.operators.len(), 1);
+    assert_eq!(
+        graph.operators[0].params.get("initial"),
+        Some(&fugue_ir::ParamValue::F64(20.0))
     );
 }
 

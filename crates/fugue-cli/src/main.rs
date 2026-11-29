@@ -308,7 +308,12 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
 
 fn builtin_registry(name: Option<&str>) -> Registry {
     match name {
-        None | Some("demo") => fugue_demo::fixture::registry(),
+        None | Some("demo") => {
+            let mut registry = fugue_demo::fixture::registry();
+            fugue_spatial::register_math_operators(&mut registry)
+                .expect("spatial math operators register once");
+            registry
+        }
         Some(other) => panic!("validated registry `{other}` is not implemented"),
     }
 }

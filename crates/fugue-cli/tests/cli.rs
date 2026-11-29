@@ -345,6 +345,18 @@ fn package_dependency_version_mismatch_is_diagnosed() {
 }
 
 #[test]
+fn scalar_math_example_lowers_and_evaluates() {
+    let path = example_path("scalar-math.fugue");
+    let (code, stdout, stderr) = run(&["run", &path, "--virtual"], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("result.out = 7"), "{stdout}");
+    assert!(
+        stdout.contains("angle.out = 1.5707963267948966"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn registry_command_lists_operators_actions_and_json_metadata() {
     let (code, stdout, stderr) = run(&["registry"], None);
     assert_eq!(code, 0, "stderr: {stderr}");

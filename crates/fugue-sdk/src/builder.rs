@@ -33,6 +33,8 @@ use crate::wire::Wire;
 /// than looked up, because the deployment that drives it lives outside this
 /// process (an OSC listener, a test harness, a remote node's send operator).
 pub const SOURCE_KIND: &str = "fugue.core.source";
+/// Kind used for a compile-time scalar promoted into an expression.
+pub const CONSTANT_KIND: &str = "fugue.core.constant";
 /// Kind used for the built-in effect capture operator. The implementation
 /// lives in the runtime; the builder only describes the instance.
 pub const CAPTURE_KIND: &str = "fugue.core.capture";

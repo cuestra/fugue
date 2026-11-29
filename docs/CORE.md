@@ -243,6 +243,23 @@ Both handler and sequence effect actions are supported. Non-constant general
 action expressions remain deferred. `examples/effect-action.fugue` is the
 executable example.
 
+### Scalar expressions
+
+The compiler lowers scalar arithmetic expressions for `F64` (and constant
+`I64`) values:
+
+```fugue
+signal base: Signal<F64> = 2.0;
+signal result: Signal<F64> = (base * 3.0) + 1.0;
+signal angle: Signal<F64> = math.atan2(1.0, 0.0);
+```
+
+Binary `+`, `-`, `*`, `/` and unary `-` become pure `math` operators with stable
+generated ids. Constant subexpressions fold before lowering. The `math` package
+provides `sin`, `cos`, `atan2`, `sqrt`, `abs` and `clamp` primitives. Arithmetic
+on non-`F64` types is diagnosed rather than coerced; duration and general unit
+algebra remain deferred.
+
 ### Actions
 
 `action { ... }` captures a finite statement list. In this slice actions support

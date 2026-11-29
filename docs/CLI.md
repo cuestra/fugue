@@ -325,6 +325,8 @@ faithfully.
 | `clock ... = domain(period: 20ms)` | lowered as `ClockDecl`; `ms` and `s` supported; clock domain is a string in v1 |
 | `signal name: Signal<T> = literal` | lowered as the host-driven `fugue.core.source`, matching `GraphBuilder::declare_input` |
 | `signal ... = call` / `signal ... = pipeline` | lowered under the binding name; declared schema is checked |
+| `signal ... = a + b`, `a * b`, unary `-` | scalar `F64` arithmetic lowers to pure `math.*` operators; constant subexpressions fold |
+| `math.sin`, `math.cos`, `math.atan2`, `math.sqrt`, `math.abs`, `math.clamp` | native pure scalar primitives used by spatial formulas |
 | `let name = call` | lowered as an operator instance under the binding name; an effect operator with no output is allowed but exposes no signal handle |
 | `let name = pipeline` | lowered left-to-right; the terminal operator uses the binding name |
 | direct calls | positional and named arguments map to descriptor input ports |

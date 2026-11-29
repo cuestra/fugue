@@ -1,0 +1,8 @@
+// Scalar arithmetic expressions lower to pure math operators.
+//
+// Run with:
+//   fugue run examples/scalar-math.fugue --virtual
+
+signal base: Signal<F64> = 2.0;
+signal result: Signal<F64> = (base * 3.0) + 1.0;
+signal angle: Signal<F64> = math.atan2(1.0, 0.0);

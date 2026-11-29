@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use fugue_ir::ParamMap;
+use fugue_ir::{ParamMap, Value};
 use fugue_sdk::registry::Factory;
 use fugue_sdk::{
     ControlOperator, EffectBatch, EvalContext, InputSnapshot, OperatorError, OutputBatch,
@@ -23,6 +23,9 @@ pub const CAPTURE_KIND: &str = "fugue.core.capture";
 
 /// Kind of the host-driven input source instance.
 pub const SOURCE_KIND: &str = "fugue.core.source";
+
+/// Kind of the pure constant source used by expression lowering.
+pub const CONSTANT_KIND: &str = "fugue.core.constant";
 
 /// Kind of the periodic event source created by `time::every`.
 pub const CLOCK_EVENT_KIND: &str = fugue_sdk::builder::CLOCK_EVENT_KIND;
@@ -44,7 +47,34 @@ pub fn builtin(kind: &str) -> Option<Factory> {
                 Arc::new(|_params: &ParamMap| Ok(Box::new(ClockEvent) as Box<dyn ControlOperator>));
             Some(factory)
         }
+        CONSTANT_KIND => {
+            let factory: Factory = Arc::new(|params: &ParamMap| {
+                let value = params
+                    .get("initial")
+                    .and_then(fugue_ir::ParamValue::to_value)
+                    .ok_or_else(|| OperatorError::new("constant requires an initial value"))?;
+                Ok(Box::new(Constant(value)) as Box<dyn ControlOperator>)
+            });
+            Some(factory)
+        }
         _ => None,
+    }
+}
+
+/// Holds one compile-time scalar and exposes it as a signal.
+pub struct Constant(Value);
+
+impl ControlOperator for Constant {
+    fn evaluate(
+        &mut self,
+        _ctx: &EvalContext,
+        _inputs: &InputSnapshot<'_>,
+        outputs: &mut OutputBatch<'_>,
+        _effects: &mut EffectBatch<'_>,
+    ) -> Result<(), OperatorError> {
+        outputs
+            .set_raw("out", self.0.clone())
+            .map_err(|error| OperatorError::new(error.to_string()))
     }
 }
 

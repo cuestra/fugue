@@ -22,6 +22,7 @@ fugue-io = { workspace = true }
 fugue-ir = { workspace = true }
 fugue-media = { path = "../fugue-media" }
 fugue-runtime = { workspace = true }
+fugue-spatial = { workspace = true }
 fugue-sdk = { workspace = true }
 semver = "1"
 serde_json = "1"

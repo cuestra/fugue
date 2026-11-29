@@ -9,7 +9,7 @@ use fugue_ir::{
     TypeSchema, Value,
 };
 use fugue_sdk::Registry;
-use fugue_sdk::builder::{CLOCK_EVENT_KIND, CORE_VERSION, SOURCE_KIND};
+use fugue_sdk::builder::{CLOCK_EVENT_KIND, CONSTANT_KIND, CORE_VERSION, SOURCE_KIND};
 
 use crate::ast::{
     Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl as AstClock, Connection,
@@ -1769,21 +1769,23 @@ impl<'r> Lowerer<'r> {
                 value,
                 span,
             } => {
-                let Expr::Literal {
-                    value: Literal::Number { value, unit },
-                    ..
-                } = value.as_ref()
-                else {
-                    return None;
+                let (value, _) = self.constant_value(value)?;
+                let value = match value {
+                    Value::F64(value) => Value::F64(-value),
+                    Value::I64(value) => Value::I64(-value),
+                    _ => return None,
                 };
-                self.literal_value(
-                    &Literal::Number {
-                        value: -*value,
-                        unit: unit.clone(),
-                    },
-                    *span,
-                )
-                .map(|value| (value, *span))
+                Some((value, *span))
+            }
+            Expr::Binary {
+                op: op @ (BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div),
+                left,
+                right,
+                span,
+            } => {
+                let (left, _) = self.constant_value(left)?;
+                let (right, _) = self.constant_value(right)?;
+                constant_binary(*op, left, right).map(|value| (value, *span))
             }
             _ => None,
         }
@@ -1837,8 +1839,16 @@ impl<'r> Lowerer<'r> {
                 if !matches!(
                     &binding.expr,
                     Expr::Call { .. }
+                        | Expr::Unary {
+                            op: UnaryOp::Neg,
+                            ..
+                        }
                         | Expr::Binary {
-                            op: BinaryOp::Pipe,
+                            op: BinaryOp::Pipe
+                                | BinaryOp::Add
+                                | BinaryOp::Sub
+                                | BinaryOp::Mul
+                                | BinaryOp::Div,
                             ..
                         }
                         | Expr::Construct { .. }
@@ -1924,8 +1934,17 @@ impl<'r> Lowerer<'r> {
                 } else {
                     let symbol = match &binding.expr {
                         Expr::Call { .. }
+                        | Expr::Unary {
+                            op: UnaryOp::Neg, ..
+                        }
                         | Expr::Binary {
-                            op: BinaryOp::Pipe, ..
+                            op:
+                                BinaryOp::Pipe
+                                | BinaryOp::Add
+                                | BinaryOp::Sub
+                                | BinaryOp::Mul
+                                | BinaryOp::Div,
+                            ..
                         } => self.lower_named_expr(
                             &binding.expr,
                             self.scoped_id(&binding.name).as_str(),
@@ -2193,6 +2212,16 @@ impl<'r> Lowerer<'r> {
     }
 
     fn lower_expr(&mut self, expr: &Expr) -> Option<Symbol> {
+        if !matches!(
+            expr,
+            Expr::Binary {
+                op: BinaryOp::Pipe,
+                ..
+            }
+        ) && let Some((value, span)) = self.constant_value(expr)
+        {
+            return Some(self.constant_symbol(value, span));
+        }
         match expr {
             Expr::Path { segments, span } => {
                 let name = segments.join(".");
@@ -2236,6 +2265,17 @@ impl<'r> Lowerer<'r> {
                 self.next_generated += 1;
                 self.lower_pipeline_rhs(right, left, &id, None, *span)
             }
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                value,
+                span,
+            } => self.lower_unary_neg(value, *span, None),
+            Expr::Binary {
+                op: op @ (BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div),
+                left,
+                right,
+                span,
+            } => self.lower_arithmetic(*op, left, right, *span, None),
             Expr::Construct { .. } => self.lower_construct(expr, None),
             Expr::List { span, .. } => {
                 self.error(
@@ -2272,6 +2312,130 @@ impl<'r> Lowerer<'r> {
         }
     }
 
+    fn constant_symbol(&mut self, value: Value, _span: Span) -> Symbol {
+        let id = OperatorId::new(format!("__const{}", self.next_generated));
+        self.next_generated += 1;
+        let schema = TypeSchema::Signal(Box::new(value.schema()));
+        let endpoint = Endpoint::new(id.clone(), "out");
+        let params = ParamMap::new().with("initial", value_to_param(&value));
+        self.graph.operators.push(OperatorInstance {
+            id,
+            kind: CONSTANT_KIND.to_owned(),
+            version: CORE_VERSION.to_owned(),
+            params,
+            ports: vec![PortSchema::output("out", schema.clone())],
+            execution: ExecutionClass::Pure,
+            capabilities: Vec::new(),
+            placement: None,
+            externally_driven: false,
+            label: None,
+            source: None,
+        });
+        Symbol { endpoint, schema }
+    }
+
+    fn lower_unary_neg(
+        &mut self,
+        value: &Expr,
+        span: Span,
+        instance_id: Option<&str>,
+    ) -> Option<Symbol> {
+        let value = self.lower_expr(value)?;
+        self.lower_numeric_operator("math.neg", &[value], span, instance_id)
+    }
+
+    fn lower_arithmetic(
+        &mut self,
+        op: BinaryOp,
+        left: &Expr,
+        right: &Expr,
+        span: Span,
+        instance_id: Option<&str>,
+    ) -> Option<Symbol> {
+        let left = self.lower_expr(left)?;
+        let right = self.lower_expr(right)?;
+        let kind = match op {
+            BinaryOp::Add => "math.add",
+            BinaryOp::Sub => "math.sub",
+            BinaryOp::Mul => "math.mul",
+            BinaryOp::Div => "math.div",
+            _ => return None,
+        };
+        self.lower_numeric_operator(kind, &[left, right], span, instance_id)
+    }
+
+    fn lower_numeric_operator(
+        &mut self,
+        kind: &str,
+        operands: &[Symbol],
+        span: Span,
+        instance_id: Option<&str>,
+    ) -> Option<Symbol> {
+        let descriptor = match self.registry.resolve(kind, None) {
+            Ok(descriptor) => descriptor,
+            Err(error) => {
+                self.error(
+                    "E_UNKNOWN_OPERATOR",
+                    format!("cannot resolve numeric operator `{kind}`: {error}"),
+                    span,
+                );
+                return None;
+            }
+        };
+        let inputs = descriptor
+            .ports
+            .iter()
+            .filter(|port| port.direction == Direction::Input)
+            .cloned()
+            .collect::<Vec<_>>();
+        let outputs = descriptor
+            .ports
+            .iter()
+            .filter(|port| port.direction == Direction::Output)
+            .cloned()
+            .collect::<Vec<_>>();
+        if inputs.len() != operands.len() {
+            self.error(
+                "E_OPERATOR_PORTS",
+                format!(
+                    "numeric operator `{kind}` expects {} inputs, got {}",
+                    inputs.len(),
+                    operands.len()
+                ),
+                span,
+            );
+            return None;
+        }
+        let id = match instance_id {
+            Some(id) => OperatorId::new(id),
+            None => {
+                let id = OperatorId::new(format!("__expr{}", self.next_generated));
+                self.next_generated += 1;
+                id
+            }
+        };
+        self.graph.operators.push(OperatorInstance {
+            id: id.clone(),
+            kind: descriptor.kind.clone(),
+            version: descriptor.version.clone(),
+            params: ParamMap::new(),
+            ports: descriptor.ports.clone(),
+            execution: descriptor.execution.clone(),
+            capabilities: descriptor.capabilities.clone(),
+            placement: None,
+            externally_driven: false,
+            label: None,
+            source: None,
+        });
+        for (operand, port) in operands.iter().cloned().zip(inputs.iter()) {
+            self.connect_argument(&id, port, operand, span);
+        }
+        outputs.first().cloned().map(|output| Symbol {
+            endpoint: Endpoint::new(id, output.name),
+            schema: output.schema,
+        })
+    }
+
     fn lower_named_expr(
         &mut self,
         expr: &Expr,
@@ -2282,6 +2446,17 @@ impl<'r> Lowerer<'r> {
         match expr {
             Expr::Call { .. } => self.lower_call_expr(expr, instance_id, placement, allow_effect),
             Expr::Construct { .. } => self.lower_construct(expr, Some(instance_id)),
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                value,
+                span,
+            } => self.lower_unary_neg(value, *span, Some(instance_id)),
+            Expr::Binary {
+                op: op @ (BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div),
+                left,
+                right,
+                span,
+            } => self.lower_arithmetic(*op, left, right, *span, Some(instance_id)),
             Expr::Binary {
                 op: BinaryOp::Pipe,
                 left,
@@ -3067,6 +3242,26 @@ fn schema_element(schema: &TypeSchema) -> Option<TypeSchema> {
 fn schema_payload(schema: &TypeSchema) -> Option<TypeSchema> {
     match schema {
         TypeSchema::Signal(inner) | TypeSchema::Event(inner) => Some((**inner).clone()),
+        _ => None,
+    }
+}
+
+fn constant_binary(op: BinaryOp, left: Value, right: Value) -> Option<Value> {
+    match (left, right) {
+        (Value::F64(left), Value::F64(right)) => Some(Value::F64(match op {
+            BinaryOp::Add => left + right,
+            BinaryOp::Sub => left - right,
+            BinaryOp::Mul => left * right,
+            BinaryOp::Div => left / right,
+            _ => return None,
+        })),
+        (Value::I64(left), Value::I64(right)) => Some(Value::I64(match op {
+            BinaryOp::Add => left.checked_add(right)?,
+            BinaryOp::Sub => left.checked_sub(right)?,
+            BinaryOp::Mul => left.checked_mul(right)?,
+            BinaryOp::Div => left.checked_div(right)?,
+            _ => return None,
+        })),
         _ => None,
     }
 }
