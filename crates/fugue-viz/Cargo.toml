@@ -20,6 +20,8 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "x11",
     "2d_bevy_render",
     "bevy_gltf",
+    "bevy_light",
+    "bevy_pbr",
     "scene",
 ] }
 fugue-ir = { workspace = true }

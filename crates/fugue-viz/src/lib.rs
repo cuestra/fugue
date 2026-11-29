@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::sync::{Arc, Mutex, mpsc::Receiver};
 
+use bevy::light::PointLight;
 use bevy::prelude::*;
 use fugue_scene::{ScenePropertySnapshot, SceneSnapshot};
 
@@ -215,7 +216,17 @@ impl Plugin for FugueRenderPlugin {
 }
 
 fn setup_camera(mut commands: Commands) {
-    commands.spawn(Camera2d);
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_xyz(10.0, -10.0, 10.0).looking_at(Vec3::new(0.0, -2.0, 3.0), Vec3::Y),
+    ));
+    commands.spawn((
+        PointLight {
+            intensity: 1_000_000.0,
+            ..PointLight::default()
+        },
+        Transform::from_xyz(4.0, 8.0, 8.0),
+    ));
 }
 
 fn draw_scene(
