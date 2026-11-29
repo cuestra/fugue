@@ -5,10 +5,11 @@ This source package introduces the first calibrated fixture vocabulary:
 * `lighting::FixtureProfile`, `Mode` and `Channel` records for elaboration-time
   profile data;
 * `lighting::Patch`, `FixturePatch` and `PanTiltLimits` records for a rig;
-* `lighting::SacnFixture`, a source module whose parameters are profile/universe/
-  address/mode and whose pan, tilt and intensity are ordinary signal inputs.
+* `lighting::Fixture`, a source module whose `profile` parameter is an
+  `Asset<Gdtf>`; universe, address and mode are elaboration parameters and
+  pan, tilt and intensity are ordinary signal inputs.
 
-`SacnFixture` lowers to the native `lighting.sacn_fixture` effect. The native
+`Fixture` lowers to the native `lighting.sacn_fixture` effect. The native
 operator emits a semantic `lighting.fixture` effect; the CLI resolves the GDTF
 profile under the source directory's `assets/` root or `--asset-root` and
 encodes one multi-channel sACN frame. The runtime never creates graph topology
@@ -27,3 +28,5 @@ fugue sim examples/lighting-hybrid.fugue --package-root lib \
 The example profile is `examples/assets/fixtures/spot.gdtf`. This package is the
 source vocabulary for the fixture adapter; `fugue-lighting` owns the native
 profile/validation/encoding code and `fugue-gdtf` owns the minimal GDTF reader.
+`Gdtf` is registered as an asset kind, so source packages use `Asset<Gdtf>`
+rather than an untyped profile path.

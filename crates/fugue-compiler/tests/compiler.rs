@@ -8,7 +8,8 @@ use fugue_ir::{
 };
 use fugue_sdk::{
     ActionDescriptor, ControlOperator, EffectBatch, EvalContext, InputSnapshot, OperatorError,
-    OutputBatch, Registry, registry::OperatorDescriptor,
+    OutputBatch, Registry,
+    registry::{AssetKindDescriptor, OperatorDescriptor},
 };
 
 fn registry() -> Registry {
@@ -159,6 +160,35 @@ fn audio_asset_declarations_lower_to_compiler_assets() {
         errors("asset x: Audio = \"a.wav\";\nasset x: Audio = \"b.wav\";\n")
             .contains(&"E_DUPLICATE_ASSET")
     );
+}
+
+#[test]
+fn native_asset_kinds_participate_in_elaboration() {
+    let mut registry = registry();
+    registry
+        .register_asset_kind(AssetKindDescriptor::new("Gdtf", "0.1.0"))
+        .unwrap();
+    let source = r#"
+record ProfileHolder {
+    profile: Asset<Gdtf>;
+}
+asset spot: Gdtf = "fixtures/spot.gdtf";
+structure holder: ProfileHolder = ProfileHolder {
+    profile: spot;
+};
+"#;
+    let output = compile("assets", source, &registry);
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    let structure = &graph.structures[0];
+    let fugue_ir::StructureValue::Record(fields) = &structure.value else {
+        panic!("expected record");
+    };
+    let Some(fugue_ir::StructureValue::Asset(asset)) = fields.get("profile") else {
+        panic!("expected asset value");
+    };
+    assert_eq!(asset.kind, "Gdtf");
+    assert_eq!(asset.locator, "fixtures/spot.gdtf");
 }
 
 #[test]

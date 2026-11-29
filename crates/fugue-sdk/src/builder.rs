@@ -159,6 +159,9 @@ pub enum BuildError {
     DuplicateNode {
         node: NodeName,
     },
+    DuplicateAsset {
+        name: String,
+    },
     UnknownNode {
         node: NodeName,
     },
@@ -197,6 +200,9 @@ impl fmt::Display for BuildError {
             }
             BuildError::DuplicateClock { id } => write!(f, "clock `{id}` is already declared"),
             BuildError::DuplicateNode { node } => write!(f, "node `{node}` is already declared"),
+            BuildError::DuplicateAsset { name } => {
+                write!(f, "asset kind `{name}` is already registered")
+            }
             BuildError::UnknownNode { node } => {
                 write!(f, "node `{node}` has not been declared in this graph")
             }
@@ -247,6 +253,7 @@ impl From<RegistryError> for BuildError {
             RegistryError::Duplicate { kind, version } => BuildError::UnknownOperatorKind {
                 kind: format!("{kind}@{version}"),
             },
+            RegistryError::DuplicateAsset { name } => BuildError::DuplicateAsset { name },
         }
     }
 }

@@ -116,11 +116,13 @@ fn lighting_patch_validation_rejects_overlap() {
     let source = r#"
 import lighting;
 
+asset spot: Gdtf = "fixtures/spot.gdtf";
+
 structure rig: lighting::Patch = lighting::Patch {
     fixtures: [
         lighting::FixturePatch {
             id: "a";
-            profile: "fixtures/spot.gdtf";
+            profile: spot;
             universe: 1.0;
             address: 101.0;
             mode: "Standard";
@@ -133,7 +135,7 @@ structure rig: lighting::Patch = lighting::Patch {
         },
         lighting::FixturePatch {
             id: "b";
-            profile: "fixtures/spot.gdtf";
+            profile: spot;
             universe: 1.0;
             address: 104.0;
             mode: "Standard";
@@ -884,9 +886,11 @@ fn realtime_fixture_updates_are_paced() {
 import lighting;
 import time;
 
+asset spot: Gdtf = "fixtures/spot.gdtf";
+
 signal pan: Signal<F64> = 0.0;
-let physical = lighting::SacnFixture {
-    profile: "fixtures/spot.gdtf";
+let physical = lighting::Fixture {
+    profile: spot;
     universe: 1.0;
     address: 101.0;
     mode: "Standard";

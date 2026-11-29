@@ -38,13 +38,14 @@ The following EBNF defines the core surface grammar; expression precedence is sp
 
 ```ebnf
 program    = { declaration } ;
-declaration = import | clock | node | record | binding | connection | handler | module ;
+declaration = import | clock | node | record | binding | connection | handler | module | asset_decl ;
 record     = "record" ident "{" { ident ":" type ";" } "}" ;
 import     = "import" path [ "::" "{" ident { "," ident } "}" ] ";" ;
 clock      = "clock" ident "=" expr ";" ;
 node       = "node" ident ";" ;
 placement  = "@" ident ;
 binding    = [ placement ] ("let" | "signal" | "event") ident [ ":" type ] "=" expr [ "capability" string ] ";" ;
+asset_decl = "asset" ident ":" type "=" string ";" ;
 connection = [ placement ] expr "<-" expr ";" ;
 handler    = "on" path [ "(" ident ")" ] "{" { action } "}" ;
 action     = [ "do" ] expr ";" ;
@@ -205,7 +206,7 @@ Logical objects may have multiple observers but each physical output requires an
 ```rust
 deploy {
     bind auditorium.spot using lighting.fixture(
-        profile: "spot.gdtf", universe: 1, address: 101
+        profile: spot, universe: 1, address: 101
     ) on stage;
     observe auditorium using spatial.visualizer() on workstation;
 }

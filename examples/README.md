@@ -20,7 +20,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `spatial-transform.fugue` | Nested 2D transforms and `Aim2D` written in `lib/spatial`. |
 | `spatial-scene.fugue` | A `spatial::Scene` structural descriptor with parented objects and `examples/assets/spatial-scene.gltf`. |
 | `spatial-aim.fugue` | A tracked marker driving a deterministic virtual moving head. |
-| `lighting-fixture.fugue` | A `lighting::SacnFixture` and a validated `lighting::Patch` using the example GDTF profile. |
+| `lighting-fixture.fugue` | A `lighting::Fixture` and a validated `lighting::Patch` using the example GDTF profile. |
 | `lighting-hybrid.fugue` | The same desired aim driving a virtual head and an sACN fixture, with desired/measured scene properties. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |

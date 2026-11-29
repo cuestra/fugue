@@ -11,18 +11,27 @@ compiler remain independent of GDTF, DMX and fixture libraries.
 
 * `FixtureProfile`, `Mode` and `Channel` for calibrated profile data;
 * `Patch`, `FixturePatch` and `PanTiltLimits` for a rig;
-* `SacnFixture`, a module whose parameters are profile path, universe, address
-  and mode, and whose pan, tilt and intensity values are ordinary signal inputs.
+* `Fixture`, a module whose parameters are a typed `Asset<Gdtf>`, universe,
+  address and mode, and whose pan, tilt and intensity values are ordinary
+  signal inputs.
+
+`Gdtf` is a native asset kind registered by `fugue-lighting`. A third-party
+native module can register its own kind with `Registry::register_asset_kind`;
+the compiler then accepts `asset name: Kind = "locator";` and `Asset<Kind>`
+values. The locator is opaque to the compiler, so a future GDTF rid can use
+`gdtf:<rid>` without changing the source model.
 
 A patch is a generic structural descriptor, so it participates in the graph
 revision but is not executable:
 
 ```fugue
+asset spot: Gdtf = "fixtures/spot.gdtf";
+
 structure rig: lighting::Patch = lighting::Patch {
     fixtures: [
         lighting::FixturePatch {
             id: "spot";
-            profile: "fixtures/spot.gdtf";
+            profile: spot;
             universe: 1.0;
             address: 101.0;
             mode: "Standard";
@@ -46,8 +55,8 @@ let virtual = sim.moving_head(
     desired_tilt: 0.0
 );
 
-let physical = lighting::SacnFixture {
-    profile: "fixtures/spot.gdtf";
+let physical = lighting::Fixture {
+    profile: spot;
     universe: 1.0;
     address: 101.0;
     mode: "Standard";
@@ -114,7 +123,7 @@ uses `lighting.fixture` so existing audio/lighting examples are unchanged.
 an sACN socket when that option is present. The same aim/intensity values feed:
 
 * `sim.moving_head`, which exposes measured pan/tilt with a slew limit, and
-* `lighting::SacnFixture`, which transmits desired pan/tilt/intensity.
+* `lighting::Fixture`, which transmits desired pan/tilt/intensity.
 
 `examples/lighting-hybrid.fugue` demonstrates both adapters and a scene with
 `virtual_head` and `physical_head` objects. SVG/HTML exports and the Bevy HUD

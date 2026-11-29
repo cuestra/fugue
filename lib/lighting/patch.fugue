@@ -9,7 +9,7 @@ record PanTiltLimits {
 
 record FixturePatch {
     id: String;
-    profile: String;
+    profile: Asset<Gdtf>;
     universe: F64;
     address: F64;
     mode: String;

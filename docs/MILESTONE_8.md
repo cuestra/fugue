@@ -1,6 +1,6 @@
 # Milestone 8 — Calibrated fixtures, authorized inputs and hybrid visualization
 
-**Status:** implemented 8.1–8.8 for the minimal profile below. **Target:**
+**Status:** implemented 8.1–8.9 for the minimal profile below. **Target:**
 DESIGN.md §18.8 — calibrated GDTF fixture binding, authorized interactive inputs
 and hybrid visualization; demonstrate the same desired state driving a virtual
 fixture and sACN hardware. The implemented subset is recorded in
@@ -75,18 +75,21 @@ Illustrative patch document:
 ```fugue
 import lighting;
 
+asset spot: Gdtf = "fixtures/spot.gdtf";
+asset wash: Gdtf = "fixtures/wash.gdtf";
+
 structure rig: lighting::Patch = lighting::Patch {
     fixtures: [
         lighting::FixturePatch {
             id: "spot";
-            profile: "fixtures/spot.gdtf";
+            profile: spot;
             universe: 1;
             address: 101;
             mode: "Standard";
         },
         lighting::FixturePatch {
             id: "wash";
-            profile: "fixtures/wash.gdtf";
+            profile: wash;
             universe: 1;
             address: 140;
             mode: "Standard";
@@ -100,13 +103,15 @@ The fixture module keeps source semantics explicit:
 ```fugue
 import lighting;
 
+asset spot: Gdtf = "fixtures/spot.gdtf";
+
 let virtual = sim.moving_head(
     desired_pan: aim.yaw,
     desired_tilt: aim.pitch,
 );
 
-let physical = lighting::SacnFixture {
-    profile: "fixtures/spot.gdtf";
+let physical = lighting::Fixture {
+    profile: spot;
     universe: 1;
     address: 101;
     pan: aim.yaw;
@@ -115,7 +120,7 @@ let physical = lighting::SacnFixture {
 };
 ```
 
-`SacnFixture` is a source module whose parameters are elaboration constants and
+`Fixture` is a source module whose parameters are elaboration constants and
 whose desired properties are ordinary signal inputs. It lowers to a native
 `lighting.sacn_fixture` effect plan. The native operator receives profile and
 patch values as constant inputs; it does not create graph topology.
@@ -130,12 +135,11 @@ properties remain scalar signals, matching the spatial bundle convention.
 
 ### 4.2 Operator configuration inputs
 
-`lighting.sacn_fixture` needs profile path, universe and address as constant
-inputs plus pan/tilt/intensity signals. The initial implementation can model
-these as normal typed input ports supplied by module parameters and literals;
-no new operator-parameter syntax is required. If repeated literal promotion
-proves cumbersome, add a typed operator-parameter facility, but do not make it
-a prerequisite for the first fixture slice.
+`lighting.sacn_fixture` takes the typed `Gdtf` asset as a native operator asset
+parameter, and universe/address/mode as constant signal inputs plus pan/tilt/
+intensity signals. The generic SDK supports `Asset<Kind>` parameters so a third
+party can register a new asset kind without changing the compiler's asset-kind
+list. The asset locator is opaque to the source model.
 
 ### 4.3 Authorized host inputs
 
@@ -257,10 +261,13 @@ timing remain separate, explicitly authorized tests.
 | 8.8.3 | Snapshot sequence and stale labels | live sequence gaps increment the HUD gap count and mark state stale | done |
 | 8.8.4 | Real-time fixture pacing test | a bounded real-time run emits a later sACN update after its scheduled delay | done |
 | 8.8.5 | Hardening documentation and closeout | limits, capability propagation and stale sequence behavior are documented | done |
+| 8.9 | Generic asset kinds and typed GDTF assets | native modules register asset kinds; `asset spot: Gdtf` and `Asset<Gdtf>` work in source; `SacnFixture` is renamed `Fixture` | done |
 
 8.1 and 8.2 were the critical path. Capability syntax now covers top-level
 signal/event bindings and module input ports; propagation through deployment
-bindings is still deferred. 8.5 uses the validated patch/profile model.
+bindings is still deferred. 8.5 uses the validated patch/profile model. Asset
+locators are opaque, so a future GDTF API can resolve `gdtf:<rid>` without
+changing `lib/lighting`.
 
 ## 11. Acceptance mapping
 
@@ -290,7 +297,7 @@ bindings is still deferred. 8.5 uses the validated patch/profile model.
 
 ## 13. Deferred
 
-* Full GDTF/MVR interchange and venue geometry.
+* Full GDTF/MVR interchange, GDTF API rid resolution and venue geometry.
 * Fixture discovery, ownership leases, conflict arbitration and multi-venue
   inventory (milestone 9).
 * Photometric calibration, measured feedback and hardware-in-loop timing.

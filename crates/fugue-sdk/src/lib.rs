@@ -25,7 +25,8 @@ pub use audio::{
 };
 pub use builder::{BuildError, GraphBuilder, Instance, Signal, Sink};
 pub use registry::{
-    ActionDescriptor, ActionParameter, OperatorDescriptor, Registry, RegistryError,
+    ActionDescriptor, ActionParameter, AssetKindDescriptor, AssetParameter, OperatorDescriptor,
+    Registry, RegistryError,
 };
 pub use traits::{
     ControlOperator, EffectBatch, EvalContext, InputError, InputIndex, InputPortRef, InputSnapshot,

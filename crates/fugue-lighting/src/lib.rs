@@ -7,10 +7,12 @@
 
 use std::sync::Arc;
 
-use fugue_ir::{ExecutionClass, ParamMap, PortSchema, TypeSchema, Value, schema::signal_of};
+use fugue_ir::{
+    AssetRef, ExecutionClass, ParamMap, PortSchema, TypeSchema, Value, schema::signal_of,
+};
 use fugue_sdk::{
     ControlOperator, EffectBatch, EvalContext, InputSnapshot, OperatorError, OutputBatch, Registry,
-    registry::OperatorDescriptor,
+    registry::{AssetKindDescriptor, AssetParameter, OperatorDescriptor},
 };
 
 pub const LIGHTING_VERSION: &str = "0.1.0";
@@ -25,12 +27,15 @@ pub use fugue_gdtf::{
 pub fn register_lighting_operators(
     registry: &mut Registry,
 ) -> Result<(), fugue_sdk::RegistryError> {
+    registry.register_asset_kind(
+        AssetKindDescriptor::new("Gdtf", LIGHTING_VERSION)
+            .summary("fixture profile parsed by fugue-gdtf"),
+    )?;
     registry.register(
         OperatorDescriptor::new(
             "lighting.sacn_fixture",
             LIGHTING_VERSION,
             vec![
-                PortSchema::input("profile", signal_of::<String>()),
                 PortSchema::input("mode", signal_of::<String>()),
                 PortSchema::input("universe", signal_of::<f64>()),
                 PortSchema::input("address", signal_of::<f64>()),
@@ -39,16 +44,24 @@ pub fn register_lighting_operators(
                 PortSchema::input("intensity", signal_of::<f64>()),
             ],
             ExecutionClass::Effect,
-            Arc::new(|_params: &ParamMap| Ok(Box::new(SacnFixture) as Box<dyn ControlOperator>)),
+            Arc::new(|params: &ParamMap| {
+                let profile = params.asset("profile").cloned().ok_or_else(|| {
+                    OperatorError::new("lighting.sacn_fixture requires a Gdtf asset")
+                })?;
+                Ok(Box::new(Fixture { profile }) as Box<dyn ControlOperator>)
+            }),
         )
         .summary("map desired fixture properties to a validated sACN fixture effect")
+        .with_asset_parameter(AssetParameter::new("profile", "Gdtf"))
         .requires_capability("dmx.sacn"),
     )
 }
 
-struct SacnFixture;
+struct Fixture {
+    profile: AssetRef,
+}
 
-impl ControlOperator for SacnFixture {
+impl ControlOperator for Fixture {
     fn evaluate(
         &mut self,
         _ctx: &EvalContext,
@@ -56,15 +69,7 @@ impl ControlOperator for SacnFixture {
         _outputs: &mut OutputBatch<'_>,
         effects: &mut EffectBatch<'_>,
     ) -> Result<(), OperatorError> {
-        let names = [
-            "profile",
-            "mode",
-            "universe",
-            "address",
-            "pan",
-            "tilt",
-            "intensity",
-        ];
+        let names = ["mode", "universe", "address", "pan", "tilt", "intensity"];
         let mut changed = false;
         for name in names {
             changed |= inputs
@@ -74,9 +79,6 @@ impl ControlOperator for SacnFixture {
         if !changed {
             return Ok(());
         }
-        let profile = inputs
-            .required::<String>("profile")
-            .map_err(|error| OperatorError::new(error.to_string()))?;
         let mode = inputs
             .required::<String>("mode")
             .map_err(|error| OperatorError::new(error.to_string()))?;
@@ -98,7 +100,10 @@ impl ControlOperator for SacnFixture {
         effects.emit(
             FIXTURE_EFFECT_LABEL,
             vec![
-                ("profile".to_owned(), Value::String(profile)),
+                (
+                    "profile".to_owned(),
+                    Value::String(self.profile.locator.clone()),
+                ),
                 ("mode".to_owned(), Value::String(mode)),
                 ("universe".to_owned(), Value::F64(universe)),
                 ("address".to_owned(), Value::F64(address)),
@@ -157,12 +162,6 @@ mod tests {
         let mut graph = Graph::new("fixture");
         add_constant(
             &mut graph,
-            "profile",
-            signal_of::<String>(),
-            "spot.gdtf".to_owned(),
-        );
-        add_constant(
-            &mut graph,
             "mode",
             signal_of::<String>(),
             "Standard".to_owned(),
@@ -177,7 +176,10 @@ mod tests {
             id: effect.clone(),
             kind: descriptor.kind.clone(),
             version: descriptor.version.clone(),
-            params: ParamMap::new(),
+            params: ParamMap::new().with(
+                "profile",
+                fugue_ir::ParamValue::Asset(AssetRef::new("Gdtf", "spot.gdtf")),
+            ),
             ports: descriptor.ports.clone(),
             execution: IrExecution::Effect,
             capabilities: descriptor.capabilities.clone(),
@@ -187,7 +189,6 @@ mod tests {
             source: None,
         });
         for (from, to) in [
-            ("profile", "profile"),
             ("mode", "mode"),
             ("universe", "universe"),
             ("address", "address"),
@@ -229,7 +230,7 @@ pub mod patch {
     use std::path::{Path, PathBuf};
 
     use fugue_gdtf::{GdtfProfile, ModeSemantics};
-    use fugue_ir::{Graph, Structure, StructureValue};
+    use fugue_ir::{AssetRef, Graph, Structure, StructureValue};
 
     use crate::GdtfError;
 
@@ -248,7 +249,7 @@ pub mod patch {
     #[derive(Clone, Debug, PartialEq)]
     struct PatchFixture {
         id: String,
-        profile: String,
+        profile: AssetRef,
         universe: u16,
         address: u16,
         mode: String,
@@ -263,6 +264,29 @@ pub mod patch {
         for structure in &graph.structures {
             if is_patch(&structure.schema) {
                 validate_patch(structure, asset_root, &mut diagnostics);
+            }
+        }
+        diagnostics
+    }
+
+    /// Validate declared GDTF assets independently of whether a patch
+    /// references them. This keeps a missing `asset spot: Gdtf` visible even
+    /// when the graph has no `lighting::Patch` structure.
+    pub fn validate_assets(assets: &[AssetRef], asset_root: &Path) -> Vec<LightingDiagnostic> {
+        let mut diagnostics = Vec::new();
+        for asset in assets {
+            if asset.kind != "Gdtf" {
+                continue;
+            }
+            let resolved = resolve_profile(&asset.locator, asset_root);
+            if let Err(gdtf_error) = fugue_gdtf::load_path(&resolved) {
+                diagnostics.push(error(
+                    "E_LIGHTING_ASSET",
+                    format!(
+                        "cannot load GDTF asset `{}`: {gdtf_error}",
+                        resolved.display()
+                    ),
+                ));
             }
         }
         diagnostics
@@ -317,7 +341,17 @@ pub mod patch {
                     ),
                 ));
             }
-            let profile = load_profile(&fixture.profile, asset_root, &mut profiles);
+            if fixture.profile.kind != "Gdtf" {
+                diagnostics.push(error(
+                    "E_LIGHTING_PROFILE",
+                    format!(
+                        "fixture `{}` uses asset kind `{}`, expected `Gdtf`",
+                        fixture.id, fixture.profile.kind
+                    ),
+                ));
+                continue;
+            }
+            let profile = load_profile(&fixture.profile.locator, asset_root, &mut profiles);
             let profile = match profile {
                 Ok(profile) => profile,
                 Err(message) => {
@@ -429,15 +463,15 @@ pub mod patch {
             return Err("fixture entry must be a record".to_owned());
         };
         let id = string(fields, "id")?;
-        let profile = string(fields, "profile")?;
+        let profile = asset(fields, "profile")?;
         let universe = scalar(fields, "universe")?;
         let address = scalar(fields, "address")?;
         let mode = string(fields, "mode")?;
         if id.trim().is_empty() {
             return Err("fixture id is empty".to_owned());
         }
-        if profile.trim().is_empty() {
-            return Err(format!("fixture `{id}` has an empty profile path"));
+        if profile.locator.trim().is_empty() {
+            return Err(format!("fixture `{id}` has an empty profile locator"));
         }
         if mode.trim().is_empty() {
             return Err(format!("fixture `{id}` has an empty mode"));
@@ -496,6 +530,14 @@ pub mod patch {
         }
     }
 
+    fn asset(fields: &BTreeMap<String, StructureValue>, name: &str) -> Result<AssetRef, String> {
+        match fields.get(name) {
+            Some(StructureValue::Asset(value)) => Ok(value.clone()),
+            Some(_) => Err(format!("field `{name}` must be an Asset")),
+            None => Err(format!("missing field `{name}`")),
+        }
+    }
+
     fn string(fields: &BTreeMap<String, StructureValue>, name: &str) -> Result<String, String> {
         match fields.get(name) {
             Some(StructureValue::String(value)) => Ok(value.clone()),
@@ -538,7 +580,7 @@ pub mod patch {
             fields.insert("id".to_owned(), StructureValue::String("spot".to_owned()));
             fields.insert(
                 "profile".to_owned(),
-                StructureValue::String(profile.to_owned()),
+                StructureValue::Asset(AssetRef::new("Gdtf", profile)),
             );
             fields.insert("universe".to_owned(), StructureValue::F64(universe));
             fields.insert("address".to_owned(), StructureValue::F64(address));
@@ -561,6 +603,23 @@ pub mod patch {
                 )])),
             });
             graph
+        }
+
+        #[test]
+        fn validates_declared_gdtf_assets() {
+            let assets = vec![AssetRef::new("Gdtf", "fixtures/spot.gdtf")];
+            let diagnostics = validate_assets(&assets, Path::new("../../examples/assets"));
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+            let diagnostics = validate_assets(
+                &[AssetRef::new("Gdtf", "fixtures/missing.gdtf")],
+                Path::new("../../examples/assets"),
+            );
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|item| item.code == "E_LIGHTING_ASSET"),
+                "{diagnostics:?}"
+            );
         }
 
         #[test]

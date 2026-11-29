@@ -1,8 +1,6 @@
-// Source-level fixture adapter. Parameters are elaboration constants; desired
+// Source-level fixture adapter. The profile is a typed GDTF asset; desired
 // properties are ordinary signals so the same state can feed a virtual head.
-//
-// `profile` is a path relative to the deployment's fixture asset root.
-module SacnFixture(profile: String, universe: F64, address: F64, mode: String) {
+module Fixture(profile: Asset<Gdtf>, universe: F64, address: F64, mode: String) {
     input pan: Signal<F64>;
     input tilt: Signal<F64>;
     input intensity: Signal<F64>;

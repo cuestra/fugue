@@ -73,6 +73,45 @@ impl ActionDescriptor {
     }
 }
 
+/// A native module's declaration of one immutable asset kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssetKindDescriptor {
+    pub name: String,
+    pub version: String,
+    pub summary: String,
+}
+
+impl AssetKindDescriptor {
+    pub fn new(name: impl Into<String>, version: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            version: version.into(),
+            summary: String::new(),
+        }
+    }
+
+    pub fn summary(mut self, summary: impl Into<String>) -> Self {
+        self.summary = summary.into();
+        self
+    }
+}
+
+/// One compile-time asset argument accepted by a native operator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssetParameter {
+    pub name: String,
+    pub kind: String,
+}
+
+impl AssetParameter {
+    pub fn new(name: impl Into<String>, kind: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            kind: kind.into(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct OperatorDescriptor {
     /// Stable identifier, e.g. `audio.rms`. Dotted, module-qualified.
@@ -87,6 +126,8 @@ pub struct OperatorDescriptor {
     /// Named commands accepted by this operator. Empty for operators that only
     /// react to inputs.
     pub actions: Vec<ActionDescriptor>,
+    /// Compile-time asset arguments accepted by this operator.
+    pub asset_parameters: Vec<AssetParameter>,
     pub summary: String,
     pub factory: Factory,
 }
@@ -119,6 +160,7 @@ impl OperatorDescriptor {
             execution,
             capabilities: Vec::new(),
             actions: Vec::new(),
+            asset_parameters: Vec::new(),
             summary: String::new(),
             factory,
         }
@@ -126,6 +168,11 @@ impl OperatorDescriptor {
 
     pub fn with_action(mut self, action: ActionDescriptor) -> Self {
         self.actions.push(action);
+        self
+    }
+
+    pub fn with_asset_parameter(mut self, parameter: AssetParameter) -> Self {
+        self.asset_parameters.push(parameter);
         self
     }
 
@@ -151,6 +198,7 @@ impl OperatorDescriptor {
 pub enum RegistryError {
     Duplicate { kind: String, version: String },
     NotFound { kind: String },
+    DuplicateAsset { name: String },
 }
 
 impl fmt::Display for RegistryError {
@@ -163,6 +211,9 @@ impl fmt::Display for RegistryError {
             RegistryError::NotFound { kind } => {
                 write!(f, "no registered operator has kind `{kind}`")
             }
+            RegistryError::DuplicateAsset { name } => {
+                write!(f, "asset kind `{name}` is already registered")
+            }
         }
     }
 }
@@ -171,14 +222,52 @@ impl std::error::Error for RegistryError {}
 
 /// Cloning is cheap (the descriptors are behind `Arc`s), which is what lets a
 /// builder borrow one while a caller keeps its own.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Registry {
     descriptors: BTreeMap<(String, String), Arc<OperatorDescriptor>>,
+    asset_kinds: BTreeMap<String, AssetKindDescriptor>,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        let mut registry = Self {
+            descriptors: BTreeMap::new(),
+            asset_kinds: BTreeMap::new(),
+        };
+        registry.asset_kinds.insert(
+            "Audio".to_owned(),
+            AssetKindDescriptor::new("Audio", "0.1.0").summary("decoded audio asset"),
+        );
+        registry
+    }
 }
 
 impl Registry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Register an asset kind supplied by a native module. Source packages can
+    /// then declare `asset name: Kind = "locator";` and use it as `Asset<Kind>`.
+    pub fn register_asset_kind(
+        &mut self,
+        descriptor: AssetKindDescriptor,
+    ) -> Result<(), RegistryError> {
+        if self.asset_kinds.contains_key(&descriptor.name) {
+            return Err(RegistryError::DuplicateAsset {
+                name: descriptor.name,
+            });
+        }
+        self.asset_kinds.insert(descriptor.name.clone(), descriptor);
+        Ok(())
+    }
+
+    pub fn asset_kind(&self, name: &str) -> Option<&AssetKindDescriptor> {
+        self.asset_kinds.get(name)
+    }
+
+    pub fn asset_kinds(&self) -> impl Iterator<Item = &AssetKindDescriptor> {
+        self.asset_kinds.values()
     }
 
     pub fn register(&mut self, descriptor: OperatorDescriptor) -> Result<(), RegistryError> {

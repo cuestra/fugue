@@ -16,6 +16,26 @@ use crate::schema::TypeSchema;
 use crate::tag::Duration;
 use crate::value::Value;
 
+/// A typed reference to an immutable asset declaration.
+///
+/// `locator` is opaque to the IR: it may be a filesystem-relative path, an
+/// absolute path, or a kind-specific URI such as a GDTF rid. The asset kind's
+/// resolver decides how to fetch it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AssetRef {
+    pub kind: String,
+    pub locator: String,
+}
+
+impl AssetRef {
+    pub fn new(kind: impl Into<String>, locator: impl Into<String>) -> Self {
+        Self {
+            kind: kind.into(),
+            locator: locator.into(),
+        }
+    }
+}
+
 /// Literal parameters attached to an operator instance.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct ParamMap(BTreeMap<String, ParamValue>);
@@ -59,6 +79,10 @@ impl ParamMap {
         self.get(key).and_then(ParamValue::as_duration)
     }
 
+    pub fn asset(&self, key: &str) -> Option<&AssetRef> {
+        self.get(key).and_then(ParamValue::as_asset)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -84,6 +108,8 @@ pub enum ParamValue {
     Duration(Duration),
     /// A type argument, e.g. the element type of a buffer-sizing parameter.
     Type(TypeSchema),
+    /// A typed asset reference resolved at elaboration/deployment time.
+    Asset(AssetRef),
 }
 
 impl ParamValue {
@@ -122,6 +148,13 @@ impl ParamValue {
         }
     }
 
+    pub fn as_asset(&self) -> Option<&AssetRef> {
+        match self {
+            ParamValue::Asset(v) => Some(v),
+            _ => None,
+        }
+    }
+
     /// The value as a runtime value, for parameters that seed state.
     pub fn to_value(&self) -> Option<Value> {
         match self {
@@ -131,7 +164,7 @@ impl ParamValue {
             ParamValue::F64(v) => Some(Value::F64(*v)),
             ParamValue::String(v) => Some(Value::String(v.clone())),
             ParamValue::Duration(v) => Some(Value::Duration(*v)),
-            ParamValue::Type(_) => None,
+            ParamValue::Type(_) | ParamValue::Asset(_) => None,
         }
     }
 }
@@ -474,6 +507,7 @@ pub enum StructureValue {
     F64(f64),
     String(String),
     Duration(Duration),
+    Asset(AssetRef),
     Record(BTreeMap<String, StructureValue>),
     List(Vec<StructureValue>),
 }

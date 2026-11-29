@@ -203,6 +203,11 @@ fn hash_structure(hash: &mut Fnv, value: &fugue_ir::StructureValue) {
             hash.str("duration");
             hash.i64(value.as_nanos());
         }
+        fugue_ir::StructureValue::Asset(asset) => {
+            hash.str("asset");
+            hash.str(&asset.kind);
+            hash.str(&asset.locator);
+        }
         fugue_ir::StructureValue::Record(fields) => {
             hash.str("record");
             hash.u32(fields.len() as u32);

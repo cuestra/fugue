@@ -76,6 +76,14 @@ pins exactly). Every dependency must resolve to a discovered package whose
 version satisfies the requirement. Package names are unique in one compilation;
 an explicit `--package` overrides automatic discovery.
 
+Native modules register asset kinds through the SDK. `Audio` is built in and
+`fugue-lighting` registers `Gdtf`; source can then declare
+`asset spot: Gdtf = "fixtures/spot.gdtf";` and pass `spot` as `Asset<Gdtf>`.
+The locator is kind-specific and remains opaque to the compiler; a future GDTF
+resolver can accept `gdtf:<rid>` instead of a filesystem path. Declared GDTF
+assets are loaded during `check`; missing assets and unreadable profiles are
+reported even when no patch references them.
+
 ### `check`
 
 Parses, resolves, lowers and validates the source, then prints diagnostics.

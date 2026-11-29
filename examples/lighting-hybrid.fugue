@@ -12,6 +12,8 @@ import lighting;
 import spatial;
 import time;
 
+asset spot: Gdtf = "fixtures/spot.gdtf";
+
 node sim;
 
 @sim signal marker_x: Signal<F64> = 1.0;
@@ -25,13 +27,10 @@ node sim;
     target_y: marker_y;
 };
 
-@sim let virtual = sim.moving_head(
-    desired_pan: aim.yaw,
-    desired_tilt: 0.0
-);
+@sim let virtual = sim.moving_head(desired_pan: aim.yaw, desired_tilt: 0.0);
 
-@sim let physical = lighting::SacnFixture {
-    profile: "fixtures/spot.gdtf";
+@sim let physical = lighting::Fixture {
+    profile: spot;
     universe: 1.0;
     address: 101.0;
     mode: "Standard";
@@ -47,7 +46,11 @@ structure stage: spatial::Scene = spatial::Scene {
             schema: "lighting.moving_head@1";
             parent: "";
             geometry: "";
-            position: spatial::Vec3 { x: 0.0; y: 0.0; z: 1.0; };
+            position: spatial::Vec3 {
+                x: 0.0;
+                y: 0.0;
+                z: 1.0;
+            };
             properties: [
                 spatial::Property {
                     name: "desired_pan";
@@ -72,7 +75,11 @@ structure stage: spatial::Scene = spatial::Scene {
             schema: "lighting.sacn_fixture@1";
             parent: "";
             geometry: "";
-            position: spatial::Vec3 { x: -1.0; y: 0.0; z: 1.0; };
+            position: spatial::Vec3 {
+                x: -1.0;
+                y: 0.0;
+                z: 1.0;
+            };
             properties: [
                 spatial::Property {
                     name: "desired_pan";
@@ -95,7 +102,7 @@ structure rig: lighting::Patch = lighting::Patch {
     fixtures: [
         lighting::FixturePatch {
             id: "physical";
-            profile: "fixtures/spot.gdtf";
+            profile: spot;
             universe: 1.0;
             address: 101.0;
             mode: "Standard";
@@ -118,11 +125,17 @@ let motion = time::Sequence {
     steps: [
         time::Step {
             at: 0s;
-            action: action { marker_x.emit(2.0); marker_y.emit(0.0); };
+            action: action {
+                marker_x.emit(2.0);
+                marker_y.emit(0.0);
+            };
         },
         time::Step {
             at: 1s;
-            action: action { marker_x.emit(0.0); marker_y.emit(2.0); };
+            action: action {
+                marker_x.emit(0.0);
+                marker_y.emit(2.0);
+            };
         },
     ];
 };

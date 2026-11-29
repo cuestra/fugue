@@ -3,10 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fugue_ir::{
-    ClockDecl, ClockId, Consistency, Direction, Duration, Edge, EdgeId, Endpoint, ExecutionClass,
-    Graph, Handler, HandlerAction, HandlerActionTarget, HandlerActionValue, HandlerId, ModuleName,
-    NodeName, OperatorId, OperatorInstance, ParamMap, PortSchema, QueuePolicy, Severity, Structure,
-    StructureValue, Trigger, TypeSchema, Value,
+    AssetRef, ClockDecl, ClockId, Consistency, Direction, Duration, Edge, EdgeId, Endpoint,
+    ExecutionClass, Graph, Handler, HandlerAction, HandlerActionTarget, HandlerActionValue,
+    HandlerId, ModuleName, NodeName, OperatorId, OperatorInstance, ParamMap, ParamValue,
+    PortSchema, QueuePolicy, Severity, Structure, StructureValue, Trigger, TypeSchema, Value,
 };
 use fugue_sdk::Registry;
 use fugue_sdk::builder::{CLOCK_EVENT_KIND, CONSTANT_KIND, CORE_VERSION, SOURCE_KIND};
@@ -128,6 +128,12 @@ pub struct CompiledAsset {
     pub name: String,
     pub kind: String,
     pub path: String,
+}
+
+impl CompiledAsset {
+    pub fn asset_ref(&self) -> AssetRef {
+        AssetRef::new(self.kind.clone(), self.path.clone())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -312,6 +318,7 @@ struct Symbol {
 enum ElabType {
     Scalar(TypeSchema),
     Action,
+    Asset(String),
     Record(String),
     List(Box<ElabType>),
 }
@@ -320,6 +327,7 @@ enum ElabType {
 enum ElabValue {
     Scalar(Value),
     Action(Vec<HandlerAction>),
+    Asset(AssetRef),
     Record { fields: BTreeMap<String, ElabValue> },
     List(Vec<ElabValue>),
 }
@@ -442,6 +450,11 @@ impl<'r> Lowerer<'r> {
             }
         }
         for item in &program.items {
+            if let Item::Asset(asset) = item {
+                self.lower_asset(asset);
+            }
+        }
+        for item in &program.items {
             match item {
                 Item::Import(import) => {
                     let package = import.path.first().cloned().unwrap_or_default();
@@ -501,7 +514,7 @@ impl<'r> Lowerer<'r> {
                         self.lower_deploy(statement);
                     }
                 }
-                Item::Asset(asset) => self.lower_asset(asset),
+                Item::Asset(_) => {}
                 Item::Module(module) => self.lower_module(module),
                 Item::Structure(_) => {}
                 Item::Unsupported(unsupported) => self.unsupported_decl(unsupported),
@@ -1196,6 +1209,23 @@ impl<'r> Lowerer<'r> {
                 }
                 Some(ElabType::Action)
             }
+            "Asset" => {
+                if args.len() != 1 {
+                    self.error("E_ELAB_TYPE", "Asset needs one kind argument", *span);
+                    return None;
+                }
+                let TypeExpr::Path { path, .. } = &args[0];
+                let kind = path.join("::");
+                if self.registry.asset_kind(&kind).is_none() {
+                    self.error(
+                        "E_UNSUPPORTED_ELAB_TYPE",
+                        format!("asset kind `{kind}` is not registered"),
+                        args[0].span(),
+                    );
+                    return None;
+                }
+                Some(ElabType::Asset(kind))
+            }
             "Unit" => Some(ElabType::Scalar(TypeSchema::Unit)),
             "Bool" => Some(ElabType::Scalar(TypeSchema::Bool)),
             "I64" => Some(ElabType::Scalar(TypeSchema::I64)),
@@ -1245,6 +1275,51 @@ impl<'r> Lowerer<'r> {
                     return None;
                 }
                 Some(ElabValue::Scalar(value))
+            }
+            ElabType::Asset(kind) => {
+                if let Expr::Path { segments, .. } = expr
+                    && segments.len() == 1
+                {
+                    if let Some(ElabValue::Asset(asset)) = self
+                        .module_values
+                        .get(&segments[0])
+                        .or_else(|| self.elab_values.get(&segments[0]))
+                    {
+                        if asset.kind == *kind {
+                            return Some(ElabValue::Asset(asset.clone()));
+                        }
+                        self.error(
+                            "E_ASSET_KIND",
+                            format!(
+                                "asset `{}` has kind `{}`, expected `{kind}`",
+                                segments[0], asset.kind
+                            ),
+                            span,
+                        );
+                        return None;
+                    }
+                    if let Some(asset) = self.assets.iter().find(|asset| asset.name == segments[0])
+                    {
+                        if asset.kind == *kind {
+                            return Some(ElabValue::Asset(asset.asset_ref()));
+                        }
+                        self.error(
+                            "E_ASSET_KIND",
+                            format!(
+                                "asset `{}` has kind `{}`, expected `{kind}`",
+                                segments[0], asset.kind
+                            ),
+                            span,
+                        );
+                        return None;
+                    }
+                }
+                self.error(
+                    "E_ELAB_TYPE",
+                    format!("expected an `Asset<{kind}>` declaration name"),
+                    span,
+                );
+                None
             }
             ElabType::Action => match expr {
                 Expr::Action { .. } => {
@@ -2831,6 +2906,46 @@ impl<'r> Lowerer<'r> {
             };
             params.insert("asset", asset);
         }
+        let asset_parameters = descriptor.asset_parameters.clone();
+        let mut supplied_assets = BTreeSet::new();
+        for arg in args {
+            let Some(name) = &arg.name else {
+                continue;
+            };
+            let Some(parameter) = asset_parameters
+                .iter()
+                .find(|parameter| &parameter.name == name)
+            else {
+                continue;
+            };
+            if !supplied_assets.insert(name.clone()) {
+                self.error(
+                    "E_DUPLICATE_ARGUMENT",
+                    format!("argument `{name}` is repeated"),
+                    arg.span,
+                );
+                continue;
+            }
+            if let Some(ElabValue::Asset(asset)) = self.elab_value(
+                &ElabType::Asset(parameter.kind.clone()),
+                &arg.value,
+                arg.span,
+            ) {
+                params.insert(name.clone(), ParamValue::Asset(asset));
+            }
+        }
+        for parameter in &asset_parameters {
+            if !supplied_assets.contains(&parameter.name) {
+                self.error(
+                    "E_ASSET_ARGUMENT",
+                    format!(
+                        "operator `{kind}` requires asset argument `{}: Asset<{}>`",
+                        parameter.name, parameter.kind
+                    ),
+                    span,
+                );
+            }
+        }
         self.graph.operators.push(OperatorInstance {
             id: id.clone(),
             kind: descriptor.kind.clone(),
@@ -2880,6 +2995,13 @@ impl<'r> Lowerer<'r> {
                 continue;
             }
             if kind == "audio.player" && arg.name.as_deref() == Some("asset") {
+                continue;
+            }
+            if arg.name.as_deref().is_some_and(|name| {
+                asset_parameters
+                    .iter()
+                    .any(|parameter| parameter.name == name)
+            }) {
                 continue;
             }
             if let Some(name) = &arg.name {
@@ -3327,10 +3449,12 @@ impl<'r> Lowerer<'r> {
     fn lower_asset(&mut self, asset: &AssetDecl) {
         let TypeExpr::Path { path, .. } = &asset.ty;
         let kind = path.join("::");
-        if kind != "Audio" {
+        if self.registry.asset_kind(&kind).is_none() {
             self.error(
                 "E_UNSUPPORTED_ASSET_KIND",
-                format!("asset `{}` has unsupported kind `{kind}`", asset.name),
+                format!(
+                    "asset `{}` has unregistered kind `{kind}`; native modules must register asset kinds"
+                , asset.name),
                 asset.span,
             );
             return;
@@ -3398,6 +3522,7 @@ fn structure_value(
             .map(|value| structure_value(value, span, lowerer))
             .collect::<Option<Vec<_>>>()
             .map(StructureValue::List),
+        ElabValue::Asset(asset) => Some(StructureValue::Asset(asset)),
         ElabValue::Action(_) => {
             lowerer.error(
                 "E_STRUCTURE_VALUE",

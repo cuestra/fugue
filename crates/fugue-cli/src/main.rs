@@ -275,11 +275,19 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         .as_ref()
         .map(fugue_scene::validate_graph)
         .unwrap_or_default();
-    let lighting_diagnostics = output
+    let mut lighting_diagnostics = output
         .graph
         .as_ref()
         .map(|graph| fugue_lighting::patch::validate_graph(graph, &lighting_asset_root))
         .unwrap_or_default();
+    lighting_diagnostics.extend(fugue_lighting::patch::validate_assets(
+        &output
+            .assets
+            .iter()
+            .map(fugue_compiler::CompiledAsset::asset_ref)
+            .collect::<Vec<_>>(),
+        &lighting_asset_root,
+    ));
 
     match command.as_str() {
         "check" => {
@@ -576,6 +584,16 @@ fn revision(output: &CompileOutput) -> Option<u64> {
 }
 
 fn print_registry(registry: &Registry, name: &str, json_output: bool) {
+    let asset_kinds = registry
+        .asset_kinds()
+        .map(|asset| {
+            json!({
+                "name": asset.name,
+                "version": asset.version,
+                "summary": asset.summary
+            })
+        })
+        .collect::<Vec<_>>();
     let mut operators = Vec::new();
     for (kind, version) in registry.entries() {
         let Ok(descriptor) = registry.resolve(&kind, Some(&version)) else {
@@ -608,21 +626,39 @@ fn print_registry(registry: &Registry, name: &str, json_output: bool) {
                 })
             })
             .collect::<Vec<_>>();
+        let asset_parameters = descriptor
+            .asset_parameters
+            .iter()
+            .map(|parameter| json!({"name": parameter.name, "kind": parameter.kind}))
+            .collect::<Vec<_>>();
         operators.push(json!({
             "kind": descriptor.kind,
             "version": descriptor.version,
             "execution": execution_label(&descriptor.execution),
             "ports": ports,
             "actions": actions,
+            "asset_parameters": asset_parameters,
             "capabilities": descriptor.capabilities,
             "summary": descriptor.summary
         }));
     }
     if json_output {
-        println!("{}", json!({"registry": name, "operators": operators}));
+        println!(
+            "{}",
+            json!({"registry": name, "asset_kinds": asset_kinds, "operators": operators})
+        );
         return;
     }
     println!("registry: {name}");
+    println!("asset kinds: {}", asset_kinds.len());
+    for asset in &asset_kinds {
+        println!(
+            "  {}@{}  {}",
+            asset["name"].as_str().unwrap_or(""),
+            asset["version"].as_str().unwrap_or(""),
+            asset["summary"].as_str().unwrap_or("")
+        );
+    }
     println!("operators: {}", operators.len());
     for operator in &operators {
         let kind = operator["kind"].as_str().unwrap_or("");
@@ -635,6 +671,17 @@ fn print_registry(registry: &Registry, name: &str, json_output: bool) {
                 port["direction"].as_str().unwrap_or(""),
                 port["name"].as_str().unwrap_or(""),
                 port["schema"].as_str().unwrap_or("")
+            );
+        }
+        for parameter in operator["asset_parameters"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            println!(
+                "    asset {}: Asset<{}>",
+                parameter["name"].as_str().unwrap_or(""),
+                parameter["kind"].as_str().unwrap_or("")
             );
         }
         for action in operator["actions"].as_array().into_iter().flatten() {

@@ -3,6 +3,8 @@
 import lighting;
 import spatial;
 
+asset spot: Gdtf = "fixtures/spot.gdtf";
+
 node foh;
 node lighting;
 
@@ -17,8 +19,8 @@ node lighting;
     target_y: 1.0;
 };
 
-@lighting let fixture = lighting::SacnFixture {
-    profile: "fixtures/spot.gdtf";
+@lighting let fixture = lighting::Fixture {
+    profile: spot;
     universe: 1;
     address: 101;
     mode: "Standard";
@@ -31,7 +33,7 @@ structure rig: lighting::Patch = lighting::Patch {
     fixtures: [
         lighting::FixturePatch {
             id: "spot";
-            profile: "fixtures/spot.gdtf";
+            profile: spot;
             universe: 1;
             address: 101;
             mode: "Standard";
