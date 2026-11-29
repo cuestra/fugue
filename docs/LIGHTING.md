@@ -1,0 +1,140 @@
+# Lighting fixtures, patches and sACN output
+
+This document records the implemented milestone-8 fixture profile. The source
+package is `lib/lighting`; native profile parsing lives in `fugue-gdtf`, and
+channel encoding plus patch validation live in `fugue-lighting`. The runtime and
+compiler remain independent of GDTF, DMX and fixture libraries.
+
+## 1. Source values
+
+`lib/lighting` provides elaboration-time records:
+
+* `FixtureProfile`, `Mode` and `Channel` for calibrated profile data;
+* `Patch`, `FixturePatch` and `PanTiltLimits` for a rig;
+* `SacnFixture`, a module whose parameters are profile path, universe, address
+  and mode, and whose pan, tilt and intensity values are ordinary signal inputs.
+
+A patch is a generic structural descriptor, so it participates in the graph
+revision but is not executable:
+
+```fugue
+structure rig: lighting::Patch = lighting::Patch {
+    fixtures: [
+        lighting::FixturePatch {
+            id: "spot";
+            profile: "fixtures/spot.gdtf";
+            universe: 1.0;
+            address: 101.0;
+            mode: "Standard";
+            limits: lighting::PanTiltLimits {
+                min_pan: -3.141592653589793;
+                max_pan: 3.141592653589793;
+                min_tilt: -1.5707963267948966;
+                max_tilt: 1.5707963267948966;
+            };
+        },
+    ];
+};
+```
+
+A source module can drive the same desired state into a virtual fixture and an
+sACN adapter:
+
+```fugue
+let virtual = sim.moving_head(
+    desired_pan: aim.yaw,
+    desired_tilt: 0.0
+);
+
+let physical = lighting::SacnFixture {
+    profile: "fixtures/spot.gdtf";
+    universe: 1.0;
+    address: 101.0;
+    mode: "Standard";
+    pan: aim.yaw;
+    tilt: 0.0;
+    intensity: level;
+};
+```
+
+## 2. GDTF subset
+
+`fugue-gdtf` reads `Description.xml` from a `.gdtf` ZIP archive. It supports
+stored and DEFLATE entries and rejects encrypted, multi-disk and Zip64 archives.
+It parses one fixture type, named DMX modes, coarse/fine pan and tilt, dimmer and
+channel offsets. Unsupported channels remain explicit `Other` channels; a mode
+missing pan, tilt or dimmer fails profile validation. Duplicate modes, duplicate
+offsets, empty names and footprints outside 1..=512 are rejected.
+
+The example profile is `examples/assets/fixtures/spot.gdtf` with `Standard`
+(pan, pan-fine, tilt, tilt-fine, dimmer) and `Basic` modes. The parser does not
+claim complete GDTF or MVR compatibility.
+
+## 3. Patch validation
+
+`fugue check` validates every `lighting::Patch` after generic graph validation.
+Profiles resolve relative to the source file's `assets/` directory or
+`--asset-root DIR`. The validator reports:
+
+* duplicate fixture IDs;
+* missing/unreadable profiles and unknown modes;
+* missing pan/tilt/dimmer semantics;
+* universes outside 1..=63,999;
+* addresses outside 1..=512 and footprints crossing the universe end;
+* overlapping fixture footprints in one universe;
+* reversed or non-finite pan/tilt limits.
+
+The validator uses the selected mode's footprint. A patch conflict is a hard
+error and prevents `check`, `build`, `inspect`, `run`, `sim` and `viz`.
+
+## 4. sACN adapter
+
+`lighting.sacn_fixture` is an effect operator. It emits a semantic effect:
+
+```text
+label: lighting.fixture
+profile, mode, universe, address, pan, tilt, intensity
+```
+
+The CLI resolves the profile and calls `fugue_lighting::encode::encode_fixture`.
+Pan/tilt are radians and intensity is normalized. The encoder uses the coarse
+channel's GDTF physical range, clamps to that range, and writes a single 16-bit
+value as coarse/fine bytes when a fine channel exists. Dimmer with no stated
+range defaults to 0..=1; pan defaults to -π..π and tilt to -π/2..π/2.
+All channels for one fixture update are sent in one E1.31 packet; a frame is
+never built by sending separate zeroed single-channel packets.
+
+`sacn` remains the original single-channel effect label. The fixture adapter
+uses `lighting.fixture` so existing audio/lighting examples are unchanged.
+
+## 5. Hybrid execution
+
+`fugue sim` accepts `--sacn HOST:PORT`. It runs in virtual time and only opens
+an sACN socket when that option is present. The same aim/intensity values feed:
+
+* `sim.moving_head`, which exposes measured pan/tilt with a slew limit, and
+* `lighting::SacnFixture`, which transmits desired pan/tilt/intensity.
+
+`examples/lighting-hybrid.fugue` demonstrates both adapters and a scene with
+`virtual_head` and `physical_head` objects. SVG/HTML exports and the Bevy HUD
+show object role labels and every desired/measured property value. The Bevy
+window itself is not exercised in CI.
+
+## 6. Authorization
+
+Host-driven signals and events may declare a required capability:
+
+```fugue
+signal level: Signal<F64> = 0.75 capability "lighting.control";
+```
+
+The compiler records it on the source operator. `fugue run` and `fugue sim`
+reject `--input` writes without a matching `--capability NAME`; the CLI prints
+the required capability. `fugue viz` is read-only and has no write path.
+Capabilities are host-boundary checks, not a safety interlock.
+
+## 7. Deferred
+
+Full GDTF/MVR, fixture feedback, discovery and leases, calibrated photometrics,
+real hardware in CI, safety-rated behavior and advanced channel functions are
+not part of this milestone.

@@ -1,8 +1,10 @@
 # Milestone 8 — Calibrated fixtures, authorized inputs and hybrid visualization
 
-**Status:** planned; not implemented. **Target:** DESIGN.md §18.8 — calibrated
-GDTF fixture binding, authorized interactive inputs and hybrid visualization;
-demonstrate the same desired state driving a virtual fixture and sACN hardware.
+**Status:** implemented 8.1–8.7 for the minimal profile below. **Target:**
+DESIGN.md §18.8 — calibrated GDTF fixture binding, authorized interactive inputs
+and hybrid visualization; demonstrate the same desired state driving a virtual
+fixture and sACN hardware. The implemented subset is recorded in
+`docs/LIGHTING.md`; full GDTF/MVR and physical feedback remain deferred.
 
 **Primary decision:** fixture semantics and patches are Fugue values. Rust
 provides the GDTF parser, the sACN encoder and the virtual fixture response. The
@@ -217,17 +219,16 @@ aim.yaw/pitch ──→ sim.moving_head ──→ measured virtual pose
              └──→ lighting.sacn_fixture ──→ sACN effects
 ```
 
-`fugue sim` should accept the same effect sinks as `run`, or provide a
-`--sacn` option, while never opening a physical device by default. A loopback
-sACN receiver verifies:
+`fugue sim` accepts the same `--sacn` sink as `run`, while never opening a
+physical device by default. A loopback sACN receiver verifies:
 
 * expected universe and channel offsets;
 * intensity scaling and clamp behavior;
 * pan/tilt conversion and fine-channel ordering;
 * virtual measured response remains distinct from transmitted desired values.
 
-The first hybrid test runs in virtual time. Real-time pacing and hardware
-in-the-loop timing are separate, explicitly authorized tests.
+The hybrid test runs in virtual time. Real-time pacing and hardware-in-the-loop
+timing remain separate, explicitly authorized tests.
 
 ## 9. Authorization and security
 
@@ -243,17 +244,18 @@ in-the-loop timing are separate, explicitly authorized tests.
 
 | Step | Deliverable | Exit test | Status |
 |---|---|---|---|
-| 8.0 | This plan and fixture/patch decisions | Reader can reproduce scope and gaps | planned |
-| 8.1 | `lib/lighting` profile/patch records and source fixture module | source patch and fixture module type-check | planned |
-| 8.2 | Minimal GDTF importer and profile validation | a sample `.gdtf` maps pan/tilt/dimmer; unsupported profiles fail closed | planned |
-| 8.3 | Patch validator and CLI `check` diagnostics | overlap/range/footprint/limit failures are reported | planned |
-| 8.4 | Authorized host inputs | unauthorized input writes fail; authorized writes commit | planned |
-| 8.5 | sACN fixture adapter and loopback test | same desired state drives virtual fixture and sACN receiver | planned |
-| 8.6 | Hybrid visualization and desired/measured presentation | viewer labels virtual/physical and desired/measured state | planned |
-| 8.7 | Examples, lockfile, docs and closeout | one command reproduces the hybrid demo; deferrals documented | planned |
+| 8.0 | This plan and fixture/patch decisions | Reader can reproduce scope and gaps | done |
+| 8.1 | `lib/lighting` profile/patch records and source fixture module | source patch and fixture module type-check | done |
+| 8.2 | Minimal GDTF importer and profile validation | a sample `.gdtf` maps pan/tilt/dimmer; unsupported profiles fail closed | done |
+| 8.3 | Patch validator and CLI `check` diagnostics | overlap/range/footprint/limit failures are reported | done |
+| 8.4 | Authorized host inputs | unauthorized input writes fail; authorized writes commit | done |
+| 8.5 | sACN fixture adapter and loopback test | same desired state drives virtual fixture and sACN receiver | done |
+| 8.6 | Hybrid visualization and desired/measured presentation | viewer labels virtual/physical and desired/measured state | done |
+| 8.7 | Examples, lockfile, docs and closeout | one command reproduces the hybrid demo; deferrals documented | done |
 
-8.1 and 8.2 are the critical path. 8.4 can proceed independently once the
-capability syntax is fixed. 8.5 requires a stable patch/profile model.
+8.1 and 8.2 were the critical path. The capability syntax is implemented on
+top-level signal/event bindings; propagation through deployment bindings is
+still deferred. 8.5 uses the validated patch/profile model.
 
 ## 11. Acceptance mapping
 

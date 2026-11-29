@@ -586,8 +586,9 @@ fn packages_command_reports_packages_and_lock_state() {
     let path = example_path("sequence-look.fugue");
     let (code, stdout, stderr) = run(&["packages", &path], None);
     assert_eq!(code, 0, "stderr: {stderr}");
-    assert!(stdout.contains("packages: 3"), "{stdout}");
+    assert!(stdout.contains("packages: 4"), "{stdout}");
     assert!(stdout.contains("fugue.lock (current)"), "{stdout}");
+    assert!(stdout.contains("lighting 0.1.0"), "{stdout}");
     assert!(stdout.contains("std 0.1.0"), "{stdout}");
     assert!(stdout.contains("time 0.1.0"), "{stdout}");
 
@@ -595,7 +596,7 @@ fn packages_command_reports_packages_and_lock_state() {
     assert_eq!(code, 0, "stderr: {stderr}");
     let value: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(value["lock"]["state"], "current");
-    assert_eq!(value["packages"].as_array().unwrap().len(), 3);
+    assert_eq!(value["packages"].as_array().unwrap().len(), 4);
 
     let (code, stdout, stderr) = run(&["packages", &path, "--locked"], None);
     assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");

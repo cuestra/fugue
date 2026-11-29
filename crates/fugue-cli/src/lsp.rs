@@ -268,9 +268,32 @@ impl LanguageServer for Backend {
             }
         } else {
             for keyword in [
-                "asset", "action", "clock", "deploy", "do", "edge", "else", "event", "expand",
-                "if", "import", "input", "let", "module", "node", "on", "output", "place",
-                "record", "return", "signal", "state", "true", "false", "use",
+                "asset",
+                "action",
+                "capability",
+                "clock",
+                "deploy",
+                "do",
+                "edge",
+                "else",
+                "event",
+                "expand",
+                "if",
+                "import",
+                "input",
+                "let",
+                "module",
+                "node",
+                "on",
+                "output",
+                "place",
+                "record",
+                "return",
+                "signal",
+                "state",
+                "true",
+                "false",
+                "use",
             ] {
                 if keyword.starts_with(prefix) {
                     items.push(CompletionItem {

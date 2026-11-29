@@ -86,12 +86,14 @@ docs/MEDIA.md          implemented media profile, reproduction and deferrals
 docs/MILESTONE_5.md    clocks, lifecycle, timing and coordinated-playback plan/status
 docs/MILESTONE_6.md    text frontend, CLI, diagnostics and frontend-equivalence plan/status
 docs/MILESTONE_7.md    spatial schemas, Fugue transforms and headless simulation plan
-docs/MILESTONE_8.md    calibrated fixtures, authorized inputs and hybrid visualization plan
+docs/MILESTONE_8.md    calibrated fixtures, authorized inputs and hybrid visualization plan/status
+docs/LIGHTING.md       implemented fixture profiles, patches, GDTF subset and sACN output
 docs/CLI.md            implemented text subset, CLI commands, diagnostics and deferrals
 docs/AUDIO_GRAPH.md    implemented A.1–A.6 graph-driven asset, player and CPAL audio profile
 docs/CORE.md           implemented package-backed modules, events, handlers, actions and stdlib time
 lib/std/               TOML-manifested source standard library (signal and time packages)
 lib/spatial/           source spatial records, transforms and aim modules
+lib/lighting/          source fixture profiles, patches and sACN adapter module
 fugue.lock              resolved source-package versions and paths for the repository examples
 docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits

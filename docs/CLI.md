@@ -29,18 +29,18 @@ diagnostic is rendered.
 ## 2. Commands
 
 ```text
-fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]
+fugue check FILE [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]
 fugue fmt FILE [--check]
 fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]
 fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
 fugue registry [--registry demo] [--json]
 fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]
 fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]
-fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] \
+fugue run FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--virtual] \
              [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] \
              [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] \
              [--package-root DIR] [--lockfile PATH] [--locked] [--json] [--registry demo]
-fugue sim FILE [--input NAME=VALUE]... [--advance DURATION] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
+fugue sim FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--sacn HOST:PORT] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
 fugue viz FILE [--output PATH] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]
 fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]
 fugue --version
@@ -80,8 +80,11 @@ an explicit `--package` overrides automatic discovery.
 
 Parses, resolves, lowers and validates the source, then prints diagnostics.
 Spatial scene structures are additionally checked for unique IDs, parent
-existence/cycles and resolvable property ports. Warnings do not fail the command
-unless `--deny-warnings` is given.
+existence/cycles and resolvable property ports. Lighting patches are checked
+against GDTF profiles under the source directory's `assets/` root or
+`--asset-root DIR`: duplicate IDs, missing profiles/modes, universe/address
+ranges, channel footprints, overlapping patches and pan/tilt limits. Warnings do
+not fail the command unless `--deny-warnings` is given.
 
 ```sh
 cat > /tmp/level.fugue <<'EOF'
@@ -233,7 +236,8 @@ Behavior:
 
 * declared input initial values seed the first commit;
 * `--input NAME=VALUE` may be repeated; `NAME` may be an input operator name
-  such as `rms` or the full endpoint `rms.out`;
+  such as `rms` or the full endpoint `rms.out`. A source input declared with
+  `capability "name"` also requires `--capability name`;
 * values are parsed from the input port schema (`F64`, `I64`, `Bool`, `String`,
   `Duration`, `Unit`);
 * `--advance` sets the logical end time; in real-time mode it is the wall-clock
@@ -251,8 +255,10 @@ Behavior:
   instant;
 * all output ports are observed so a graph without explicit exports still
   shows useful values, including host inputs;
-* `--sacn HOST:PORT` sends effects with label `sacn` as E1.31 packets; payload
-  fields `universe`, `channel`, `level` and `priority` are required;
+* `--sacn HOST:PORT` sends effects with label `sacn` as E1.31 packets. Fixture
+  effects with label `lighting.fixture` are resolved through the GDTF profile
+  under `--asset-root` and sent as one multi-channel frame; their profile,
+  mode, universe, address, pan, tilt and intensity fields are required;
 * `--osc HOST:PORT` sends every effect as an OSC message at
   `/fugue/<operator>/<label>` with alternating key/value arguments;
 * effects are also printed locally. `run` is a local executor probe, not a
@@ -294,11 +300,13 @@ effects:
 
 Runs a graph with virtual time and the built-in virtual spatial devices. It is
 equivalent to a run with virtual time, but never opens an audio or lighting
-device:
+device unless `--sacn HOST:PORT` is given. `--sacn` lets the same graph drive a
+virtual head and a physical fixture adapter in one deterministic run:
 
 ```sh
 fugue sim examples/spatial-aim.fugue --virtual
-fugue sim examples/spatial-aim.fugue --advance 3s --json
+fugue sim examples/lighting-hybrid.fugue --package-root lib \
+  --asset-root examples/assets --sacn 127.0.0.1:5568
 ```
 
 The current virtual device is `sim.moving_head`: it consumes desired pan/tilt
@@ -323,9 +331,11 @@ Non-empty object `geometry` paths are loaded through Bevy's glTF asset loader
 into `WorldAssetRoot` entities. Paths are relative to the source directory's
 `assets/` root by default: `examples/spatial-scene.fugue` uses
 `examples/assets/spatial-scene.gltf`; `--asset-root DIR` overrides the root.
-Missing/failed geometry is marked on the object while control continues. CI tests
-exercise the Bevy ECS synchronization and feed systems rather than opening a
-window; camera framing and stale/delta protocols remain follow-up work.
+Missing/failed geometry is marked on the object while control continues. A
+startup HUD and SVG/HTML labels show object IDs, virtual/physical role labels and
+desired/measured property values; the Bevy ECS tests exercise synchronization
+without opening a window. Camera framing, stale/delta protocols and full
+interactive controls remain follow-up work.
 
 ### `lsp`
 
@@ -470,8 +480,9 @@ trip, plus registry and package introspection output.
   assets in `Graph` remain A.7 work in `docs/AUDIO_GRAPH.md`. Sequence actions
   beyond deterministic input writes and finite effect plans (fades, dynamic
   targets, pause and seek) remain deferred.
-* Spatial scene bind/observe, camera framing/stale-delta protocols, GDTF/MVR
-  and physical fixture output.
+* Spatial scene bind/observe, camera framing/stale-delta protocols, full
+  GDTF/MVR interchange, measured fixture feedback and hardware-in-the-loop
+  timing. The implemented subset is documented in `docs/LIGHTING.md`.
 * Explicit output/capture bindings, export inference and textual delayed edges.
 * `fugue deploy` and a live REPL plus richer editor features beyond
   diagnostics and whole-document formatting.

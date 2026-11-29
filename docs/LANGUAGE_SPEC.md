@@ -44,7 +44,7 @@ import     = "import" path [ "::" "{" ident { "," ident } "}" ] ";" ;
 clock      = "clock" ident "=" expr ";" ;
 node       = "node" ident ";" ;
 placement  = "@" ident ;
-binding    = [ placement ] ("let" | "signal" | "event") ident [ ":" type ] "=" expr ";" ;
+binding    = [ placement ] ("let" | "signal" | "event") ident [ ":" type ] "=" expr [ "capability" string ] ";" ;
 connection = [ placement ] expr "<-" expr ";" ;
 handler    = "on" path [ "(" ident ")" ] "{" { action } "}" ;
 action     = [ "do" ] expr ";" ;
