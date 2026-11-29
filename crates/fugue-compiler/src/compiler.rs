@@ -1830,6 +1830,14 @@ impl<'r> Lowerer<'r> {
     }
 
     fn lower_binding(&mut self, binding: &Binding) {
+        if binding.capability.is_some() && binding.kind == BindingKind::Let {
+            self.error(
+                "E_INPUT_CAPABILITY",
+                "`capability` is only valid on signal or event sources",
+                binding.span,
+            );
+            return;
+        }
         let binding_id = OperatorId::new(self.scoped_id(&binding.name));
         if self.symbols.contains_key(&binding.name)
             || self.elab_values.contains_key(&binding.name)
@@ -1960,7 +1968,7 @@ impl<'r> Lowerer<'r> {
                         params,
                         ports: vec![PortSchema::output("out", schema.clone())],
                         execution: ExecutionClass::Pure,
-                        capabilities: Vec::new(),
+                        capabilities: binding.capability.iter().cloned().collect(),
                         placement: binding.placement.as_ref().map(NodeName::new),
                         externally_driven: true,
                         label: None,
@@ -2005,6 +2013,12 @@ impl<'r> Lowerer<'r> {
                         );
                         return;
                     }
+                    if let Some(capability) = &binding.capability {
+                        if !self.apply_input_capability(&symbol.endpoint, capability, binding.span)
+                        {
+                            return;
+                        }
+                    }
                     self.symbols.insert(binding.name.clone(), symbol);
                 }
             }
@@ -2046,6 +2060,15 @@ impl<'r> Lowerer<'r> {
                                 binding.span,
                             );
                         } else {
+                            if let Some(capability) = &binding.capability
+                                && !self.apply_input_capability(
+                                    &symbol.endpoint,
+                                    capability,
+                                    binding.span,
+                                )
+                            {
+                                return;
+                            }
                             self.symbols.insert(binding.name.clone(), symbol);
                         }
                     }
@@ -2069,6 +2092,15 @@ impl<'r> Lowerer<'r> {
                                 binding.span,
                             );
                         } else {
+                            if let Some(capability) = &binding.capability
+                                && !self.apply_input_capability(
+                                    &symbol.endpoint,
+                                    capability,
+                                    binding.span,
+                                )
+                            {
+                                return;
+                            }
                             self.symbols.insert(binding.name.clone(), symbol);
                         }
                     }
@@ -2107,9 +2139,45 @@ impl<'r> Lowerer<'r> {
                     );
                     return;
                 }
+                if let Some(capability) = &binding.capability
+                    && !self.apply_input_capability(&symbol.endpoint, capability, binding.span)
+                {
+                    return;
+                }
                 self.symbols.insert(binding.name.clone(), symbol);
             }
         }
+    }
+
+    fn apply_input_capability(
+        &mut self,
+        endpoint: &Endpoint,
+        capability: &str,
+        span: Span,
+    ) -> bool {
+        let Some(operator) = self
+            .graph
+            .operators
+            .iter_mut()
+            .find(|operator| operator.id == endpoint.operator)
+        else {
+            self.error(
+                "E_INPUT_CAPABILITY",
+                "a capability can only be attached to a host-driven input",
+                span,
+            );
+            return false;
+        };
+        if !operator.externally_driven {
+            self.error(
+                "E_INPUT_CAPABILITY",
+                "a capability can only be attached to a host-driven input",
+                span,
+            );
+            return false;
+        }
+        operator.capabilities.push(capability.to_owned());
+        true
     }
 
     fn lower_connection(&mut self, connection: &Connection) {

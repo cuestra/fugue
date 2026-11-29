@@ -518,6 +518,11 @@ impl Parser {
         };
         self.expect_punct(TokenKind::Eq)?;
         let expr = self.parse_expr()?;
+        let capability = if self.eat_ident("capability") {
+            Some(self.expect_string()?)
+        } else {
+            None
+        };
         let end = self.expect_semicolon()?;
         Ok(Binding {
             placement,
@@ -525,6 +530,7 @@ impl Parser {
             name,
             ty,
             expr,
+            capability,
             span: start.join(end),
         })
     }

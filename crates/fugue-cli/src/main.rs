@@ -27,6 +27,7 @@ use serde_json::{Value as JsonValue, json};
 #[derive(Default)]
 struct RunOptions {
     inputs: Vec<String>,
+    capabilities: Vec<String>,
     advance: Option<String>,
     virtual_time: bool,
     sacn: Option<String>,
@@ -67,6 +68,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut path = None;
     let mut registry_name = None;
     let mut inputs = Vec::new();
+    let mut capabilities = Vec::new();
     let mut advance = None;
     let mut virtual_time = false;
     let mut sacn = None;
@@ -107,6 +109,14 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     return Err(format!("input `{value}` must be NAME=VALUE"));
                 }
                 inputs.push(value.clone());
+            }
+            "--capability" => {
+                index += 1;
+                capabilities.push(
+                    args.get(index)
+                        .ok_or_else(|| "`--capability` needs a name".to_owned())?
+                        .clone(),
+                );
             }
             "--advance" => {
                 index += 1;
@@ -386,6 +396,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 &registry,
                 &RunOptions {
                     inputs,
+                    capabilities,
                     advance,
                     virtual_time: true,
                     sacn: None,
@@ -412,6 +423,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 &registry,
                 &RunOptions {
                     inputs,
+                    capabilities,
                     advance,
                     virtual_time,
                     sacn,
@@ -923,6 +935,10 @@ fn run_graph(
             .ok_or_else(|| format!("input `{name}` has no declared port schema"))?;
         let value =
             parse_input_value(&schema, raw).map_err(|error| format!("input `{name}`: {error}"))?;
+        if let Err(error) = authorize_input(graph, endpoint, &options.capabilities) {
+            eprintln!("fugue run: cannot emit `{name}`: {error}");
+            return Ok(ExitCode::from(1));
+        }
         if let Err(error) = emit_value(&mut exec, endpoint, value) {
             eprintln!("fugue run: cannot emit `{name}`: {error}");
             render_runtime_diagnostics(&exec);
@@ -1376,6 +1392,20 @@ fn value_to_osc(value: &Value) -> OscArg {
     }
 }
 
+fn authorize_input(graph: &Graph, endpoint: &Endpoint, granted: &[String]) -> Result<(), String> {
+    let Some(operator) = graph.operator(&endpoint.operator) else {
+        return Err(format!("input `{endpoint}` has no source operator"));
+    };
+    for capability in &operator.capabilities {
+        if !granted.iter().any(|item| item == capability) {
+            return Err(format!(
+                "input `{endpoint}` requires capability `{capability}`; pass `--capability {capability}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn find_input<'a>(graph: &'a Graph, name: &str) -> Result<&'a Endpoint, String> {
     let mut matches = graph
         .inputs
@@ -1618,7 +1648,8 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue registry [--registry demo] [--json]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue sim FILE [--input NAME=VALUE]... [--advance DURATION] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue viz FILE [--output PATH] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.
+        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue registry [--registry demo] [--json]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue sim FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue viz FILE [--output PATH] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.
+--capability grants a host input capability declared by the source.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.
 sim runs a graph with virtual devices and virtual time.
 viz opens a read-only Bevy scene or exports SVG/HTML with --output.
 lsp serves diagnostics and formatting over Language Server Protocol stdio.",

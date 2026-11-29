@@ -196,6 +196,35 @@ node foh;
 }
 
 #[test]
+fn host_input_capabilities_are_enforced() {
+    let source = "signal secret: Signal<F64> = 0.0 capability \"lighting.control\";\nlet out = demo.clamp(secret);\n";
+    let (code, stdout, stderr) = run(
+        &["run", "-", "--input", "secret=0.5", "--virtual"],
+        Some(source),
+    );
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        stderr.contains("requires capability `lighting.control`"),
+        "{stderr}"
+    );
+
+    let (code, stdout, stderr) = run(
+        &[
+            "run",
+            "-",
+            "--input",
+            "secret=0.5",
+            "--capability",
+            "lighting.control",
+            "--virtual",
+        ],
+        Some(source),
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("secret.out = 0.5"), "{stdout}");
+}
+
+#[test]
 fn check_loads_source_package_modules() {
     let scratch = std::env::temp_dir().join(format!(
         "fugue-cli-package-{}-{}",

@@ -82,6 +82,8 @@ pub struct Binding {
     pub name: String,
     pub ty: Option<TypeExpr>,
     pub expr: Expr,
+    /// Optional capability required from a host before it may write this input.
+    pub capability: Option<String>,
     pub span: Span,
 }
 

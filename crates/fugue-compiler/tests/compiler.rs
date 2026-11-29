@@ -791,3 +791,27 @@ fn placement_and_deploy_checks_are_structured() {
         .contains(&"E_UNKNOWN_CLOCK")
     );
 }
+
+#[test]
+fn capability_is_attached_to_a_host_input() {
+    let source = "signal secret: Signal<F64> = 0.0 capability \"lighting.control\";\nlet out = test.mul2(secret);\n";
+    let output = compile("fugue", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    let input = graph.inputs.first().expect("host input");
+    let operator = graph.operator(&input.operator).unwrap();
+    assert_eq!(operator.capabilities, vec!["lighting.control"]);
+}
+
+#[test]
+fn capability_on_let_is_rejected() {
+    let source = "let out = test.mul2(1.0) capability \"x\";\n";
+    let output = compile("fugue", source, &registry());
+    assert!(output.has_errors());
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .any(|item| item.code == "E_INPUT_CAPABILITY")
+    );
+}
