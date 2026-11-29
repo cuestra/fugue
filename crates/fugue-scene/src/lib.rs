@@ -5,7 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fugue_ir::{Endpoint, Graph, Structure, StructureValue};
+use fugue_ir::{Endpoint, Graph, Structure, StructureValue, Tag, Value};
+use fugue_runtime::Executor;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneDiagnostic {
@@ -31,12 +32,20 @@ pub fn validate_graph(graph: &Graph) -> Vec<SceneDiagnostic> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct ScenePropertySnapshot {
+    pub name: String,
+    pub port: String,
+    pub value: Option<Value>,
+    pub tag: Option<Tag>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct SceneObjectSnapshot {
     pub id: String,
     pub schema: String,
     pub parent: String,
     pub position: (f64, f64, f64),
-    pub properties: Vec<(String, String)>,
+    pub properties: Vec<ScenePropertySnapshot>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,10 +92,12 @@ pub fn snapshot(graph: &Graph) -> Option<SceneSnapshot> {
                 let StructureValue::Record(property) = property else {
                     return None;
                 };
-                Some((
-                    string_field(property, "name")?,
-                    string_field(property, "port")?,
-                ))
+                Some(ScenePropertySnapshot {
+                    name: string_field(property, "name")?,
+                    port: string_field(property, "port")?,
+                    value: None,
+                    tag: None,
+                })
             })
             .collect();
         result.push(SceneObjectSnapshot {
@@ -101,6 +112,22 @@ pub fn snapshot(graph: &Graph) -> Option<SceneSnapshot> {
         scene_id: structure.id.clone(),
         objects: result,
     })
+}
+
+/// Capture the current committed values for a scene snapshot.
+pub fn capture(graph: &Graph, executor: &Executor) -> Option<SceneSnapshot> {
+    let mut snapshot = snapshot(graph)?;
+    let tag = executor.commits().last().copied();
+    for object in &mut snapshot.objects {
+        for property in &mut object.properties {
+            let Some((operator, port)) = property.port.rsplit_once('.') else {
+                continue;
+            };
+            property.value = executor.latest(&Endpoint::new(operator, port)).cloned();
+            property.tag = tag;
+        }
+    }
+    Some(snapshot)
 }
 
 pub fn is_spatial_scene(schema: &str) -> bool {
@@ -304,4 +331,81 @@ fn as_string(value: &StructureValue) -> Option<String> {
 
 fn error(code: &'static str, message: String) -> SceneDiagnostic {
     SceneDiagnostic { code, message }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use fugue_ir::{
+        ExecutionClass, Graph, OperatorInstance, ParamMap, PortSchema, Structure, StructureValue,
+        Value, schema::signal_of,
+    };
+    use fugue_sdk::Registry;
+    use fugue_sdk::builder::{CORE_VERSION, SOURCE_KIND};
+
+    use super::*;
+
+    #[test]
+    fn capture_reads_committed_property_values() {
+        let mut graph = Graph::new("scene");
+        graph.operators.push(OperatorInstance {
+            id: "tracking".into(),
+            kind: SOURCE_KIND.to_owned(),
+            version: CORE_VERSION.to_owned(),
+            params: ParamMap::new().with("initial", 0.2),
+            ports: vec![PortSchema::output("out", signal_of::<f64>())],
+            execution: ExecutionClass::Pure,
+            capabilities: Vec::new(),
+            placement: None,
+            externally_driven: true,
+            label: None,
+            source: None,
+        });
+        graph.inputs.push(Endpoint::new("tracking", "out"));
+        let object = StructureValue::Record(BTreeMap::from([
+            ("id".to_owned(), StructureValue::String("spot".to_owned())),
+            (
+                "schema".to_owned(),
+                StructureValue::String("lighting.moving_head@1".to_owned()),
+            ),
+            ("parent".to_owned(), StructureValue::String(String::new())),
+            (
+                "position".to_owned(),
+                StructureValue::Record(BTreeMap::from([
+                    ("x".to_owned(), StructureValue::F64(0.0)),
+                    ("y".to_owned(), StructureValue::F64(0.0)),
+                    ("z".to_owned(), StructureValue::F64(0.0)),
+                ])),
+            ),
+            (
+                "properties".to_owned(),
+                StructureValue::List(vec![StructureValue::Record(BTreeMap::from([
+                    (
+                        "name".to_owned(),
+                        StructureValue::String("level".to_owned()),
+                    ),
+                    (
+                        "port".to_owned(),
+                        StructureValue::String("tracking.out".to_owned()),
+                    ),
+                ]))]),
+            ),
+        ]));
+        graph.structures.push(Structure {
+            id: "venue".to_owned(),
+            schema: "spatial::Scene".to_owned(),
+            value: StructureValue::Record(BTreeMap::from([(
+                "objects".to_owned(),
+                StructureValue::List(vec![object]),
+            )])),
+        });
+
+        let mut exec = Executor::new(graph.clone(), &Registry::new()).unwrap();
+        exec.start().unwrap();
+        let frame = capture(&graph, &exec).expect("scene frame");
+        assert_eq!(frame.objects[0].properties[0].name, "level");
+        assert_eq!(frame.objects[0].properties[0].value, Some(Value::F64(0.2)));
+        assert!(frame.objects[0].properties[0].tag.is_some());
+    }
 }

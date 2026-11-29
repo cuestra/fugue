@@ -323,7 +323,30 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     .map_err(|error| format!("cannot write `{path}`: {error}"))?;
                 println!("view: {path}");
             } else {
-                fugue_viz::run(snapshot);
+                let (sender, receiver) = std::sync::mpsc::channel();
+                let graph = graph.clone();
+                let registry = registry.clone();
+                let schedules = output.schedules.clone();
+                let snapshot_for_feed = snapshot.clone();
+                let advance = advance
+                    .as_deref()
+                    .and_then(parse_duration)
+                    .unwrap_or_default();
+                let realtime = !virtual_time;
+                std::thread::spawn(move || {
+                    if let Err(error) = run_live_feed(
+                        graph,
+                        registry,
+                        schedules,
+                        snapshot_for_feed,
+                        sender,
+                        advance,
+                        realtime,
+                    ) {
+                        eprintln!("fugue viz: live feed stopped: {error}");
+                    }
+                });
+                fugue_viz::run_live(snapshot, receiver);
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -652,6 +675,53 @@ fn print_packages(report: &PackageReport, json_output: bool) {
             println!("    dependencies: {}", package.dependencies.join(", "));
         }
     }
+}
+
+fn run_live_feed(
+    graph: Graph,
+    registry: Registry,
+    schedules: Vec<ScheduledAction>,
+    snapshot: fugue_scene::SceneSnapshot,
+    sender: std::sync::mpsc::Sender<fugue_scene::SceneSnapshot>,
+    advance: Duration,
+    realtime: bool,
+) -> Result<(), String> {
+    let mut exec = Executor::new(graph.clone(), &registry)
+        .map_err(|error| format!("cannot prepare graph: {error}"))?;
+    exec.start()
+        .map_err(|error| format!("cannot start graph: {error}"))?;
+    for schedule in &schedules {
+        exec.schedule_action(schedule.action.clone(), schedule.at)
+            .map_err(|error| format!("cannot schedule scene action: {error}"))?;
+    }
+    let current = exec.current_instant();
+    let schedule_end = schedules
+        .iter()
+        .map(|schedule| schedule.at.as_nanos())
+        .max()
+        .unwrap_or(current);
+    let end = if advance.as_nanos() > 0 {
+        current.saturating_add(advance.as_nanos())
+    } else {
+        schedule_end
+    };
+    let step = 100_000_000i64;
+    let mut next = current;
+    loop {
+        let frame = fugue_scene::capture(&graph, &exec).unwrap_or_else(|| snapshot.clone());
+        let _ = sender.send(frame);
+        if next >= end {
+            break;
+        }
+        let target = next.saturating_add(step).min(end);
+        exec.advance_to(target)
+            .map_err(|error| format!("cannot advance scene: {error}"))?;
+        next = target;
+        if realtime {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    Ok(())
 }
 
 fn print_inspect(output: &CompileOutput) {

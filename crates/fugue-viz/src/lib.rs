@@ -6,9 +6,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::sync::{Arc, Mutex, mpsc::Receiver};
 
 use bevy::prelude::*;
-use fugue_scene::SceneSnapshot;
+use fugue_scene::{ScenePropertySnapshot, SceneSnapshot};
 
 const WIDTH: f64 = 720.0;
 const HEIGHT: f64 = 480.0;
@@ -92,6 +93,10 @@ pub struct DisplayedScene(pub SceneSnapshot);
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct SceneObjectId(pub String);
 
+/// Latest property names, ports and committed values for one object.
+#[derive(Component, Clone, Debug, Default)]
+pub struct SceneObjectProperties(pub Vec<ScenePropertySnapshot>);
+
 /// Plugin that mirrors scene snapshots into stable Bevy entities.
 pub struct FugueVizPlugin {
     snapshot: SceneSnapshot,
@@ -113,11 +118,16 @@ impl Plugin for FugueVizPlugin {
 fn sync_scene_objects(
     mut commands: Commands,
     scene: Res<DisplayedScene>,
-    mut objects: Query<(Entity, &SceneObjectId, &mut Transform)>,
+    mut objects: Query<(
+        Entity,
+        &SceneObjectId,
+        &mut Transform,
+        &mut SceneObjectProperties,
+    )>,
 ) {
     let mut entities = objects
         .iter()
-        .map(|(entity, id, _)| (id.0.clone(), entity))
+        .map(|(entity, id, _, _)| (id.0.clone(), entity))
         .collect::<BTreeMap<_, _>>();
     let mut seen = BTreeSet::new();
     for object in &scene.0.objects {
@@ -128,23 +138,58 @@ fn sync_scene_objects(
             object.position.2 as f32,
         );
         if let Some(entity) = entities.get(&object.id).copied() {
-            if let Ok((_, _, mut transform)) = objects.get_mut(entity) {
+            if let Ok((_, _, mut transform, mut properties)) = objects.get_mut(entity) {
                 transform.translation = translation;
+                properties.0 = object.properties.clone();
             }
         } else {
             let entity = commands
                 .spawn((
                     SceneObjectId(object.id.clone()),
                     Transform::from_translation(translation),
+                    SceneObjectProperties(object.properties.clone()),
                 ))
                 .id();
             entities.insert(object.id.clone(), entity);
         }
     }
-    for (entity, id, _) in objects.iter() {
+    for (entity, id, _, _) in objects.iter() {
         if !seen.contains(&id.0) {
             commands.entity(entity).despawn();
         }
+    }
+}
+
+/// Live snapshot channel consumed by the Bevy feed system.
+#[derive(Resource)]
+pub struct SceneFeed(Arc<Mutex<Receiver<SceneSnapshot>>>);
+
+/// Plugin that drains a snapshot channel into `DisplayedScene`.
+pub struct FugueLiveFeedPlugin {
+    receiver: Arc<Mutex<Receiver<SceneSnapshot>>>,
+}
+
+impl FugueLiveFeedPlugin {
+    pub fn new(receiver: Receiver<SceneSnapshot>) -> Self {
+        Self {
+            receiver: Arc::new(Mutex::new(receiver)),
+        }
+    }
+}
+
+impl Plugin for FugueLiveFeedPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(SceneFeed(self.receiver.clone()))
+            .add_systems(Update, apply_scene_feed);
+    }
+}
+
+fn apply_scene_feed(feed: Res<SceneFeed>, mut scene: ResMut<DisplayedScene>) {
+    let Ok(receiver) = feed.0.lock() else {
+        return;
+    };
+    while let Ok(snapshot) = receiver.try_recv() {
+        scene.0 = snapshot;
     }
 }
 
@@ -162,10 +207,29 @@ fn setup_camera(mut commands: Commands) {
     commands.spawn(Camera2d);
 }
 
-fn draw_scene(mut gizmos: Gizmos, objects: Query<&Transform, With<SceneObjectId>>) {
-    for transform in &objects {
+fn draw_scene(
+    mut gizmos: Gizmos,
+    objects: Query<(&Transform, Option<&SceneObjectProperties>), With<SceneObjectId>>,
+) {
+    for (transform, properties) in &objects {
         let position = transform.translation.truncate() * 40.0;
-        gizmos.circle_2d(position, 10.0, Color::srgb(0.32, 0.78, 0.72));
+        let intensity = properties
+            .and_then(|properties| {
+                properties
+                    .0
+                    .iter()
+                    .find_map(|property| match property.value {
+                        Some(fugue_ir::Value::F64(value)) => Some(value.clamp(0.0, 1.0)),
+                        _ => None,
+                    })
+            })
+            .unwrap_or(0.5);
+        let color = Color::srgb(
+            0.32 + intensity as f32 * 0.5,
+            0.78 - intensity as f32 * 0.2,
+            0.72,
+        );
+        gizmos.circle_2d(position, 8.0 + intensity as f32 * 8.0, color);
     }
 }
 
@@ -181,6 +245,23 @@ pub fn run(snapshot: SceneSnapshot) {
             ..WindowPlugin::default()
         }))
         .add_plugins(FugueVizPlugin::new(snapshot))
+        .add_plugins(FugueRenderPlugin)
+        .run();
+}
+
+/// Run the Bevy viewport against a live snapshot channel.
+pub fn run_live(snapshot: SceneSnapshot, receiver: Receiver<SceneSnapshot>) {
+    App::new()
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: format!("Fugue scene: {}", snapshot.scene_id),
+                resolution: (1024, 768).into(),
+                ..Window::default()
+            }),
+            ..WindowPlugin::default()
+        }))
+        .add_plugins(FugueVizPlugin::new(snapshot))
+        .add_plugins(FugueLiveFeedPlugin::new(receiver))
         .add_plugins(FugueRenderPlugin)
         .run();
 }
@@ -276,6 +357,7 @@ mod tests {
                     id: "stage".to_owned(),
                     schema: "spatial.group@1".to_owned(),
                     parent: String::new(),
+                    geometry: String::new(),
                     position: (0.0, 0.0, 0.0),
                     properties: Vec::new(),
                 },
@@ -322,5 +404,45 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(objects.len(), 1);
         assert_eq!(objects[0].0, "stage");
+    }
+
+    #[test]
+    fn live_feed_updates_the_displayed_scene() {
+        let initial = SceneSnapshot {
+            scene_id: "stage".to_owned(),
+            objects: Vec::new(),
+        };
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(FugueVizPlugin::new(initial))
+            .add_plugins(FugueLiveFeedPlugin::new(receiver));
+        app.update();
+        sender
+            .send(SceneSnapshot {
+                scene_id: "stage".to_owned(),
+                objects: vec![SceneObjectSnapshot {
+                    id: "spot".to_owned(),
+                    schema: "lighting.moving_head@1".to_owned(),
+                    parent: String::new(),
+                    position: (2.0, 3.0, 0.0),
+                    properties: vec![ScenePropertySnapshot {
+                        name: "level".to_owned(),
+                        port: "tracking.out".to_owned(),
+                        value: Some(fugue_ir::Value::F64(0.75)),
+                        tag: None,
+                    }],
+                }],
+            })
+            .unwrap();
+        app.update();
+        let mut query = app
+            .world_mut()
+            .query::<(&SceneObjectId, &Transform, &SceneObjectProperties)>();
+        let objects = query.iter(app.world()).collect::<Vec<_>>();
+        assert_eq!(objects.len(), 1);
+        assert_eq!(objects[0].0.0, "spot");
+        assert_eq!(objects[0].1.translation, Vec3::new(2.0, 3.0, 0.0));
+        assert_eq!(objects[0].2.0[0].value, Some(fugue_ir::Value::F64(0.75)));
     }
 }

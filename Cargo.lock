@@ -2455,6 +2455,8 @@ name = "fugue-scene"
 version = "0.1.0"
 dependencies = [
  "fugue-ir",
+ "fugue-runtime",
+ "fugue-sdk",
 ]
 
 [[package]]
@@ -2485,6 +2487,7 @@ name = "fugue-viz"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "fugue-ir",
  "fugue-scene",
 ]
 

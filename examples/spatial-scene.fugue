@@ -5,6 +5,23 @@
 //   fugue inspect examples/spatial-scene.fugue --package-root lib
 
 import spatial;
+import time;
+
+signal tracking: Signal<F64> = 0.2;
+let tracking_level = demo.clamp(tracking);
+
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(2s);
+
+let animation = time::Sequence {
+    start: start;
+    stop: stop;
+    steps: [
+        time::Step { at: 0s; action: action { tracking.emit(0.2); }; },
+        time::Step { at: 1s; action: action { tracking.emit(0.9); }; },
+        time::Step { at: 2s; action: action { tracking.emit(0.4); }; },
+    ];
+};
 
 structure venue: spatial::Scene = spatial::Scene {
     objects: [
@@ -30,6 +47,10 @@ structure venue: spatial::Scene = spatial::Scene {
                 z: 6.0;
             };
             properties: [
+                spatial::Property {
+                    name: "level";
+                    port: "tracking.out";
+                },
             ];
         },
     ];
