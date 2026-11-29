@@ -146,12 +146,12 @@ impl ControlOperator for Changes {
         let current = value
             .as_f64()
             .ok_or_else(|| OperatorError::new("changes value is not an f64"))?;
-        if let Some(previous) = self.previous {
-            if previous != current {
-                outputs
-                    .set_raw("out", Value::F64(current))
-                    .map_err(|error| OperatorError::new(error.to_string()))?;
-            }
+        if let Some(previous) = self.previous
+            && previous != current
+        {
+            outputs
+                .set_raw("out", Value::F64(current))
+                .map_err(|error| OperatorError::new(error.to_string()))?;
         }
         self.previous = Some(current);
         Ok(())

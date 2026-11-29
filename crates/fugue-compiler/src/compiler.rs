@@ -1682,14 +1682,14 @@ impl<'r> Lowerer<'r> {
                         })
                     {
                         let output = segments[0].clone();
-                        if let Some(source) = self.lower_expr(&connection.source) {
-                            if outputs.insert(output.clone(), source).is_some() {
-                                self.error(
-                                    "E_MULTIPLE_PRODUCERS",
-                                    format!("module output `{output}` has more than one producer"),
-                                    connection.span,
-                                );
-                            }
+                        if let Some(source) = self.lower_expr(&connection.source)
+                            && outputs.insert(output.clone(), source).is_some()
+                        {
+                            self.error(
+                                "E_MULTIPLE_PRODUCERS",
+                                format!("module output `{output}` has more than one producer"),
+                                connection.span,
+                            );
                         }
                     } else {
                         self.lower_connection(connection);
@@ -2268,16 +2268,14 @@ impl<'r> Lowerer<'r> {
                 }
                 if segments.len() == 2 {
                     let operator = OperatorId::new(&segments[0]);
-                    if let Some(instance) = self.graph.operator(&operator) {
-                        let port = &segments[1];
-                        if let Some(schema_port) = instance.port(port) {
-                            if schema_port.direction == Direction::Output {
-                                return Some(Symbol {
-                                    endpoint: Endpoint::new(operator, port),
-                                    schema: schema_port.schema.clone(),
-                                });
-                            }
-                        }
+                    if let Some(instance) = self.graph.operator(&operator)
+                        && let Some(schema_port) = instance.port(&segments[1])
+                        && schema_port.direction == Direction::Output
+                    {
+                        return Some(Symbol {
+                            endpoint: Endpoint::new(operator, &segments[1]),
+                            schema: schema_port.schema.clone(),
+                        });
                     }
                 }
                 self.error(
@@ -2614,15 +2612,15 @@ impl<'r> Lowerer<'r> {
                 return None;
             }
         };
-        if let Some(node) = placement {
-            if !self.nodes.contains(node) {
-                self.error(
-                    "E_UNKNOWN_NODE",
-                    format!("placement names undeclared node `{node}`"),
-                    span,
-                );
-                return None;
-            }
+        if let Some(node) = placement
+            && !self.nodes.contains(node)
+        {
+            self.error(
+                "E_UNKNOWN_NODE",
+                format!("placement names undeclared node `{node}`"),
+                span,
+            );
+            return None;
         }
         let id = OperatorId::new(instance_id);
         if self.graph.operator(&id).is_some() {

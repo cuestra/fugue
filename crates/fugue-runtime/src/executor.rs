@@ -1641,13 +1641,13 @@ impl Executor {
             }
             let microstep = self.microsteps_used;
             let tag = Tag::new(self.epoch, logical_ns, microstep);
-            if self.recording {
-                if let Some(event) = self.trace_event(tag, cause) {
-                    self.recorded
-                        .as_mut()
-                        .expect("recording implies a trace buffer")
-                        .push(event);
-                }
+            if self.recording
+                && let Some(event) = self.trace_event(tag, cause)
+            {
+                self.recorded
+                    .as_mut()
+                    .expect("recording implies a trace buffer")
+                    .push(event);
             }
             self.execute_tag(logical_ns, microstep, cause)?;
         }

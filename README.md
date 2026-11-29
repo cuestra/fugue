@@ -4,9 +4,10 @@ A Rust-native runtime for distributed, time-aware, heterogeneous dataflow:
 show control, installations, audio, video, device orchestration. The design and
 the language are drafted in `docs/`.
 
-This repository has **milestones 1–6 of `docs/DESIGN.md` §18 complete**, plus
+This repository requires Rust 1.97.1 or newer. It has **milestones 1–6 of
+`docs/DESIGN.md` §18 complete**, plus
 the Milestone 7 spatial subset: Fugue transforms/aim, scene validation, virtual
-moving-head simulation and a read-only SVG/HTML viewport. The local layer,
+moving-head simulation and a read-only Bevy viewport with SVG/HTML export. The local layer,
 two-node distributed control profile, media vertical slice, clock/lifecycle
 playback and text frontend with a `fugue` CLI are all in place.
 The local layer is graph IR, validation, a typed Rust builder, a manual operator
@@ -71,7 +72,7 @@ crates/fugue-cli       the `fugue` binary: check, inspect, build, run and lsp
 crates/fugue-spatial   spatial math primitives and schemas for the Fugue spatial library
 crates/fugue-scene     scene descriptor validation and snapshots
 crates/fugue-sim       virtual spatial devices and deterministic scenarios
-crates/fugue-viz       read-only scene snapshots and lightweight SVG/HTML rendering
+crates/fugue-viz       Bevy-backed read-only scene viewport with SVG/HTML export
 crates/fugue-demo      audio/lighting and scheduled-playback fixtures, children and tests
 examples/*.fugue       runnable text-frontend examples; see examples/README.md
 docs/LANGUAGE_SPEC.md  language draft (0.3)

@@ -225,19 +225,19 @@ fn decode_source(
                 "decoder reported zero channels".to_owned(),
             ));
         }
-        if let Some(declared) = declared_rate {
-            if declared != rate {
-                return Err(AudioError::FormatMismatch(format!(
-                    "track declares {declared} Hz, decoder reports {rate} Hz"
-                )));
-            }
+        if let Some(declared) = declared_rate
+            && declared != rate
+        {
+            return Err(AudioError::FormatMismatch(format!(
+                "track declares {declared} Hz, decoder reports {rate} Hz"
+            )));
         }
-        if let Some(declared) = declared_channels {
-            if declared != channel_count {
-                return Err(AudioError::FormatMismatch(format!(
-                    "track declares {declared} channels, decoder reports {channel_count}"
-                )));
-            }
+        if let Some(declared) = declared_channels
+            && declared != channel_count
+        {
+            return Err(AudioError::FormatMismatch(format!(
+                "track declares {declared} channels, decoder reports {channel_count}"
+            )));
         }
         check_channels(channel_count, limits)?;
         let Ok(channel_count_u16) = u16::try_from(channel_count) else {

@@ -189,15 +189,14 @@ impl LanguageServer for Backend {
     }
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
-        if let Some(text) = params.text {
-            if let Some(document) = self
+        if let Some(text) = params.text
+            && let Some(document) = self
                 .documents
                 .lock()
                 .unwrap()
                 .get_mut(&params.text_document.uri)
-            {
-                document.text = text;
-            }
+        {
+            document.text = text;
         }
         self.publish(params.text_document.uri).await;
     }

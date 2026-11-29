@@ -312,20 +312,18 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 eprintln!("fugue viz: graph has no spatial::Scene structure");
                 return Ok(ExitCode::from(1));
             };
-            let html = view_output
-                .as_deref()
-                .is_some_and(|path| path.ends_with(".html") || path.ends_with(".htm"));
-            let content = if html {
-                fugue_viz::render_html(&snapshot)
-            } else {
-                fugue_viz::render_svg(&snapshot)
-            };
             if let Some(path) = &view_output {
+                let html = path.ends_with(".html") || path.ends_with(".htm");
+                let content = if html {
+                    fugue_viz::render_html(&snapshot)
+                } else {
+                    fugue_viz::render_svg(&snapshot)
+                };
                 std::fs::write(path, content)
                     .map_err(|error| format!("cannot write `{path}`: {error}"))?;
                 println!("view: {path}");
             } else {
-                print!("{content}");
+                fugue_viz::run(snapshot);
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -1499,6 +1497,8 @@ fn json_string(value: &str) -> String {
 fn print_help() {
     println!(
         "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue registry [--registry demo] [--json]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue sim FILE [--input NAME=VALUE]... [--advance DURATION] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue viz FILE [--output PATH] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.
+sim runs a graph with virtual devices and virtual time.
+viz opens a read-only Bevy scene or exports SVG/HTML with --output.
 lsp serves diagnostics and formatting over Language Server Protocol stdio.",
         env!("CARGO_PKG_VERSION")
     );

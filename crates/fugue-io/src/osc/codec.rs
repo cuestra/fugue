@@ -126,7 +126,7 @@ fn decode_bundle(bytes: &[u8], depth: usize) -> Result<OscPacket, OscError> {
             ));
         }
         let size = size as usize;
-        if size % 4 != 0 {
+        if !size.is_multiple_of(4) {
             return Err(OscError::Malformed(
                 "bundle element size is not a multiple of four".to_owned(),
             ));
@@ -289,7 +289,7 @@ fn write_string(output: &mut Vec<u8>, value: &str) -> Result<(), OscError> {
 }
 
 fn pad_to_four(output: &mut Vec<u8>) {
-    while output.len() % 4 != 0 {
+    while !output.len().is_multiple_of(4) {
         output.push(0);
     }
 }

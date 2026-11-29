@@ -4,8 +4,10 @@
 //! SVG/HTML from a scene snapshot. A GPU/glTF backend can replace the drawing
 //! layer without giving the viewer any write path into the executor.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
+use bevy::prelude::*;
 use fugue_scene::SceneSnapshot;
 
 const WIDTH: f64 = 720.0;
@@ -80,6 +82,107 @@ pub fn render_html(snapshot: &SceneSnapshot) -> String {
         escape(&snapshot.scene_id),
         render_svg(snapshot)
     )
+}
+
+/// Bevy resource holding the snapshot currently displayed.
+#[derive(Resource, Clone, Debug)]
+pub struct DisplayedScene(pub SceneSnapshot);
+
+/// Stable Fugue object identity attached to a Bevy entity.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct SceneObjectId(pub String);
+
+/// Plugin that mirrors scene snapshots into stable Bevy entities.
+pub struct FugueVizPlugin {
+    snapshot: SceneSnapshot,
+}
+
+impl FugueVizPlugin {
+    pub fn new(snapshot: SceneSnapshot) -> Self {
+        Self { snapshot }
+    }
+}
+
+impl Plugin for FugueVizPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(DisplayedScene(self.snapshot.clone()))
+            .add_systems(Update, sync_scene_objects);
+    }
+}
+
+fn sync_scene_objects(
+    mut commands: Commands,
+    scene: Res<DisplayedScene>,
+    mut objects: Query<(Entity, &SceneObjectId, &mut Transform)>,
+) {
+    let mut entities = objects
+        .iter()
+        .map(|(entity, id, _)| (id.0.clone(), entity))
+        .collect::<BTreeMap<_, _>>();
+    let mut seen = BTreeSet::new();
+    for object in &scene.0.objects {
+        seen.insert(object.id.clone());
+        let translation = Vec3::new(
+            object.position.0 as f32,
+            object.position.1 as f32,
+            object.position.2 as f32,
+        );
+        if let Some(entity) = entities.get(&object.id).copied() {
+            if let Ok((_, _, mut transform)) = objects.get_mut(entity) {
+                transform.translation = translation;
+            }
+        } else {
+            let entity = commands
+                .spawn((
+                    SceneObjectId(object.id.clone()),
+                    Transform::from_translation(translation),
+                ))
+                .id();
+            entities.insert(object.id.clone(), entity);
+        }
+    }
+    for (entity, id, _) in objects.iter() {
+        if !seen.contains(&id.0) {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+/// Renderer systems used by the interactive viewer.
+struct FugueRenderPlugin;
+
+impl Plugin for FugueRenderPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, setup_camera)
+            .add_systems(Update, draw_scene);
+    }
+}
+
+fn setup_camera(mut commands: Commands) {
+    commands.spawn(Camera2d);
+}
+
+fn draw_scene(mut gizmos: Gizmos, objects: Query<&Transform, With<SceneObjectId>>) {
+    for transform in &objects {
+        let position = transform.translation.truncate() * 40.0;
+        gizmos.circle_2d(position, 10.0, Color::srgb(0.32, 0.78, 0.72));
+    }
+}
+
+/// Run the Bevy viewport until the user closes the window.
+pub fn run(snapshot: SceneSnapshot) {
+    App::new()
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: format!("Fugue scene: {}", snapshot.scene_id),
+                resolution: (1024, 768).into(),
+                ..Window::default()
+            }),
+            ..WindowPlugin::default()
+        }))
+        .add_plugins(FugueVizPlugin::new(snapshot))
+        .add_plugins(FugueRenderPlugin)
+        .run();
 }
 
 struct Bounds {
@@ -162,5 +265,62 @@ mod tests {
         assert!(svg.contains("<svg"));
         assert!(svg.contains("spot"));
         assert!(svg.contains("lighting.moving_head@1"));
+    }
+
+    #[test]
+    fn bevy_plugin_spawns_updates_and_removes_objects() {
+        let snapshot = SceneSnapshot {
+            scene_id: "stage".to_owned(),
+            objects: vec![
+                SceneObjectSnapshot {
+                    id: "stage".to_owned(),
+                    schema: "spatial.group@1".to_owned(),
+                    parent: String::new(),
+                    position: (0.0, 0.0, 0.0),
+                    properties: Vec::new(),
+                },
+                SceneObjectSnapshot {
+                    id: "spot".to_owned(),
+                    schema: "lighting.moving_head@1".to_owned(),
+                    parent: "stage".to_owned(),
+                    position: (1.0, 2.0, 3.0),
+                    properties: Vec::new(),
+                },
+            ],
+        };
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(FugueVizPlugin::new(snapshot.clone()));
+        app.update();
+        let mut query = app.world_mut().query::<(&SceneObjectId, &Transform)>();
+        let objects = query
+            .iter(app.world())
+            .map(|(id, transform)| (id.0.clone(), transform.translation))
+            .collect::<Vec<_>>();
+        assert_eq!(objects.len(), 2);
+        assert!(
+            objects.iter().any(|(id, translation)| {
+                id == "spot" && *translation == Vec3::new(1.0, 2.0, 3.0)
+            })
+        );
+
+        app.world_mut().resource_mut::<DisplayedScene>().0 = SceneSnapshot {
+            scene_id: "stage".to_owned(),
+            objects: vec![SceneObjectSnapshot {
+                id: "stage".to_owned(),
+                schema: "spatial.group@1".to_owned(),
+                parent: String::new(),
+                position: (0.0, 0.0, 0.0),
+                properties: Vec::new(),
+            }],
+        };
+        app.update();
+        let mut query = app.world_mut().query::<(&SceneObjectId, &Transform)>();
+        let objects = query
+            .iter(app.world())
+            .map(|(id, transform)| (id.0.clone(), transform.translation))
+            .collect::<Vec<_>>();
+        assert_eq!(objects.len(), 1);
+        assert_eq!(objects[0].0, "stage");
     }
 }

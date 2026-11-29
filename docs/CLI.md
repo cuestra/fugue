@@ -307,19 +307,19 @@ the Fugue `spatial` math remain ordinary source packages.
 
 ### `viz`
 
-Renders the first validated `spatial::Scene` as a read-only SVG or HTML
-snapshot. `--output` selects a file; `.html`/`.htm` produce a standalone HTML
-page, otherwise SVG. Without `--output`, the SVG is printed to stdout. The
-viewport only reads scene metadata and cannot write graph state.
+Opens the first validated `spatial::Scene` in a read-only Bevy viewport. The
+window only reads scene metadata and cannot write graph state. `--output`
+instead selects a headless export: `.html`/`.htm` produce a standalone HTML page,
+otherwise SVG.
 
 ```sh
 fugue viz examples/spatial-scene.fugue --output /tmp/stage.svg
 fugue viz examples/spatial-scene.fugue --output /tmp/stage.html
 ```
 
-The first renderer is deliberately lightweight. A Bevy/glTF backend can replace
-the drawing layer behind the same snapshot interface; no GPU is required by the
-default build.
+`fugue-viz` has Bevy as a hard dependency; the runtime and compiler do not.
+CI tests exercise the Bevy ECS synchronization systems rather than opening a
+window. glTF geometry loading remains follow-up work.
 
 ### `lsp`
 
@@ -464,7 +464,7 @@ trip, plus registry and package introspection output.
   assets in `Graph` remain A.7 work in `docs/AUDIO_GRAPH.md`. Sequence actions
   beyond deterministic input writes and finite effect plans (fades, dynamic
   targets, pause and seek) remain deferred.
-* Spatial scene bind/observe, glTF/Bevy rendering, GDTF/MVR and physical
+* Spatial scene bind/observe, glTF geometry loading, GDTF/MVR and physical
   fixture output.
 * Explicit output/capture bindings, export inference and textual delayed edges.
 * `fugue deploy` and a live REPL plus richer editor features beyond

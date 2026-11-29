@@ -12,15 +12,25 @@ structure venue: spatial::Scene = spatial::Scene {
             id: "stage";
             schema: "spatial.group@1";
             parent: "";
-            position: spatial::Vec3 { x: 0.0; y: 0.0; z: 0.0; };
-            properties: [];
+            position: spatial::Vec3 {
+                x: 0.0;
+                y: 0.0;
+                z: 0.0;
+            };
+            properties: [
+            ];
         },
         spatial::Object {
             id: "spot";
             schema: "lighting.moving_head@1";
             parent: "stage";
-            position: spatial::Vec3 { x: 0.0; y: -4.0; z: 6.0; };
-            properties: [];
+            position: spatial::Vec3 {
+                x: 0.0;
+                y: -4.0;
+                z: 6.0;
+            };
+            properties: [
+            ];
         },
     ];
 };

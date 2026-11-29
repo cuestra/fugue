@@ -1,9 +1,10 @@
 # Milestone 7 — Spatial schemas, Fugue transforms and headless simulation
 
-**Status:** implemented 7.1–7.7. The 7.6 viewport is a read-only SVG/HTML
-snapshot; glTF loading and a Bevy backend remain follow-up work. **Target:**
-DESIGN.md §18.7 — spatial schemas, transform operators and headless simulation;
-a read-only viewport; a tracked marker driving a virtual moving head.
+**Status:** implemented 7.1–7.7. The 7.6 viewport is a Bevy-backed read-only
+window with SVG/HTML export for headless use; glTF geometry loading remains
+follow-up work. **Target:** DESIGN.md §18.7 — spatial schemas, transform
+operators and headless simulation; a read-only viewport; a tracked marker
+driving a virtual moving head.
 
 **Primary decision:** spatial is a library, not a new execution core. Scene
 values, transform formulas and aim behaviour should live in Fugue packages. The
@@ -53,7 +54,7 @@ The intended division is:
 | `sin`, `cos`, `atan2`, `sqrt`, `abs`, `clamp` | native pure operators |
 | Scene validation and snapshotting | `fugue-scene` Rust library |
 | Virtual fixture response and scenario driver | `fugue-sim` Rust library |
-| GLTF loading and rendering | optional `fugue-viz` Rust crate |
+| GLTF loading and rendering | Bevy-backed `fugue-viz` Rust crate; glTF loading follow-up |
 
 The zero-copy escape hatch is **not** a large native spatial math library. A
 missing primitive should first be added as a small pure operator, not as a
@@ -215,8 +216,8 @@ aim; do not add runtime records merely to make the syntax prettier.
 | `fugue-spatial` | native math primitives, spatial schema table, scene model helpers and validator entry points |
 | `fugue-scene` | scene validation, revision-pinned snapshots, property delta model |
 | `fugue-sim` | virtual moving head, scenario driver and deterministic trace assertions |
-| `fugue-viz` | optional Bevy/glTF read-only viewport; no runtime authority |
-| `fugue-cli` | `fugue sim` and optional `fugue viz` integration |
+| `fugue-viz` | Bevy-backed read-only viewport; no runtime authority |
+| `fugue-cli` | `fugue sim` and `fugue viz` integration |
 | `lib/spatial` | Fugue records, transforms, aim and fixture semantics |
 
 `fugue-spatial` and `fugue-scene` may start as modules in one crate and split
@@ -228,7 +229,7 @@ Dependency direction remains one-way:
 fugue-ir ← fugue-sdk ← fugue-compiler
 fugue-ir ← fugue-sdk ← fugue-runtime
 fugue-ir ← fugue-spatial ← fugue-scene ← fugue-sim ← fugue-cli
-fugue-viz is optional and depends on scene snapshots, never the reverse
+fugue-viz depends on scene snapshots, never the reverse
 ```
 
 ## 6. Scene validation
@@ -288,15 +289,16 @@ scenario wrapper rather than a second execution path.
 Only after the headless slice passes:
 
 * derive a read-only `SceneSnapshot` from `Graph.structures`;
-* render deterministic SVG/HTML as the first viewport;
+* sync scene objects into stable Bevy entities by object ID;
+* open a Bevy window for interactive preview;
+* export deterministic SVG/HTML for headless analysis;
 * keep camera/editor state out of the semantic revision;
-* never require a GPU in CI or on headless nodes.
+* never require a GPU in CI tests or on headless nodes.
 
-A later Bevy/glTF backend can replace the drawing layer behind the same snapshot
-interface. glTF/geometry loading, presentation interpolation and stale-state
-labels remain follow-up work; the first viewport is a geometric preview, not a
-photometric simulator. A slow or disconnected viewer must not block control or
-audio.
+Bevy is a hard dependency of `fugue-viz`, not of the runtime or compiler. The
+viewer uses a geometric preview rather than a photometric simulator. glTF
+geometry loading, presentation interpolation and stale-state labels remain
+follow-up work. A slow or disconnected viewer must not block control or audio.
 
 ## 9. Implemented subset
 
@@ -307,7 +309,7 @@ The repository now contains:
 * `7.3` `lib/spatial` records, `Transform2D`, `Aim2D` and `Aim3D`;
 * `7.4` `fugue-scene` validation and CLI/LSP diagnostics;
 * `7.5` `fugue-sim` virtual moving head and `fugue sim`;
-* `7.6` read-only scene snapshots and SVG/HTML `fugue viz`;
+* `7.6` Bevy-backed read-only `fugue viz`, with SVG/HTML export;
 * `7.7` examples, package lock entries and documentation.
 
 The viewport is intentionally not a GPU renderer. It is a deterministic
@@ -323,7 +325,7 @@ read-only geometric preview that proves the snapshot boundary works.
 | 7.3 | `lib/spatial` records, transforms and aim modules | known reference poses; nested transforms; cyclic hierarchy rejected | done |
 | 7.4 | Scene validator and CLI integration | unique IDs, parents, property ports and schema checks pass/fail predictably | done |
 | 7.5 | `fugue-sim` virtual moving head and deterministic scenario | marker drives head twice with identical ordered outputs; no device I/O | done |
-| 7.6 | Read-only scene snapshot and SVG/HTML viewport | headless build passes without GPU; viewer observes but cannot write; glTF/Bevy backend deferred | done |
+| 7.6 | Bevy-backed read-only viewport and SVG/HTML export | Bevy system tests pass; viewer observes but cannot write; glTF geometry deferred | done |
 | 7.7 | Docs, examples and lockfile closeout | one command reproduces the demo and every deferral is documented | done |
 
 7.1 and 7.2 are the critical path. 7.3 can start with arithmetic-only modules
@@ -354,8 +356,8 @@ requires both.
   stable enough for scene revisions and validator compatibility.
 * **Source spans for structures**: diagnostics must point at the offending
   object/property, not only the `structure` declaration.
-* **Renderer scope**: glTF/Bevy must not become a hidden runtime dependency or
-  a CI requirement.
+* **Renderer scope**: Bevy is a hard dependency of `fugue-viz` but must not
+  become a runtime/compiler dependency or a CI GPU requirement.
 * **Runtime records**: do not introduce `Signal<Record>` for convenience. Use
   scalar bundles until a separate runtime-record design is justified.
 

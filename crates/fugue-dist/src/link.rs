@@ -292,7 +292,7 @@ impl MemoryNetwork {
 
         let mut due = due;
         state.sent = state.sent.saturating_add(1);
-        if state.reorder_every > 0 && state.sent % state.reorder_every == 0 {
+        if state.reorder_every > 0 && state.sent.is_multiple_of(state.reorder_every) {
             due = due.saturating_add(state.reorder_extra_ns);
         }
         Self::schedule(
