@@ -879,6 +879,65 @@ fn run_sends_sacn_effects_to_a_loopback_sink() {
 }
 
 #[test]
+fn realtime_fixture_updates_are_paced() {
+    let source = r#"
+import lighting;
+import time;
+
+signal pan: Signal<F64> = 0.0;
+let physical = lighting::SacnFixture {
+    profile: "fixtures/spot.gdtf";
+    universe: 1.0;
+    address: 101.0;
+    mode: "Standard";
+    pan: pan;
+    tilt: 0.0;
+    intensity: 1.0;
+};
+event go: Event<Unit> = time::after(200ms);
+on go {
+    pan.emit(1.0);
+}
+"#;
+    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+    receiver
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .unwrap();
+    let target = receiver.local_addr().unwrap().to_string();
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+    let started = Instant::now();
+    let (code, stdout, stderr) = run(
+        &[
+            "run",
+            "-",
+            "--advance",
+            "350ms",
+            "--package-root",
+            library.to_str().unwrap(),
+            "--asset-root",
+            assets.to_str().unwrap(),
+            "--sacn",
+            &target,
+        ],
+        Some(source),
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        elapsed >= std::time::Duration::from_millis(150),
+        "real-time run returned after {elapsed:?}"
+    );
+
+    let mut bytes = [0u8; 1024];
+    let len = receiver.recv(&mut bytes).unwrap();
+    let first = fugue_io::decode_sacn_packet(&bytes[..len]).unwrap();
+    let len = receiver.recv(&mut bytes).unwrap();
+    let second = fugue_io::decode_sacn_packet(&bytes[..len]).unwrap();
+    assert!(second.channel(101).unwrap() > first.channel(101).unwrap());
+}
+
+#[test]
 fn run_sends_fixture_channels_to_a_loopback_sink() {
     let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
     receiver
