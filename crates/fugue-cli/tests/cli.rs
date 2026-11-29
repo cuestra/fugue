@@ -712,8 +712,8 @@ let look = time::Sequence {
     start: start;
     stop: stop;
     steps: [
-        time::Step { at: 0s; action: action { fixture.set(level: 0.10); }; },
-        time::Step { at: 2s; action: action { fixture.set(level: 0.20); }; },
+        time::Step { at: 0s; action: => { fixture.set(level: 0.10); }; },
+        time::Step { at: 2s; action: => { fixture.set(level: 0.20); }; },
     ];
 };
 "#;
@@ -743,8 +743,8 @@ let look = time::Sequence {
     start: start;
     stop: stop;
     steps: [
-        time::Step { at: 0s; action: action { fixture.set(level: 0.10); }; },
-        time::Step { at: 2500ms; action: action { fixture.set(level: 0.20); }; },
+        time::Step { at: 0s; action: => { fixture.set(level: 0.10); }; },
+        time::Step { at: 2500ms; action: => { fixture.set(level: 0.20); }; },
     ];
 };
 "#;

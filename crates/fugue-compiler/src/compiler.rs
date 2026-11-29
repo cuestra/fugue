@@ -1342,7 +1342,7 @@ impl<'r> Lowerer<'r> {
                     }
                 }
                 _ => {
-                    self.error("E_ELAB_TYPE", "expected an `action { ... }` value", span);
+                    self.error("E_ELAB_TYPE", "expected a `=> { ... }` action value", span);
                     None
                 }
             },
@@ -1410,43 +1410,34 @@ impl<'r> Lowerer<'r> {
                     return None;
                 };
                 let mut fields = Vec::new();
-                let mut positional = 0usize;
-                let mut saw_named = false;
-                for arg in args {
-                    if let Some(name) = &arg.name {
-                        saw_named = true;
-                        fields.push(ConstructField {
-                            name: name.clone(),
-                            value: arg.value.clone(),
-                            span: arg.span,
-                        });
-                    } else {
-                        if saw_named {
-                            self.error(
-                                "E_ARGUMENT_ORDER",
-                                "positional arguments must precede named arguments",
-                                arg.span,
-                            );
-                            continue;
-                        }
-                        let Some(field) = record.fields.get(positional) else {
-                            self.error(
-                                "E_TOO_MANY_ARGUMENTS",
-                                format!(
-                                    "record `{}` has no positional field {positional}",
-                                    record.name
-                                ),
-                                arg.span,
-                            );
-                            continue;
-                        };
-                        positional += 1;
-                        fields.push(ConstructField {
-                            name: field.name.clone(),
-                            value: arg.value.clone(),
-                            span: arg.span,
-                        });
+                for (positional, arg) in args.iter().enumerate() {
+                    if arg.name.is_some() {
+                        self.error(
+                            "E_CONSTRUCTOR_ARGUMENT",
+                            format!(
+                                "record `{}` constructor takes positional arguments only; use `{} {{ field: value; }}` for named fields",
+                                record.name, record.name
+                            ),
+                            arg.span,
+                        );
+                        continue;
                     }
+                    let Some(field) = record.fields.get(positional) else {
+                        self.error(
+                            "E_TOO_MANY_ARGUMENTS",
+                            format!(
+                                "record `{}` constructor has no positional field {positional}",
+                                record.name
+                            ),
+                            arg.span,
+                        );
+                        continue;
+                    };
+                    fields.push(ConstructField {
+                        name: field.name.clone(),
+                        value: arg.value.clone(),
+                        span: arg.span,
+                    });
                 }
                 (segments.join("::"), fields, *span)
             }

@@ -68,8 +68,8 @@ Constructor lookup goes through `PackageRegistry`. The source `lib/fugue/std/tim
 package provides:
 
 - `time::Sequence { steps: List<Step>; start: Event<Unit>; stop: Event<Unit>; }`
-- `time::Step(at: Duration, action: Action)` or
-  `time::Step { at: Duration; action: Action; }`
+- `time::Step(Duration, Action)`, the positional constructor function, or
+  `time::Step { at: Duration; action: Action; }` for direct initialization
 
 The core `time` package also retains the lower-level
 `time::Schedule { at: Duration; action: Action; }` constructor for directly
@@ -170,7 +170,7 @@ Records can be used in `List<T>` parameters, nested fields and `expand` items.
 Action values are finite plans, not runtime closures:
 
 ```fugue
-let stop = action {
+let stop = => {
     fixture.set(level: 0.0);
 };
 
@@ -211,8 +211,9 @@ module Sequence(steps: List<Step>) {
 `expand` is elaboration-time only: it clones the body once per list element,
 with a scoped `__stepN` identity suffix and an optional numeric index constant.
 Each `time::Step` supplies `at: Duration` and `action: Action` fields. The
-positional form `time::Step(0s, => { ... })` is shorthand for the named-field
-form; both are checked as elaboration values before expansion. `List<Step>` is a compile-time
+constructor call `time::Step(0s, => { ... })` is positional only; use
+`time::Step { at: 0s; action: => { ... }; }` when field names are needed. Both
+forms are checked as elaboration values before expansion. `List<Step>` is a compile-time
 type, not a wire type. Lists cannot depend on signals, events or other runtime
 values, and runtime collection changes cannot create topology.
 
@@ -286,11 +287,11 @@ algebra remain deferred.
 
 ### Actions
 
-`action { ... }` captures a finite statement list. In this slice actions support
+`=> { ... }` captures a finite statement list. In this slice actions support
 deterministic host-input writes and typed effect actions:
 
 ```fugue
-action { rms.emit(0.05); }
+=> { rms.emit(0.05); }
 ```
 
 Handlers become `Graph.handlers` entries executed by the runtime. A handler

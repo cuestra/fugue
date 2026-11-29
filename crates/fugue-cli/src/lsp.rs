@@ -269,7 +269,6 @@ impl LanguageServer for Backend {
         } else {
             for keyword in [
                 "asset",
-                "action",
                 "capability",
                 "clock",
                 "deploy",

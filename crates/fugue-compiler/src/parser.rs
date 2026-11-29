@@ -870,16 +870,6 @@ impl Parser {
                     span,
                 })
             }
-            TokenKind::Ident(name)
-                if name == "action"
-                    && matches!(
-                        self.tokens.get(self.position + 1).map(|token| &token.kind),
-                        Some(TokenKind::LBrace)
-                    ) =>
-            {
-                self.position += 1;
-                self.parse_action_block(start)
-            }
             TokenKind::FatArrow
                 if matches!(
                     self.tokens.get(self.position + 1).map(|token| &token.kind),

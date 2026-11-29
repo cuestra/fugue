@@ -16,15 +16,15 @@ let look = time::Sequence {
     steps: [
         time::Step {
             at: 0s;
-            action: action { fixture.set(level: 0.10); };
+            action: => { fixture.set(level: 0.10); };
         },
         time::Step {
             at: 2s;
-            action: action { fixture.set(level: 0.20); };
+            action: => { fixture.set(level: 0.20); };
         },
         time::Step {
             at: 4s;
-            action: action { fixture.set(level: 0.30); };
+            action: => { fixture.set(level: 0.30); };
         },
     ];
 };

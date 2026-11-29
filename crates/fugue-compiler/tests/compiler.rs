@@ -243,11 +243,11 @@ let look = time::Sequence {
     steps: [
         time::Step {
             at: 0s;
-            action: action { rms.emit(0.05); };
+            action: => { rms.emit(0.05); };
         },
         time::Step {
             at: 2s;
-            action: action { rms.emit(0.30); };
+            action: => { rms.emit(0.30); };
         },
     ];
 };
@@ -305,7 +305,7 @@ let look = time::Sequence {
     steps: [
         time::Step {
             at: 1s;
-            action: action { fixture.set(level: 0.5); };
+            action: => { fixture.set(level: 0.5); };
         },
     ];
 };
@@ -428,7 +428,7 @@ let array = ConfigArray {
 fn action_values_can_be_named_and_used_by_handlers() {
     let source = r#"
 let fixture = test.command();
-let stop = action {
+let stop = => {
     fixture.set(level: 0.0);
 };
 
@@ -905,7 +905,7 @@ let look = time::Sequence {
         time::Step(0s, => {
             rms.emit(0.25);
         }),
-        time::Step(at: 2s, action: => {
+        time::Step(2s, => {
             rms.emit(0.75);
         }),
     ];
@@ -935,4 +935,39 @@ let look = time::Sequence {
             fugue_ir::HandlerActionValue::Constant(fugue_ir::Value::F64(0.75))
         )]
     );
+}
+
+#[test]
+fn record_call_constructors_are_positional_only() {
+    let source = r#"
+import time;
+signal rms: Signal<F64> = 0.0;
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(3s);
+
+let look = time::Sequence {
+    start: start;
+    stop: stop;
+    steps: [
+        time::Step(at: 0s, action: => {
+            rms.emit(0.05);
+        }),
+    ];
+};
+"#;
+    let output = compile_with_packages("sequence", source, &registry(), &time_packages());
+    assert!(output.has_errors());
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .any(|item| item.code == "E_CONSTRUCTOR_ARGUMENT")
+    );
+}
+
+#[test]
+fn action_keyword_is_no_longer_accepted() {
+    let source = "let a = action { };\n";
+    let output = compile("action", source, &registry());
+    assert!(output.has_errors());
 }

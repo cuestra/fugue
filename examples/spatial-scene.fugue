@@ -17,9 +17,9 @@ let animation = time::Sequence {
     start: start;
     stop: stop;
     steps: [
-        time::Step { at: 0s; action: action { tracking.emit(0.2); }; },
-        time::Step { at: 1s; action: action { tracking.emit(0.9); }; },
-        time::Step { at: 2s; action: action { tracking.emit(0.4); }; },
+        time::Step { at: 0s; action: => { tracking.emit(0.2); }; },
+        time::Step { at: 1s; action: => { tracking.emit(0.9); }; },
+        time::Step { at: 2s; action: => { tracking.emit(0.4); }; },
     ];
 };
 

@@ -20,13 +20,13 @@ let look = Sequence {
     steps: [
         Step {
             at: 1s;
-            action: action {
+            action: => {
                 fixture.set(level: 0.25);
             };
         },
         Step {
             at: 2s;
-            action: action {
+            action: => {
                 fixture.set(level: 0.75);
             };
         },

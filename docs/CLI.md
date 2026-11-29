@@ -409,14 +409,14 @@ faithfully.
 | `audio.player(asset: NAME)` | lowered as an effect operator; `gain`/`play` inputs and `audio.player` effects |
 | `record Name { field: Type; ... }` | elaboration-time record type; usable in `List<T>` and record constructors |
 | `structure name: Type = constructor;` | elaboration-time structural descriptor lowered to `Graph.structures`; included in the revision |
-| `let a = action { ... };` | elaboration-time action value; use `do a;` in a handler |
+| `let a = => { ... };` | elaboration-time action value; use `do a;` in a handler |
 | `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` is periodic and `time::after(delay)` is one-shot; `T` must be a supported scalar |
 | `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; body `state`, `on` handlers and `expand` blocks are expanded |
 | `expand (index, item) in list` | elaboration-time unroll of a finite `List<Step>`; items and fields are type-checked |
 | `time::Sequence { steps: [...]; start: Event<Unit>; stop: Event<Unit>; }` | source `lib/fugue/std/time` module over `List<Step>`; each `start` schedules the steps relative to that event and `stop` cancels pending steps |
 | `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directory packages read `fugue.toml`, `[exports].modules` and `[dependencies]` |
 | `fugue lock` / `fugue.lock` | resolves package versions and relative sources; `--locked` requires an exact match |
-| `action { <input>.emit(literal); }` | captured as a finite action plan; sequences and handlers both lower host input writes |
+| `=> { <input>.emit(literal); }` | captured as a finite action plan; sequences and handlers both lower host input writes |
 | `on event[(payload)] { <input>.emit(value); }` | lowered to `Graph.handlers`; `value` may be a literal or the captured event payload |
 | `on event { <operator>.<action>(...); }` | lowered to a typed effect action plan when the operator descriptor exposes the action; it runs after the event tag commits |
 | `list` literals | elaboration-time values for `expand` and constructors; not runtime values |

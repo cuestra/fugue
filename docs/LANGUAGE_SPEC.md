@@ -55,7 +55,7 @@ parameter  = ident ":" type ;
 port       = ("input" | "output") ident ":" type [ "capability" string ] ";" ;
 state      = "state" ident ":" type "=" expr ";" ;
 expr       = tuple | literal | path | call | field | unary | binary | construct | action_expr | list | "(" expr ")" ;
-action_expr= "action" "{" { action } "}" | "=>" "{" { action } "}" ;
+action_expr= "=>" "{" { action } "}" ;
 call       = expr "(" [ argument { "," argument } ] ")" ;
 argument   = [ ident ":" ] expr ;
 field      = expr "." ident ;
@@ -251,7 +251,7 @@ Open issues: spatial schema evolution, interpolation contracts, device calibrati
 
 The core owns types, reactive values, state, time, effects, composition and distributed execution. Assets, sequences, spatial objects, UI panels, timelines, cue lists, scripts, venues and verification are packages, not reserved language constructs. A package MUST NOT require a compiler fork to introduce a new domain type. Generic construction blocks elaborate to typed parameters, named children, property bindings and event handlers according to registered schemas. Children have stable instance identities; duplicate identities are rejected. Structural conditionals and iteration initially require elaboration-time values and finite bounds. Runtime collection updates do not change executable topology. Dynamic mounting and graph migration are later extensions.
 
-Modules expose typed inputs, outputs, state and capability requirements. `expand` unrolls a finite elaboration-time list into body declarations with scoped identities; the list cannot depend on runtime values. A deferred `Action` is a typed effect plan or reference to a registered action with schema-checked captures, target identity and required capabilities. It is not a serialized native closure. Operators publish named actions with typed parameters; a handler invocation resolves those parameters to a finite effect plan. Captures must be wire-safe or resolvable at the target; authority is checked on invocation, not granted by possession of an action reference. The proposed `action { ... }` expression captures a finite effect plan; its grammar, capture rules and generic type parameters remain to be formalized. Handlers enqueue effects after commit. Cancellation cannot reverse completed physical effects.
+Modules expose typed inputs, outputs, state and capability requirements. `expand` unrolls a finite elaboration-time list into body declarations with scoped identities; the list cannot depend on runtime values. A deferred `Action` is a typed effect plan or reference to a registered action with schema-checked captures, target identity and required capabilities. It is not a serialized native closure. Operators publish named actions with typed parameters; a handler invocation resolves those parameters to a finite effect plan. Captures must be wire-safe or resolvable at the target; authority is checked on invocation, not granted by possession of an action reference. The proposed `=> { ... }` expression captures a finite effect plan; its grammar, capture rules and generic type parameters remain to be formalized. Handlers enqueue effects after commit. Cancellation cannot reverse completed physical effects.
 
 Packages publish versioned schemas, operator signatures, execution classes, capabilities, documentation, examples and optional editor projections and validators. The canonical IR retains typed structural values and stable references alongside the execution graph. Semantic descriptors contribute to the revision digest; purely presentational metadata does not. Editors may inspect arbitrary programs but only edit supported structures through validated semantic transactions. No universal source/graph round trip is promised.
 
@@ -293,7 +293,7 @@ Cue lists are stateful modules over ordered cue records with stable IDs, trigger
 
 ```rust
 let cues = show::CueList {
-    items: [show::Cue { id: "SFX 8"; action: action { storm.begin(); }; }];
+    items: [show::Cue { id: "SFX 8"; action: => { storm.begin(); }; }];
 };
 let score = theatre::Score {
     script: script;

@@ -205,7 +205,7 @@ The first lowering target is the control graph that the current IR can express:
 | `audio.player(asset: NAME)` | lowered as one effect-driven player with gain/play inputs |
 | `module` | parameterized modules expand input/output ports, body `let`/`signal`/`state`/handler declarations and stable IDs |
 | `expand (index, item) in list` | elaboration-time unroll of a finite `List<Step>` with typed `at`/`action` fields and scoped IDs |
-| `action { ... }` | lowered to scheduled input writes or effect plans |
+| `=> { ... }` | lowered to scheduled input writes or effect plans |
 | other constructors/action targets, general state expressions, placement propagation | parsed; lowering deferred |
 | `deploy { bind; observe; }` | parsed; spatial lowering deferred |
 | `scene` / spatial objects | parsed; lowering deferred |

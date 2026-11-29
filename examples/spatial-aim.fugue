@@ -31,15 +31,15 @@ let motion = time::Sequence {
     steps: [
         time::Step {
             at: 0s;
-            action: action { marker_x.emit(2.0); marker_y.emit(0.0); };
+            action: => { marker_x.emit(2.0); marker_y.emit(0.0); };
         },
         time::Step {
             at: 1s;
-            action: action { marker_x.emit(0.0); marker_y.emit(2.0); };
+            action: => { marker_x.emit(0.0); marker_y.emit(2.0); };
         },
         time::Step {
             at: 2s;
-            action: action { marker_x.emit(0.0); marker_y.emit(2.0); };
+            action: => { marker_x.emit(0.0); marker_y.emit(2.0); };
         },
     ];
 };
