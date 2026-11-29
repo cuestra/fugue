@@ -249,11 +249,18 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     let registry = builtin_registry(registry_name.as_deref());
     let packages = packages::load(&file, &package_options)?;
     let output = compile_file_with_packages("fugue", file, &source, &registry, &packages);
+    let scene_diagnostics = output
+        .graph
+        .as_ref()
+        .map(fugue_scene::validate_graph)
+        .unwrap_or_default();
 
     match command.as_str() {
         "check" => {
             render_diagnostics(&output);
+            render_scene_diagnostics(&scene_diagnostics);
             let errors = output.has_errors()
+                || !scene_diagnostics.is_empty()
                 || (deny_warnings
                     && output
                         .diagnostics
@@ -267,7 +274,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         "inspect" => {
             render_diagnostics(&output);
-            if output.has_errors() {
+            render_scene_diagnostics(&scene_diagnostics);
+            if output.has_errors() || !scene_diagnostics.is_empty() {
                 return Ok(ExitCode::from(1));
             }
             print_inspect(&output);
@@ -275,7 +283,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         "build" => {
             render_diagnostics(&output);
-            if output.has_errors() {
+            render_scene_diagnostics(&scene_diagnostics);
+            if output.has_errors() || !scene_diagnostics.is_empty() {
                 return Ok(ExitCode::from(1));
             }
             print_build(&output, json);
@@ -283,7 +292,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         "run" => {
             render_diagnostics(&output);
-            if output.has_errors() {
+            render_scene_diagnostics(&scene_diagnostics);
+            if output.has_errors() || !scene_diagnostics.is_empty() {
                 return Ok(ExitCode::from(1));
             }
             run_graph(
@@ -376,6 +386,12 @@ fn read_source(path: &str) -> Result<String, String> {
 fn render_diagnostics(output: &CompileOutput) {
     for diagnostic in &output.diagnostics {
         render_diagnostic(&output.source_map, diagnostic);
+    }
+}
+
+fn render_scene_diagnostics(diagnostics: &[fugue_scene::SceneDiagnostic]) {
+    for diagnostic in diagnostics {
+        println!("{}", diagnostic);
     }
 }
 

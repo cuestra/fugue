@@ -77,7 +77,9 @@ an explicit `--package` overrides automatic discovery.
 ### `check`
 
 Parses, resolves, lowers and validates the source, then prints diagnostics.
-Warnings do not fail the command unless `--deny-warnings` is given.
+Spatial scene structures are additionally checked for unique IDs, parent
+existence/cycles and resolvable property ports. Warnings do not fail the command
+unless `--deny-warnings` is given.
 
 ```sh
 cat > /tmp/level.fugue <<'EOF'

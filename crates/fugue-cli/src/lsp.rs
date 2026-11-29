@@ -556,6 +556,20 @@ impl Backend {
             .iter()
             .map(|diagnostic| diagnostic_for(&document.text, diagnostic))
             .collect();
+        if let Some(graph) = &output.graph {
+            diagnostics.extend(
+                fugue_scene::validate_graph(graph)
+                    .into_iter()
+                    .map(|diagnostic| Diagnostic {
+                        range: Range::new(Position::new(0, 0), Position::new(0, 0)),
+                        severity: Some(DiagnosticSeverity::ERROR),
+                        code: Some(NumberOrString::String(diagnostic.code.to_owned())),
+                        source: Some("fugue".to_owned()),
+                        message: diagnostic.message,
+                        ..Diagnostic::default()
+                    }),
+            );
+        }
         if let Some(error) = package_error {
             diagnostics.insert(
                 0,

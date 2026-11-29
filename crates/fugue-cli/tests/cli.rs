@@ -363,6 +363,33 @@ fn spatial_package_transforms_and_aim_work() {
 }
 
 #[test]
+fn scene_validation_rejects_missing_parents_and_ports() {
+    let lib = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let lib = lib.to_str().unwrap();
+    let source = r#"
+import spatial;
+
+structure venue: spatial::Scene = spatial::Scene {
+    objects: [
+        spatial::Object {
+            id: "a";
+            schema: "spatial.group@1";
+            parent: "missing";
+            position: spatial::Vec3 { x: 0.0; y: 0.0; z: 0.0; };
+            properties: [
+                spatial::Property { name: "level"; port: "missing.out"; },
+            ];
+        },
+    ];
+};
+"#;
+    let (code, stdout, stderr) = run(&["check", "-", "--package-root", lib], Some(source));
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("E_SCENE_PARENT"), "{stdout}");
+    assert!(stdout.contains("E_SCENE_PORT"), "{stdout}");
+}
+
+#[test]
 fn spatial_scene_example_compiles_with_spatial_records() {
     let path = example_path("spatial-scene.fugue");
     let lib = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");

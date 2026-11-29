@@ -21,4 +21,6 @@ fugue inspect examples/spatial-scene.fugue --package-root lib
 ```
 
 The package is pinned by the repository `fugue.lock`. Scene hierarchy and
-property validation is added by the scene validator, not by the core compiler.
+property validation is added by `fugue-scene`; it rejects empty/duplicate IDs,
+missing parents, parent cycles and property ports that do not resolve in the
+compiled graph.

@@ -410,6 +410,7 @@ dependencies = [
  "fugue-ir",
  "fugue-media",
  "fugue-runtime",
+ "fugue-scene",
  "fugue-sdk",
  "fugue-spatial",
  "semver",
@@ -491,6 +492,13 @@ version = "0.1.0"
 dependencies = [
  "fugue-ir",
  "fugue-sdk",
+]
+
+[[package]]
+name = "fugue-scene"
+version = "0.1.0"
+dependencies = [
+ "fugue-ir",
 ]
 
 [[package]]
