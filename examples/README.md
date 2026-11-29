@@ -17,14 +17,14 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `stateful-counter.fugue` | A `time::after` one-shot driving a module state cell. |
 | `scalar-math.fugue` | Scalar arithmetic expressions and native `math.atan2` lowering to pure operators. |
 | `scene-structure.fugue` | A generic structural descriptor with nested records and a list. |
-| `spatial-transform.fugue` | Nested 2D transforms and `Aim2D` written in `lib/spatial`. |
+| `spatial-transform.fugue` | Nested 2D transforms and `Aim2D` written in `lib/fugue/spatial`. |
 | `spatial-scene.fugue` | A `spatial::Scene` structural descriptor with parented objects and `examples/assets/spatial-scene.gltf`. |
 | `spatial-aim.fugue` | A tracked marker driving a deterministic virtual moving head. |
 | `lighting-fixture.fugue` | A `lighting::Fixture` and a validated `lighting::Patch` using the example GDTF profile. |
 | `lighting-hybrid.fugue` | The same desired aim driving a virtual head and an sACN fixture, with desired/measured scene properties. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
-| `stdlib.fugue` | Uses `std::{Constant, Identity}` from the `lib/std` source package through a `use` directive. |
+| `stdlib.fugue` | Uses `std::{Constant, Identity}` from the `lib/fugue/std` source package through a `use` directive. |
 
 Run them from the repository root:
 

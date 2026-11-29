@@ -257,7 +257,7 @@ fn check_loads_source_package_modules() {
 #[test]
 fn stdlib_package_example_checks() {
     let path = example_path("stdlib.fugue");
-    let stdlib = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/std");
+    let stdlib = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/fugue/std");
     let package = format!("std={}", stdlib.to_str().unwrap());
     let (code, stdout, stderr) = run(&["check", &path, "--package", &package], None);
     assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
@@ -277,7 +277,7 @@ fn package_root_scans_manifested_standard_library() {
 #[test]
 fn source_directory_manifest_discovers_standard_library() {
     let root = std::env::temp_dir().join(format!("fugue-cli-stdlib-{}", std::process::id()));
-    let stdlib = root.join("lib/std");
+    let stdlib = root.join("lib/fugue/std");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&stdlib).unwrap();
     std::fs::write(
@@ -286,7 +286,7 @@ fn source_directory_manifest_discovers_standard_library() {
     )
     .unwrap();
     std::fs::copy(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/std/signal.fugue"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/fugue/std/signal.fugue"),
         stdlib.join("signal.fugue"),
     )
     .unwrap();
@@ -316,7 +316,7 @@ fn package_lock_records_versions_sources_and_dependencies() {
     )
     .unwrap();
     std::fs::copy(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/std/signal.fugue"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/fugue/std/signal.fugue"),
         stdlib.join("signal.fugue"),
     )
     .unwrap();
@@ -415,7 +415,7 @@ fn package_dependency_version_mismatch_is_diagnosed() {
     )
     .unwrap();
     std::fs::copy(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/std/signal.fugue"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/fugue/std/signal.fugue"),
         stdlib.join("signal.fugue"),
     )
     .unwrap();

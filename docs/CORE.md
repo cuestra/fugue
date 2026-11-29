@@ -67,7 +67,7 @@ let look = time::Sequence {
 };
 ```
 
-Constructor lookup goes through `PackageRegistry`. The source `lib/std/time`
+Constructor lookup goes through `PackageRegistry`. The source `lib/fugue/std/time`
 package provides:
 
 - `time::Sequence { steps: List<Step>; start: Event<Unit>; stop: Event<Unit>; }`
@@ -111,7 +111,7 @@ description = "Fugue standard library"
 modules = ["signal"]
 ```
 
-The resolver loads `lib/std/fugue.toml` automatically when it is found from the
+The resolver loads `lib/fugue/std/fugue.toml` automatically when it is found from the
 working directory or the source file's directory. `--package-root DIR` scans
 package directories, and `--package NAME=FILE|DIR` is the explicit override.
 Modules listed under `[exports]` are parsed into the package; when the list is
@@ -307,7 +307,7 @@ share the same plan and apply at their relative instant; effect actions queue an
 
 ### Stdlib time
 
-`lib/std/time` is a source package. Its `Sequence` module is the user-facing
+`lib/fugue/std/time` is a source package. Its `Sequence` module is the user-facing
 constructor; `expand` unrolls the step list into per-step `start` handlers and
 the runtime schedules each action with `time::schedule_after`. Starting again
 cancels the previous invocation; `stop` cancels pending actions for that

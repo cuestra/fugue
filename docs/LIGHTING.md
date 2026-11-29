@@ -1,13 +1,13 @@
 # Lighting fixtures, patches and sACN output
 
 This document records the implemented milestone-8 fixture profile. The source
-package is `lib/lighting`; native profile parsing lives in `fugue-gdtf`, and
+package is `lib/fugue/lighting`; native profile parsing lives in `fugue-gdtf`, and
 channel encoding plus patch validation live in `fugue-lighting`. The runtime and
 compiler remain independent of GDTF, DMX and fixture libraries.
 
 ## 1. Source values
 
-`lib/lighting` provides elaboration-time records:
+`lib/fugue/lighting` provides elaboration-time records:
 
 * `FixtureProfile`, `Mode` and `Channel` for calibrated profile data;
 * `Patch`, `FixturePatch` and `PanTiltLimits` for a rig;

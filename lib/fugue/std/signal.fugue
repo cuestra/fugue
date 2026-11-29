@@ -1,6 +1,6 @@
 // Fundamental signal constructors in the std package.
 //
-// Loaded by `import std;` through lib/std/fugue.toml.
+// Loaded by `import std;` through lib/fugue/std/fugue.toml.
 
 module Constant(value: F64) {
     signal source: Signal<F64> = value;

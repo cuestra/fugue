@@ -51,7 +51,7 @@ fugue help
 registry; it is also the default. `--package NAME=FILE|DIR` loads a Fugue source
 package before compiling. Directory packages read `fugue.toml` and their
 `[exports].modules`; `--package-root DIR` scans package directories. A package
-with `fugue.toml` under `lib/std` is discovered automatically from the working
+with `fugue.toml` under `lib/fugue/std` is discovered automatically from the working
 directory or the source file's directory. Imported modules are available as
 `package::Module` constructors, optionally shortened with
 `use package::{Module as Alias};`.
@@ -157,11 +157,11 @@ Reports the source packages discovered for one graph and the state of its lock:
 ```text
 packages: 3
 lock: fugue.lock (current)
-  spatial 0.1.0  lib/spatial
+  spatial 0.1.0  lib/fugue/spatial
     modules: Aim2D, Aim3D, MovingHead, Object, PanTiltLimits, Property, Scene, Transform2D, Vec3
-  std 0.1.0  lib/std
+  std 0.1.0  lib/fugue/std
     modules: Constant, Identity
-  time 0.1.0  lib/std/time
+  time 0.1.0  lib/fugue/std/time
     modules: Sequence, Step
 ```
 
@@ -364,7 +364,7 @@ CLI. It accepts the same package discovery options as `check`:
 
 ```sh
 fugue lsp
-fugue lsp --package-root lib/std
+fugue lsp --package-root lib/fugue/std
 ```
 
 The editor client is in `editors/vscode`. It is still intentionally small:
@@ -413,7 +413,7 @@ faithfully.
 | `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` is periodic and `time::after(delay)` is one-shot; `T` must be a supported scalar |
 | `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; body `state`, `on` handlers and `expand` blocks are expanded |
 | `expand (index, item) in list` | elaboration-time unroll of a finite `List<Step>`; items and fields are type-checked |
-| `time::Sequence { steps: [...]; start: Event<Unit>; stop: Event<Unit>; }` | source `lib/std/time` module over `List<Step>`; each `start` schedules the steps relative to that event and `stop` cancels pending steps |
+| `time::Sequence { steps: [...]; start: Event<Unit>; stop: Event<Unit>; }` | source `lib/fugue/std/time` module over `List<Step>`; each `start` schedules the steps relative to that event and `stop` cancels pending steps |
 | `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directory packages read `fugue.toml`, `[exports].modules` and `[dependencies]` |
 | `fugue lock` / `fugue.lock` | resolves package versions and relative sources; `--locked` requires an exact match |
 | `action { <input>.emit(literal); }` | captured as a finite action plan; sequences and handlers both lower host input writes |

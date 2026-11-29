@@ -1,7 +1,7 @@
 //! Spatial math primitives for the Fugue `spatial` package.
 //!
 //! This crate supplies the small numeric vocabulary that the Fugue spatial
-//! library builds on. Transform and aim formulas live in `lib/spatial`; this
+//! library builds on. Transform and aim formulas live in `lib/fugue/spatial`; this
 //! crate exposes only ordinary pure operators.
 
 use std::sync::Arc;

@@ -91,9 +91,10 @@ docs/LIGHTING.md       implemented fixture profiles, patches, GDTF subset and sA
 docs/CLI.md            implemented text subset, CLI commands, diagnostics and deferrals
 docs/AUDIO_GRAPH.md    implemented A.1–A.6 graph-driven asset, player and CPAL audio profile
 docs/CORE.md           implemented package-backed modules, events, handlers, actions and stdlib time
-lib/std/               TOML-manifested source standard library (signal and time packages)
-lib/spatial/           source spatial records, transforms and aim modules
-lib/lighting/          source fixture profiles, patches and sACN adapter module
+lib/fugue/             source-library root (std, spatial and lighting packages)
+lib/fugue/std/         TOML-manifested source standard library (signal and time packages)
+lib/fugue/spatial/     source spatial records, transforms and aim modules
+lib/fugue/lighting/    source fixture profiles, patches and sACN adapter module
 fugue.lock              resolved source-package versions and paths for the repository examples
 docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits

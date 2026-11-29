@@ -3,23 +3,23 @@ lock_version = 1
 [[package]]
 dependencies = []
 name = "lighting"
-source = "lib/lighting"
+source = "lib/fugue/lighting"
 version = "0.1.0"
 
 [[package]]
 dependencies = []
 name = "spatial"
-source = "lib/spatial"
+source = "lib/fugue/spatial"
 version = "0.1.0"
 
 [[package]]
 dependencies = []
 name = "std"
-source = "lib/std"
+source = "lib/fugue/std"
 version = "0.1.0"
 
 [[package]]
 dependencies = []
 name = "time"
-source = "lib/std/time"
+source = "lib/fugue/std/time"
 version = "0.1.0"

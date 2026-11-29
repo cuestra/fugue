@@ -45,9 +45,9 @@ The intended division is:
 
 | Responsibility | Implementation |
 |---|---|
-| Scene records and default values | `lib/spatial` Fugue records/lists |
-| Vector, pose, transform and aim formulas | `lib/spatial` Fugue modules |
-| Moving-head semantic properties and limits | `lib/spatial` Fugue modules/records |
+| Scene records and default values | `lib/fugue/spatial` Fugue records/lists |
+| Vector, pose, transform and aim formulas | `lib/fugue/spatial` Fugue modules |
+| Moving-head semantic properties and limits | `lib/fugue/spatial` Fugue modules/records |
 | Example productions and simulation scenarios | `.fugue` examples |
 | Scene hierarchy and property maps | Fugue `structure` declarations |
 | Scalar arithmetic | core compiler lowering to pure operators |
@@ -169,10 +169,10 @@ optionality implicit in the middle of lowering.
 
 ## 4. Source package shape
 
-Add a source package at `lib/spatial`:
+Add a source package at `lib/fugue/spatial`:
 
 ```text
-lib/spatial/
+lib/fugue/spatial/
   fugue.toml
   math.fugue       # Vec2/Vec3, angle and transform helpers
   scene.fugue      # Object, Property, Scene records
@@ -218,7 +218,7 @@ aim; do not add runtime records merely to make the syntax prettier.
 | `fugue-sim` | virtual moving head, scenario driver and deterministic trace assertions |
 | `fugue-viz` | Bevy-backed read-only viewport; no runtime authority |
 | `fugue-cli` | `fugue sim` and `fugue viz` integration |
-| `lib/spatial` | Fugue records, transforms, aim and fixture semantics |
+| `lib/fugue/spatial` | Fugue records, transforms, aim and fixture semantics |
 
 `fugue-spatial` and `fugue-scene` may start as modules in one crate and split
 when the APIs settle. The compiler and runtime must not depend on a renderer.
@@ -307,7 +307,7 @@ The repository now contains:
 
 * `7.1` scalar arithmetic lowering and `math.*` primitives;
 * `7.2` generic `structure` declarations and `Graph.structures`;
-* `7.3` `lib/spatial` records, `Transform2D`, `Aim2D` and `Aim3D`;
+* `7.3` `lib/fugue/spatial` records, `Transform2D`, `Aim2D` and `Aim3D`;
 * `7.4` `fugue-scene` validation and CLI/LSP diagnostics;
 * `7.5` `fugue-sim` virtual moving head and `fugue sim`;
 * `7.6` Bevy-backed read-only `fugue viz`, with SVG/HTML export;
@@ -326,7 +326,7 @@ read-only geometric preview that proves the snapshot boundary works.
 | 7.0 | This plan and language/API decisions | Reader can reproduce scope and gaps | done |
 | 7.1 | Scalar arithmetic expressions and `math.*` primitives | arithmetic graph lowers; constant folding; invalid operands diagnose | done |
 | 7.2 | `structure` declarations and IR `StructureValue` | source scene lowers to graph metadata; revision changes with semantic values | done |
-| 7.3 | `lib/spatial` records, transforms and aim modules | known reference poses; nested transforms; cyclic hierarchy rejected | done |
+| 7.3 | `lib/fugue/spatial` records, transforms and aim modules | known reference poses; nested transforms; cyclic hierarchy rejected | done |
 | 7.4 | Scene validator and CLI integration | unique IDs, parents, property ports and schema checks pass/fail predictably | done |
 | 7.5 | `fugue-sim` virtual moving head and deterministic scenario | marker drives head twice with identical ordered outputs; no device I/O | done |
 | 7.6 | Bevy-backed read-only viewport and SVG/HTML export | Bevy system tests pass; viewer observes but cannot write | done |

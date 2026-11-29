@@ -2,7 +2,7 @@
 //
 // Run/check from the repository root:
 //   fugue check examples/stdlib.fugue
-// `lib/std/fugue.toml` is discovered automatically.
+// `lib/fugue/std/fugue.toml` is discovered automatically.
 
 import std;
 use std::{Constant, Identity};

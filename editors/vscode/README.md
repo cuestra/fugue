@@ -27,7 +27,7 @@ Use `fugue.serverArgs` to pass package options, for example:
 ```json
 {
   "fugue.serverPath": "/home/me/src/fugue/target/debug/fugue",
-  "fugue.serverArgs": ["--package-root", "/home/me/src/fugue/lib/std"]
+  "fugue.serverArgs": ["--package-root", "/home/me/src/fugue/lib/fugue/std"]
 }
 ```
 

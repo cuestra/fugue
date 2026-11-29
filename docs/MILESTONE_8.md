@@ -15,7 +15,7 @@ and an effect sink, never a producer of committed state.
 
 The milestone must demonstrate:
 
-* a `lib/lighting` package containing profile/patch records and a source-level
+* a `lib/fugue/lighting` package containing profile/patch records and a source-level
   fixture module;
 * patch validation for universe/address ranges, channel footprints, overlapping
   fixtures, profile compatibility and pan/tilt limits;
@@ -43,11 +43,11 @@ The milestone must demonstrate:
 
 | Responsibility | Implementation |
 |---|---|
-| Fixture profile and patch records | `lib/lighting` Fugue records/lists |
-| Semantic fixture module and desired-property mapping | `lib/lighting` Fugue modules |
+| Fixture profile and patch records | `lib/fugue/lighting` Fugue records/lists |
+| Semantic fixture module and desired-property mapping | `lib/fugue/lighting` Fugue modules |
 | Source example with virtual and sACN adapters | `.fugue` example |
 | Patch structure and fixture identity | Fugue `structure` values |
-| Desired pan/tilt/intensity math | existing `lib/spatial` and scalar/action features |
+| Desired pan/tilt/intensity math | existing `lib/fugue/spatial` and scalar/action features |
 | GDTF parsing and channel mapping | `fugue-gdtf` Rust crate |
 | sACN fixture adapter and frame encoding | `fugue-lighting` and `fugue-io` crates |
 | Virtual fixture response | `fugue-sim` Rust crate |
@@ -59,10 +59,10 @@ validated profile and patch; it does not accept arbitrary runtime channel maps.
 
 ## 3. Source package shape
 
-Add `lib/lighting`:
+Add `lib/fugue/lighting`:
 
 ```text
-lib/lighting/
+lib/fugue/lighting/
   fugue.toml
   profile.fugue    # FixtureProfile, Mode, Channel records
   patch.fugue      # FixturePatch, Patch records
@@ -249,7 +249,7 @@ timing remain separate, explicitly authorized tests.
 | Step | Deliverable | Exit test | Status |
 |---|---|---|---|
 | 8.0 | This plan and fixture/patch decisions | Reader can reproduce scope and gaps | done |
-| 8.1 | `lib/lighting` profile/patch records and source fixture module | source patch and fixture module type-check | done |
+| 8.1 | `lib/fugue/lighting` profile/patch records and source fixture module | source patch and fixture module type-check | done |
 | 8.2 | Minimal GDTF importer and profile validation | a sample `.gdtf` maps pan/tilt/dimmer; unsupported profiles fail closed | done |
 | 8.3 | Patch validator and CLI `check` diagnostics | overlap/range/footprint/limit failures are reported | done |
 | 8.4 | Authorized host inputs | unauthorized input writes fail; authorized writes commit | done |
@@ -267,7 +267,7 @@ timing remain separate, explicitly authorized tests.
 signal/event bindings and module input ports; propagation through deployment
 bindings is still deferred. 8.5 uses the validated patch/profile model. Asset
 locators are opaque, so a future GDTF API can resolve `gdtf:<rid>` without
-changing `lib/lighting`.
+changing `lib/fugue/lighting`.
 
 ## 11. Acceptance mapping
 

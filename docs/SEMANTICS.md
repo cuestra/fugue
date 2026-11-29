@@ -456,7 +456,7 @@ an action that would otherwise run before the next clock tick. Scheduled
 batches are recorded in the trace with their scope and replayed at their tags;
 cancelled batches never enter the trace.
 
-Source `Sequence` is in `lib/std/time`. Its `expand` block is elaboration-time:
+Source `Sequence` is in `lib/fugue/std/time`. Its `expand` block is elaboration-time:
 it takes a `List<Step>`, checks each `Step` record's `at: Duration` and
 `action: Action` fields, binds the item under a scoped name, and clones the
 body. No runtime loop or list exists. Records and action values are elaboration
