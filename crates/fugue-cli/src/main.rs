@@ -290,6 +290,28 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             print_build(&output, json);
             Ok(ExitCode::SUCCESS)
         }
+        "sim" => {
+            render_diagnostics(&output);
+            render_scene_diagnostics(&scene_diagnostics);
+            if output.has_errors() || !scene_diagnostics.is_empty() {
+                return Ok(ExitCode::from(1));
+            }
+            run_graph(
+                &output,
+                &registry,
+                &RunOptions {
+                    inputs,
+                    advance,
+                    virtual_time: true,
+                    sacn: None,
+                    osc: None,
+                    audio: None,
+                    audio_gain,
+                    asset_root,
+                    json,
+                },
+            )
+        }
         "run" => {
             render_diagnostics(&output);
             render_scene_diagnostics(&scene_diagnostics);
@@ -322,6 +344,8 @@ fn builtin_registry(name: Option<&str>) -> Registry {
             let mut registry = fugue_demo::fixture::registry();
             fugue_spatial::register_math_operators(&mut registry)
                 .expect("spatial math operators register once");
+            fugue_sim::register_sim_operators(&mut registry)
+                .expect("simulation operators register once");
             registry
         }
         Some(other) => panic!("validated registry `{other}` is not implemented"),
@@ -1435,7 +1459,7 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue registry [--registry demo] [--json]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.
+        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue registry [--registry demo] [--json]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue sim FILE [--input NAME=VALUE]... [--advance DURATION] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.
 lsp serves diagnostics and formatting over Language Server Protocol stdio.",
         env!("CARGO_PKG_VERSION")
     );

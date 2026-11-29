@@ -363,6 +363,22 @@ fn spatial_package_transforms_and_aim_work() {
 }
 
 #[test]
+fn spatial_aim_simulation_is_deterministic() {
+    let path = example_path("spatial-aim.fugue");
+    let (code, first, stderr) = run(&["sim", &path, "--virtual"], None);
+    assert_eq!(code, 0, "stdout: {first}\nstderr: {stderr}");
+    let (code, second, stderr) = run(&["sim", &path, "--virtual"], None);
+    assert_eq!(code, 0, "stdout: {second}\nstderr: {stderr}");
+    assert_eq!(first, second);
+    assert!(
+        first.contains("aim__angle.out = 1.5707963267948966"),
+        "{first}"
+    );
+    assert!(first.contains("head.measured_pan = 0.5"), "{first}");
+    assert!(first.contains("head.measured_tilt = 0"), "{first}");
+}
+
+#[test]
 fn scene_validation_rejects_missing_parents_and_ports() {
     let lib = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
     let lib = lib.to_str().unwrap();

@@ -23,6 +23,7 @@ fugue-ir = { workspace = true }
 fugue-media = { path = "../fugue-media" }
 fugue-runtime = { workspace = true }
 fugue-scene = { workspace = true }
+fugue-sim = { workspace = true }
 fugue-spatial = { workspace = true }
 fugue-sdk = { workspace = true }
 semver = "1"

@@ -306,7 +306,7 @@ neutral. A slow or disconnected viewer must not block control or audio.
 | 7.2 | `structure` declarations and IR `StructureValue` | source scene lowers to graph metadata; revision changes with semantic values | done |
 | 7.3 | `lib/spatial` records, transforms and aim modules | known reference poses; nested transforms; cyclic hierarchy rejected | done |
 | 7.4 | Scene validator and CLI integration | unique IDs, parents, property ports and schema checks pass/fail predictably | done |
-| 7.5 | `fugue-sim` virtual moving head and deterministic scenario | marker drives head twice with identical ordered outputs; no device I/O | planned |
+| 7.5 | `fugue-sim` virtual moving head and deterministic scenario | marker drives head twice with identical ordered outputs; no device I/O | done |
 | 7.6 | Optional read-only glTF viewport | headless build passes without GPU; viewer observes but cannot write | planned |
 | 7.7 | Docs, examples and lockfile closeout | one command reproduces the demo and every deferral is documented | planned |
 

@@ -18,6 +18,7 @@ root:
 ```sh
 fugue check examples/spatial-transform.fugue --package-root lib
 fugue inspect examples/spatial-scene.fugue --package-root lib
+fugue sim examples/spatial-aim.fugue --virtual
 ```
 
 The package is pinned by the repository `fugue.lock`. Scene hierarchy and

@@ -19,6 +19,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `scene-structure.fugue` | A generic structural descriptor with nested records and a list. |
 | `spatial-transform.fugue` | Nested 2D transforms and `Aim2D` written in `lib/spatial`. |
 | `spatial-scene.fugue` | A `spatial::Scene` structural descriptor with parented objects. |
+| `spatial-aim.fugue` | A tracked marker driving a deterministic virtual moving head. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
 | `stdlib.fugue` | Uses `std::{Constant, Identity}` from the `lib/std` source package through a `use` directive. |
@@ -42,6 +43,7 @@ cargo run -q -p fugue-cli --bin fugue -- run examples/scalar-math.fugue --virtua
 cargo run -q -p fugue-cli --bin fugue -- inspect examples/scene-structure.fugue
 cargo run -q -p fugue-cli --bin fugue -- check examples/spatial-transform.fugue --package-root lib
 cargo run -q -p fugue-cli --bin fugue -- check examples/spatial-scene.fugue --package-root lib
+cargo run -q -p fugue-cli --bin fugue -- sim examples/spatial-aim.fugue --virtual
 # sequence examples require `import time;`
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue --virtual

@@ -1,0 +1,45 @@
+// A tracked marker driving a virtual moving head under virtual time.
+//
+// Run:
+//   fugue sim examples/spatial-aim.fugue --virtual
+
+import spatial;
+import time;
+
+node sim;
+
+@sim signal marker_x: Signal<F64> = 0.0;
+@sim signal marker_y: Signal<F64> = 0.0;
+@sim signal origin_x: Signal<F64> = 0.0;
+@sim signal origin_y: Signal<F64> = 0.0;
+
+@sim let aim = spatial::Aim2D {
+    origin_x: origin_x;
+    origin_y: origin_y;
+    target_x: marker_x;
+    target_y: marker_y;
+};
+
+@sim let head = sim.moving_head(desired_pan: aim.yaw, desired_tilt: 0.0);
+
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(3s);
+
+let motion = time::Sequence {
+    start: start;
+    stop: stop;
+    steps: [
+        time::Step {
+            at: 0s;
+            action: action { marker_x.emit(2.0); marker_y.emit(0.0); };
+        },
+        time::Step {
+            at: 1s;
+            action: action { marker_x.emit(0.0); marker_y.emit(2.0); };
+        },
+        time::Step {
+            at: 2s;
+            action: action { marker_x.emit(0.0); marker_y.emit(2.0); };
+        },
+    ];
+};

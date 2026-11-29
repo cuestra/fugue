@@ -68,6 +68,7 @@ crates/fugue-compiler  text frontend: lexer, parser, resolver, v1 IR lowering an
 crates/fugue-cli       the `fugue` binary: check, inspect, build, run and lsp
 crates/fugue-spatial   spatial math primitives and schemas for the Fugue spatial library
 crates/fugue-scene     scene descriptor validation and snapshots
+crates/fugue-sim       virtual spatial devices and deterministic scenarios
 crates/fugue-demo      audio/lighting and scheduled-playback fixtures, children and tests
 examples/*.fugue       runnable text-frontend examples; see examples/README.md
 docs/LANGUAGE_SPEC.md  language draft (0.3)

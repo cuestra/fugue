@@ -40,6 +40,7 @@ fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] \
              [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] \
              [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] \
              [--package-root DIR] [--lockfile PATH] [--locked] [--json] [--registry demo]
+fugue sim FILE [--input NAME=VALUE]... [--advance DURATION] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
 fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]
 fugue --version
 fugue help
@@ -141,8 +142,10 @@ without requiring it to be current.
 Reports the source packages discovered for one graph and the state of its lock:
 
 ```text
-packages: 2
+packages: 3
 lock: fugue.lock (current)
+  spatial 0.1.0  lib/spatial
+    modules: Aim2D, Aim3D, MovingHead, Object, PanTiltLimits, Property, Scene, Transform2D, Vec3
   std 0.1.0  lib/std
     modules: Constant, Identity
   time 0.1.0  lib/std/time
@@ -285,6 +288,21 @@ outputs:
 effects:
   fixture [sacn] epoch0@0ns.0 universe=1 channel=1 level=0 priority=100
 ```
+
+### `sim`
+
+Runs a graph with virtual time and the built-in virtual spatial devices. It is
+equivalent to a run with virtual time, but never opens an audio or lighting
+device:
+
+```sh
+fugue sim examples/spatial-aim.fugue --virtual
+fugue sim examples/spatial-aim.fugue --advance 3s --json
+```
+
+The current virtual device is `sim.moving_head`: it consumes desired pan/tilt
+signals and exposes measured pan/tilt with a bounded slew rate. The graph and
+the Fugue `spatial` math remain ordinary source packages.
 
 ### `lsp`
 
