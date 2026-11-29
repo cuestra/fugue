@@ -97,6 +97,13 @@ pub struct SceneObjectId(pub String);
 #[derive(Component, Clone, Debug, Default)]
 pub struct SceneObjectProperties(pub Vec<ScenePropertySnapshot>);
 
+/// Optional glTF/GLB asset attached to an object.
+#[derive(Component, Clone, Debug, Default)]
+pub struct SceneGeometry(pub String);
+
+#[derive(Component)]
+struct GeometryLoaded;
+
 /// Plugin that mirrors scene snapshots into stable Bevy entities.
 pub struct FugueVizPlugin {
     snapshot: SceneSnapshot,
@@ -123,11 +130,12 @@ fn sync_scene_objects(
         &SceneObjectId,
         &mut Transform,
         &mut SceneObjectProperties,
+        &mut SceneGeometry,
     )>,
 ) {
     let mut entities = objects
         .iter()
-        .map(|(entity, id, _, _)| (id.0.clone(), entity))
+        .map(|(entity, id, _, _, _)| (id.0.clone(), entity))
         .collect::<BTreeMap<_, _>>();
     let mut seen = BTreeSet::new();
     for object in &scene.0.objects {
@@ -138,9 +146,11 @@ fn sync_scene_objects(
             object.position.2 as f32,
         );
         if let Some(entity) = entities.get(&object.id).copied() {
-            if let Ok((_, _, mut transform, mut properties)) = objects.get_mut(entity) {
+            if let Ok((_, _, mut transform, mut properties, mut geometry)) = objects.get_mut(entity)
+            {
                 transform.translation = translation;
                 properties.0 = object.properties.clone();
+                geometry.0 = object.geometry.clone();
             }
         } else {
             let entity = commands
@@ -148,12 +158,13 @@ fn sync_scene_objects(
                     SceneObjectId(object.id.clone()),
                     Transform::from_translation(translation),
                     SceneObjectProperties(object.properties.clone()),
+                    SceneGeometry(object.geometry.clone()),
                 ))
                 .id();
             entities.insert(object.id.clone(), entity);
         }
     }
-    for (entity, id, _, _) in objects.iter() {
+    for (entity, id, _, _, _) in objects.iter() {
         if !seen.contains(&id.0) {
             commands.entity(entity).despawn();
         }
@@ -199,7 +210,7 @@ struct FugueRenderPlugin;
 impl Plugin for FugueRenderPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, setup_camera)
-            .add_systems(Update, draw_scene);
+            .add_systems(Update, (draw_scene, load_geometries));
     }
 }
 
@@ -230,6 +241,23 @@ fn draw_scene(
             0.72,
         );
         gizmos.circle_2d(position, 8.0 + intensity as f32 * 8.0, color);
+    }
+}
+
+fn load_geometries(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    objects: Query<(Entity, &SceneGeometry), Without<GeometryLoaded>>,
+) {
+    for (entity, geometry) in &objects {
+        if geometry.0.is_empty() {
+            commands.entity(entity).insert(GeometryLoaded);
+            continue;
+        }
+        let handle = asset_server.load(format!("{}#Scene0", geometry.0));
+        commands
+            .entity(entity)
+            .insert((WorldAssetRoot(handle), GeometryLoaded));
     }
 }
 
@@ -338,6 +366,7 @@ mod tests {
                 id: "spot".to_owned(),
                 schema: "lighting.moving_head@1".to_owned(),
                 parent: String::new(),
+                geometry: String::new(),
                 position: (1.0, 2.0, 3.0),
                 properties: Vec::new(),
             }],
@@ -365,6 +394,7 @@ mod tests {
                     id: "spot".to_owned(),
                     schema: "lighting.moving_head@1".to_owned(),
                     parent: "stage".to_owned(),
+                    geometry: "models/spot.glb".to_owned(),
                     position: (1.0, 2.0, 3.0),
                     properties: Vec::new(),
                 },
@@ -392,6 +422,7 @@ mod tests {
                 id: "stage".to_owned(),
                 schema: "spatial.group@1".to_owned(),
                 parent: String::new(),
+                geometry: String::new(),
                 position: (0.0, 0.0, 0.0),
                 properties: Vec::new(),
             }],
@@ -404,6 +435,24 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(objects.len(), 1);
         assert_eq!(objects[0].0, "stage");
+    }
+
+    #[test]
+    fn geometry_system_attaches_a_gltf_world_root() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(bevy::asset::AssetPlugin::default())
+            .init_asset::<bevy::world_serialization::WorldAsset>()
+            .add_systems(Update, load_geometries);
+        let entity = app
+            .world_mut()
+            .spawn(SceneGeometry("models/spot.glb".to_owned()))
+            .id();
+        app.update();
+        assert!(
+            app.world().get::<WorldAssetRoot>(entity).is_some(),
+            "expected a loaded world root component"
+        );
     }
 
     #[test]
@@ -425,6 +474,7 @@ mod tests {
                     id: "spot".to_owned(),
                     schema: "lighting.moving_head@1".to_owned(),
                     parent: String::new(),
+                    geometry: String::new(),
                     position: (2.0, 3.0, 0.0),
                     properties: vec![ScenePropertySnapshot {
                         name: "level".to_owned(),

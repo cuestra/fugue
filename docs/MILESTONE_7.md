@@ -1,10 +1,10 @@
 # Milestone 7 — Spatial schemas, Fugue transforms and headless simulation
 
-**Status:** implemented 7.1–7.7. The 7.6 viewport is a Bevy-backed read-only
-window with SVG/HTML export for headless use; glTF geometry loading remains
-follow-up work. **Target:** DESIGN.md §18.7 — spatial schemas, transform
-operators and headless simulation; a read-only viewport; a tracked marker
-driving a virtual moving head.
+**Status:** implemented 7.1–7.9. The viewport is a Bevy-backed read-only window
+with live scene feeds, glTF geometry loading and SVG/HTML export for headless
+use. **Target:** DESIGN.md §18.7 — spatial schemas, transform operators and
+headless simulation; a read-only viewport; a tracked marker driving a virtual
+moving head.
 
 **Primary decision:** spatial is a library, not a new execution core. Scene
 values, transform formulas and aim behaviour should live in Fugue packages. The
@@ -54,7 +54,7 @@ The intended division is:
 | `sin`, `cos`, `atan2`, `sqrt`, `abs`, `clamp` | native pure operators |
 | Scene validation and snapshotting | `fugue-scene` Rust library |
 | Virtual fixture response and scenario driver | `fugue-sim` Rust library |
-| GLTF loading and rendering | Bevy-backed `fugue-viz` Rust crate; glTF loading follow-up |
+| GLTF loading and rendering | Bevy-backed `fugue-viz` crate; object geometry paths load through Bevy glTF/WorldAssetRoot |
 
 The zero-copy escape hatch is **not** a large native spatial math library. A
 missing primitive should first be added as a small pure operator, not as a
@@ -296,9 +296,10 @@ Only after the headless slice passes:
 * never require a GPU in CI tests or on headless nodes.
 
 Bevy is a hard dependency of `fugue-viz`, not of the runtime or compiler. The
-viewer uses a geometric preview rather than a photometric simulator. glTF
-geometry loading, presentation interpolation and stale-state labels remain
-follow-up work. A slow or disconnected viewer must not block control or audio.
+viewer uses a geometric preview rather than a photometric simulator. Object
+geometry paths load through Bevy's glTF asset loader; presentation
+interpolation, camera framing and stale-state labels remain follow-up work. A
+slow or disconnected viewer must not block control or audio.
 
 ## 9. Implemented subset
 
@@ -310,7 +311,9 @@ The repository now contains:
 * `7.4` `fugue-scene` validation and CLI/LSP diagnostics;
 * `7.5` `fugue-sim` virtual moving head and `fugue sim`;
 * `7.6` Bevy-backed read-only `fugue viz`, with SVG/HTML export;
-* `7.7` examples, package lock entries and documentation.
+* `7.7` examples, package lock entries and documentation;
+* `7.8` live scene property snapshots and a Bevy feed channel;
+* `7.9` optional glTF geometry components and Bevy asset loading.
 
 The viewport is intentionally not a GPU renderer. It is a deterministic
 read-only geometric preview that proves the snapshot boundary works.
@@ -325,8 +328,10 @@ read-only geometric preview that proves the snapshot boundary works.
 | 7.3 | `lib/spatial` records, transforms and aim modules | known reference poses; nested transforms; cyclic hierarchy rejected | done |
 | 7.4 | Scene validator and CLI integration | unique IDs, parents, property ports and schema checks pass/fail predictably | done |
 | 7.5 | `fugue-sim` virtual moving head and deterministic scenario | marker drives head twice with identical ordered outputs; no device I/O | done |
-| 7.6 | Bevy-backed read-only viewport and SVG/HTML export | Bevy system tests pass; viewer observes but cannot write; glTF geometry deferred | done |
+| 7.6 | Bevy-backed read-only viewport and SVG/HTML export | Bevy system tests pass; viewer observes but cannot write | done |
 | 7.7 | Docs, examples and lockfile closeout | one command reproduces the demo and every deferral is documented | done |
+| 7.8 | Live property snapshots and Bevy feed | scene values update after executor commits; Bevy feed system tested | done |
+| 7.9 | glTF geometry loading | non-empty geometry is mapped to Bevy `WorldAssetRoot`; missing assets do not block control | done |
 
 7.1 and 7.2 are the critical path. 7.3 can start with arithmetic-only modules
 while structural descriptors are being implemented, but the headless demo
@@ -337,8 +342,8 @@ requires both.
 | DESIGN.md §16.6 area | M7 evidence |
 |---|---|
 | Transform math | Fugue `spatial` transforms agree with reference poses; cycles and frame mismatches rejected |
-| Reactivity | marker update drives aim and virtual fixture from the same committed tag |
-| Replication | read-only scene snapshot is derived from the graph; revision/tag/delta streaming remains deferred |
+| Reactivity | marker update drives aim, virtual fixture and scene property snapshots from the same committed tag |
+| Replication | scene property snapshots can be fed live; sequence-numbered delta/staleness protocol remains deferred |
 | Isolation | headless simulation and validation run without GPU; viewer cannot stall executor |
 | Simulation | replay the scenario twice and compare ordered desired/measured outputs |
 | Hardware | deferred to milestone 8; virtual adapters cannot access physical devices by default |

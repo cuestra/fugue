@@ -406,6 +406,7 @@ structure venue: spatial::Scene = spatial::Scene {
             id: "a";
             schema: "spatial.group@1";
             parent: "missing";
+            geometry: "";
             position: spatial::Vec3 { x: 0.0; y: 0.0; z: 0.0; };
             properties: [
                 spatial::Property { name: "level"; port: "missing.out"; },

@@ -16,6 +16,7 @@ record Object {
     id: String;
     schema: String;
     parent: String;
+    geometry: String;
     position: Vec3;
     properties: List<Property>;
 }

@@ -19,6 +19,8 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "multi_threaded",
     "x11",
     "2d_bevy_render",
+    "bevy_gltf",
+    "scene",
 ] }
 fugue-ir = { workspace = true }
 fugue-scene = { workspace = true }

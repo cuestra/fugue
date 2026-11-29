@@ -44,6 +44,8 @@ pub struct SceneObjectSnapshot {
     pub id: String,
     pub schema: String,
     pub parent: String,
+    /// Optional glTF/GLB asset name; empty means no geometry.
+    pub geometry: String,
     pub position: (f64, f64, f64),
     pub properties: Vec<ScenePropertySnapshot>,
 }
@@ -74,6 +76,7 @@ pub fn snapshot(graph: &Graph) -> Option<SceneSnapshot> {
         let id = string_field(object, "id")?;
         let schema = string_field(object, "schema").unwrap_or_default();
         let parent = string_field(object, "parent").unwrap_or_default();
+        let geometry = string_field(object, "geometry").unwrap_or_default();
         let StructureValue::Record(position) = object.get("position")? else {
             return None;
         };
@@ -104,6 +107,7 @@ pub fn snapshot(graph: &Graph) -> Option<SceneSnapshot> {
             id,
             schema,
             parent,
+            geometry,
             position: (x, y, z),
             properties,
         });
@@ -370,6 +374,7 @@ mod tests {
                 StructureValue::String("lighting.moving_head@1".to_owned()),
             ),
             ("parent".to_owned(), StructureValue::String(String::new())),
+            ("geometry".to_owned(), StructureValue::String(String::new())),
             (
                 "position".to_owned(),
                 StructureValue::Record(BTreeMap::from([

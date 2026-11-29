@@ -7,7 +7,8 @@ the language are drafted in `docs/`.
 This repository requires Rust 1.97.1 or newer. It has **milestones 1–6 of
 `docs/DESIGN.md` §18 complete**, plus
 the Milestone 7 spatial subset: Fugue transforms/aim, scene validation, virtual
-moving-head simulation and a read-only Bevy viewport with SVG/HTML export. The local layer,
+moving-head simulation and a read-only Bevy viewport with live scene feeds,
+glTF geometry loading and SVG/HTML export. The local layer,
 two-node distributed control profile, media vertical slice, clock/lifecycle
 playback and text frontend with a `fugue` CLI are all in place.
 The local layer is graph IR, validation, a typed Rust builder, a manual operator
