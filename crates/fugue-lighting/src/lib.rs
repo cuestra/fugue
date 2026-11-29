@@ -390,6 +390,36 @@ pub mod patch {
                         fixture.id
                     ),
                 ));
+            } else if let Some(mode_data) = profile.mode(&fixture.mode) {
+                for (label, offset, minimum, maximum) in [
+                    ("pan", semantics.pan, min_pan, max_pan),
+                    ("tilt", semantics.tilt, min_tilt, max_tilt),
+                ] {
+                    let Some(offset) = offset else {
+                        continue;
+                    };
+                    let Some(channel) = mode_data
+                        .channels
+                        .iter()
+                        .find(|channel| channel.offset == offset)
+                    else {
+                        continue;
+                    };
+                    let (Some(profile_minimum), Some(profile_maximum)) =
+                        (channel.minimum, channel.maximum)
+                    else {
+                        continue;
+                    };
+                    if minimum < profile_minimum - 1e-9 || maximum > profile_maximum + 1e-9 {
+                        diagnostics.push(error(
+                            "E_LIGHTING_LIMITS",
+                            format!(
+                                "fixture `{}` {label} limits {minimum}..{maximum} exceed profile range {profile_minimum}..{profile_maximum}",
+                                fixture.id
+                            ),
+                        ));
+                    }
+                }
             }
         }
     }
@@ -517,22 +547,10 @@ pub mod patch {
                 StructureValue::String("Standard".to_owned()),
             );
             let mut limits = BTreeMap::new();
-            limits.insert(
-                "min_pan".to_owned(),
-                StructureValue::F64(-std::f64::consts::PI),
-            );
-            limits.insert(
-                "max_pan".to_owned(),
-                StructureValue::F64(std::f64::consts::PI),
-            );
-            limits.insert(
-                "min_tilt".to_owned(),
-                StructureValue::F64(-std::f64::consts::FRAC_PI_2),
-            );
-            limits.insert(
-                "max_tilt".to_owned(),
-                StructureValue::F64(std::f64::consts::FRAC_PI_2),
-            );
+            limits.insert("min_pan".to_owned(), StructureValue::F64(0.0));
+            limits.insert("max_pan".to_owned(), StructureValue::F64(9.42));
+            limits.insert("min_tilt".to_owned(), StructureValue::F64(0.0));
+            limits.insert("max_tilt".to_owned(), StructureValue::F64(4.71));
             fields.insert("limits".to_owned(), StructureValue::Record(limits));
             graph.structures.push(Structure {
                 id: "rig".to_owned(),
@@ -550,6 +568,31 @@ pub mod patch {
             let root = Path::new("../../examples/assets");
             let diagnostics = validate_graph(&graph("fixtures/spot.gdtf", 1.0, 101.0), root);
             assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        }
+
+        #[test]
+        fn rejects_limits_outside_the_profile_range() {
+            let mut graph = graph("fixtures/spot.gdtf", 1.0, 101.0);
+            let StructureValue::Record(fields) = &mut graph.structures[0].value else {
+                unreachable!()
+            };
+            let StructureValue::List(fixtures) = fields.get_mut("fixtures").unwrap() else {
+                unreachable!()
+            };
+            let StructureValue::Record(fixture) = &mut fixtures[0] else {
+                unreachable!()
+            };
+            let StructureValue::Record(limits) = fixture.get_mut("limits").unwrap() else {
+                unreachable!()
+            };
+            limits.insert("max_pan".to_owned(), StructureValue::F64(20.0));
+            let diagnostics = validate_graph(&graph, Path::new("../../examples/assets"));
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|item| item.code == "E_LIGHTING_LIMITS"),
+                "{diagnostics:?}"
+            );
         }
 
         #[test]

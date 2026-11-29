@@ -100,10 +100,10 @@ structure rig: lighting::Patch = lighting::Patch {
             address: 101.0;
             mode: "Standard";
             limits: lighting::PanTiltLimits {
-                min_pan: -3.141592653589793;
-                max_pan: 3.141592653589793;
-                min_tilt: -1.5707963267948966;
-                max_tilt: 1.5707963267948966;
+                min_pan: 0.0;
+                max_pan: 9.42477796076938;
+                min_tilt: 0.0;
+                max_tilt: 4.71238898038469;
             };
         },
     ];
