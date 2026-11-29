@@ -54,7 +54,10 @@ package before compiling. Directory packages read `fugue.toml` and their
 with `fugue.toml` under `lib/fugue/std` is discovered automatically from the working
 directory or the source file's directory. Imported modules are available as
 `package::Module` constructors, optionally shortened with
-`use package::{Module as Alias};`.
+`use package::{Module as Alias};`. `use` also aliases package records, so
+`use time::{Sequence, Step};` makes both the `Sequence` module and `Step`
+record available without the `time::` prefix; `use time::*;` imports all
+modules and records in the package.
 
 Directory manifests also declare a semantic version and optional dependencies:
 
@@ -389,7 +392,7 @@ faithfully.
 | Construct | v1 behavior |
 |---|---|
 | `import` | becomes a `ModuleRequirement` with version `0.3`; source packages can be loaded with `--package NAME=FILE\|DIR`, native packages come from the registry |
-| `use package::Module;` / `use package::{Module as Alias};` | aliases imported module constructors; `use package::*` imports all module names |
+| `use package::Module;` / `use package::{Module as Alias};` | aliases imported module constructors or records; `use package::*` imports all module and record names |
 | `node`, `@node` placement | lowered; placement must name a declared node |
 | `clock ... = domain(period: 20ms)` | lowered as `ClockDecl`; `ms` and `s` supported; clock domain is a string in v1 |
 | `signal name: Signal<T> = literal` | lowered as the host-driven `fugue.core.source`, matching `GraphBuilder::declare_input` |

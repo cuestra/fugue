@@ -38,9 +38,10 @@ The following EBNF defines the core surface grammar; expression precedence is sp
 
 ```ebnf
 program    = { declaration } ;
-declaration = import | clock | node | record | binding | connection | handler | module | asset_decl ;
+declaration = import | use | clock | node | record | binding | connection | handler | module | asset_decl ;
 record     = "record" ident "{" { ident ":" type ";" } "}" ;
 import     = "import" path [ "::" "{" ident { "," ident } "}" ] ";" ;
+use        = "use" path [ "::" ( "*" | "{" ident [ "as" ident ] { "," ident [ "as" ident ] } "}" ) ] ";" ;
 clock      = "clock" ident "=" expr ";" ;
 node       = "node" ident ";" ;
 placement  = "@" ident ;

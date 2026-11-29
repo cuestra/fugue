@@ -5,6 +5,7 @@
 // Use `--virtual` for instant deterministic execution.
 
 import time;
+use time::{Sequence, Step};
 
 node audio;
 node control;
@@ -17,20 +18,20 @@ node lighting;
 event start: Event<Unit> = time::after(0s);
 event stop: Event<Unit> = time::after(12s);
 
-let look = time::Sequence {
+let look = Sequence {
     start: start;
     stop: stop;
     steps: [
-        time::Step(0s, => {
+        Step(0s, => {
             rms.emit(0.05);
         }),
-        time::Step(2s, => {
+        Step(2s, => {
             rms.emit(0.30);
         }),
-        time::Step(6s, => {
+        Step(6s, => {
             rms.emit(0.70);
         }),
-        time::Step(11s, => {
+        Step(11s, => {
             rms.emit(0.15);
         }),
     ];

@@ -971,3 +971,49 @@ fn action_keyword_is_no_longer_accepted() {
     let output = compile("action", source, &registry());
     assert!(output.has_errors());
 }
+
+#[test]
+fn use_imports_modules_and_records_by_name() {
+    let source = r#"
+import time;
+use time::{Sequence, Step};
+
+signal rms: Signal<F64> = 0.0;
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(3s);
+
+let look = Sequence {
+    start: start;
+    stop: stop;
+    steps: [
+        Step(0s, => { rms.emit(0.25); }),
+    ];
+};
+"#;
+    let output = compile_with_packages("use-records", source, &registry(), &time_packages());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    assert!(!output.schedules.is_empty());
+}
+
+#[test]
+fn use_glob_imports_modules_and_records() {
+    let source = r#"
+import time;
+use time::*;
+
+signal rms: Signal<F64> = 0.0;
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(3s);
+
+let look = Sequence {
+    start: start;
+    stop: stop;
+    steps: [
+        Step(1s, => { rms.emit(0.5); }),
+    ];
+};
+"#;
+    let output = compile_with_packages("use-glob", source, &registry(), &time_packages());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    assert!(!output.schedules.is_empty());
+}

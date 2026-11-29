@@ -91,8 +91,20 @@ let c = Constant { value: 0.5; };
 let i = Id { value: c.result; };
 ```
 
-`use package::*;` imports all module names from a registered package. Duplicate
-aliases and unknown targets diagnose during resolution.
+`use package::*;` imports all module and record names from a registered
+package. Duplicate aliases and unknown targets diagnose during resolution.
+For example:
+
+```fugue
+import time;
+use time::{Sequence, Step};
+
+let motion = Sequence {
+    start: start;
+    stop: stop;
+    steps: [Step(0s, => { marker.emit(1.0); })];
+};
+```
 
 ### Package manifests
 

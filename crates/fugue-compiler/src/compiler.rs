@@ -3288,16 +3288,19 @@ impl<'r> Lowerer<'r> {
     fn lower_use(&mut self, use_decl: &UseDecl) {
         let prefix = use_decl.path.join("::");
         if use_decl.glob {
-            let candidates: Vec<String> = self
+            let mut candidates = self
                 .module_decls
                 .keys()
+                .chain(self.records.keys())
                 .filter(|name| name.starts_with(&format!("{prefix}::")))
                 .cloned()
-                .collect();
+                .collect::<Vec<_>>();
+            candidates.sort();
+            candidates.dedup();
             if candidates.is_empty() {
                 self.error(
                     "E_UNKNOWN_USE",
-                    format!("no package module matches `{prefix}::*`"),
+                    format!("no package module or record matches `{prefix}::*`"),
                     use_decl.span,
                 );
                 return;
@@ -3326,10 +3329,10 @@ impl<'r> Lowerer<'r> {
     }
 
     fn insert_use_alias(&mut self, alias: String, target: String, span: Span) {
-        if !self.module_decls.contains_key(&target) {
+        if !self.module_decls.contains_key(&target) && !self.records.contains_key(&target) {
             self.error(
                 "E_UNKNOWN_USE",
-                format!("use target `{target}` is not an imported module"),
+                format!("use target `{target}` is not an imported module or record"),
                 span,
             );
             return;
