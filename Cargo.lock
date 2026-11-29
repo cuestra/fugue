@@ -2581,6 +2581,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fugue-gdtf"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "quick-xml",
+]
+
+[[package]]
 name = "fugue-io"
 version = "0.1.0"
 
@@ -2592,6 +2600,7 @@ version = "0.1.0"
 name = "fugue-lighting"
 version = "0.1.0"
 dependencies = [
+ "fugue-gdtf",
  "fugue-ir",
  "fugue-runtime",
  "fugue-sdk",
@@ -4359,6 +4368,15 @@ name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
+
+[[package]]
+name = "quick-xml"
+version = "0.38.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b66c2058c55a409d601666cffe35f04333cf1013010882cec174a7467cd4e21c"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "quinn"

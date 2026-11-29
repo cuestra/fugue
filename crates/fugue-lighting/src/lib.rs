@@ -16,6 +16,10 @@ use fugue_sdk::{
 pub const LIGHTING_VERSION: &str = "0.1.0";
 pub const FIXTURE_EFFECT_LABEL: &str = "lighting.fixture";
 
+pub use fugue_gdtf::{
+    ChannelFunction, GdtfChannel, GdtfError, GdtfMode, GdtfProfile, ModeSemantics,
+};
+
 /// Register the fixture adapter's semantic effect operator.
 pub fn register_lighting_operators(
     registry: &mut Registry,
