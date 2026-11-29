@@ -1,0 +1,8 @@
+[package]
+name = "spatial"
+version = "0.1.0"
+language = "0.4"
+description = "Fugue spatial records, transforms and aim modules"
+
+[exports]
+modules = ["scene", "transform", "aim", "fixture"]

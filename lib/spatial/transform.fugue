@@ -1,0 +1,24 @@
+// Rigid 2D transforms written as ordinary Fugue signal modules.
+
+module Transform2D {
+    input parent_x: Signal<F64>;
+    input parent_y: Signal<F64>;
+    input parent_yaw: Signal<F64>;
+    input local_x: Signal<F64>;
+    input local_y: Signal<F64>;
+
+    output world_x: Signal<F64>;
+    output world_y: Signal<F64>;
+    output world_yaw: Signal<F64>;
+
+    let c = math.cos(parent_yaw);
+    let s = math.sin(parent_yaw);
+    signal world_x_value: Signal<F64> =
+        parent_x + (local_x * c) - (local_y * s);
+    signal world_y_value: Signal<F64> =
+        parent_y + (local_x * s) + (local_y * c);
+
+    world_x <- world_x_value;
+    world_y <- world_y_value;
+    world_yaw <- parent_yaw;
+}

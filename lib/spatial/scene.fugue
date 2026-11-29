@@ -1,0 +1,25 @@
+// Structural scene records. These are elaboration-time values; dynamic
+// object properties are ordinary scalar ports referenced by strings.
+
+record Vec3 {
+    x: F64;
+    y: F64;
+    z: F64;
+}
+
+record Property {
+    name: String;
+    port: String;
+}
+
+record Object {
+    id: String;
+    schema: String;
+    parent: String;
+    position: Vec3;
+    properties: List<Property>;
+}
+
+record Scene {
+    objects: List<Object>;
+}

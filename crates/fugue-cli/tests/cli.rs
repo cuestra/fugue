@@ -345,6 +345,35 @@ fn package_dependency_version_mismatch_is_diagnosed() {
 }
 
 #[test]
+fn spatial_package_transforms_and_aim_work() {
+    let path = example_path("spatial-transform.fugue");
+    let lib = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let lib = lib.to_str().unwrap();
+    let (code, stdout, stderr) = run(
+        &["run", &path, "--package-root", lib, "--locked", "--virtual"],
+        None,
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("world__world_x_value.out = -3"), "{stdout}");
+    assert!(stdout.contains("world__world_y_value.out = 5"), "{stdout}");
+    assert!(
+        stdout.contains("aim__angle.out = 0.49394136891958124"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn spatial_scene_example_compiles_with_spatial_records() {
+    let path = example_path("spatial-scene.fugue");
+    let lib = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let lib = lib.to_str().unwrap();
+    let (code, stdout, stderr) = run(&["inspect", &path, "--package-root", lib, "--locked"], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("structures: 1"), "{stdout}");
+    assert!(stdout.contains("venue  spatial::Scene"), "{stdout}");
+}
+
+#[test]
 fn structure_descriptor_example_is_inspectable() {
     let path = example_path("scene-structure.fugue");
     let (code, stdout, stderr) = run(&["inspect", &path], None);
@@ -398,7 +427,7 @@ fn packages_command_reports_packages_and_lock_state() {
     let path = example_path("sequence-look.fugue");
     let (code, stdout, stderr) = run(&["packages", &path], None);
     assert_eq!(code, 0, "stderr: {stderr}");
-    assert!(stdout.contains("packages: 2"), "{stdout}");
+    assert!(stdout.contains("packages: 3"), "{stdout}");
     assert!(stdout.contains("fugue.lock (current)"), "{stdout}");
     assert!(stdout.contains("std 0.1.0"), "{stdout}");
     assert!(stdout.contains("time 0.1.0"), "{stdout}");
@@ -407,7 +436,7 @@ fn packages_command_reports_packages_and_lock_state() {
     assert_eq!(code, 0, "stderr: {stderr}");
     let value: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(value["lock"]["state"], "current");
-    assert_eq!(value["packages"].as_array().unwrap().len(), 2);
+    assert_eq!(value["packages"].as_array().unwrap().len(), 3);
 
     let (code, stdout, stderr) = run(&["packages", &path, "--locked"], None);
     assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");

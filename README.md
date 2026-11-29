@@ -82,6 +82,7 @@ docs/CLI.md            implemented text subset, CLI commands, diagnostics and de
 docs/AUDIO_GRAPH.md    implemented A.1–A.6 graph-driven asset, player and CPAL audio profile
 docs/CORE.md           implemented package-backed modules, events, handlers, actions and stdlib time
 lib/std/               TOML-manifested source standard library (signal and time packages)
+lib/spatial/           source spatial records, transforms and aim modules
 fugue.lock              resolved source-package versions and paths for the repository examples
 docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits

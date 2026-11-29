@@ -2,6 +2,12 @@ lock_version = 1
 
 [[package]]
 dependencies = []
+name = "spatial"
+source = "lib/spatial"
+version = "0.1.0"
+
+[[package]]
+dependencies = []
 name = "std"
 source = "lib/std"
 version = "0.1.0"

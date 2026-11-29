@@ -1,0 +1,14 @@
+// Moving-head semantic properties. These records are configuration data; the
+// actual device adapter lives outside the core runtime.
+
+record PanTiltLimits {
+    min_pan: F64;
+    max_pan: F64;
+    min_tilt: F64;
+    max_tilt: F64;
+}
+
+record MovingHead {
+    id: String;
+    limits: PanTiltLimits;
+}

@@ -1,0 +1,24 @@
+# Fugue spatial package
+
+This source package provides the first spatial vocabulary for Fugue:
+
+* `spatial::Vec3`, `Property`, `Object` and `Scene` elaboration records;
+* `spatial::Transform2D`, a rigid local-to-parent transform;
+* `spatial::Aim2D` and `spatial::Aim3D`, written with scalar arithmetic and
+  native math primitives;
+* `PanTiltLimits` and `MovingHead` configuration records.
+
+The canonical convention is right-handed, metres, +Z up. Angles at module
+boundaries are radians. Scene records are elaboration-only: dynamic properties
+are scalar signal ports referenced by name, not runtime records.
+
+Load the package explicitly while it is outside the standard-library search
+root:
+
+```sh
+fugue check examples/spatial-transform.fugue --package-root lib
+fugue inspect examples/spatial-scene.fugue --package-root lib
+```
+
+The package is pinned by the repository `fugue.lock`. Scene hierarchy and
+property validation is added by the scene validator, not by the core compiler.

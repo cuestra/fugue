@@ -1,0 +1,26 @@
+// A source-defined scene descriptor using spatial records.
+//
+// Run:
+//   fugue check examples/spatial-scene.fugue --package-root lib
+//   fugue inspect examples/spatial-scene.fugue --package-root lib
+
+import spatial;
+
+structure venue: spatial::Scene = spatial::Scene {
+    objects: [
+        spatial::Object {
+            id: "stage";
+            schema: "spatial.group@1";
+            parent: "";
+            position: spatial::Vec3 { x: 0.0; y: 0.0; z: 0.0; };
+            properties: [];
+        },
+        spatial::Object {
+            id: "spot";
+            schema: "lighting.moving_head@1";
+            parent: "stage";
+            position: spatial::Vec3 { x: 0.0; y: -4.0; z: 6.0; };
+            properties: [];
+        },
+    ];
+};

@@ -1,0 +1,42 @@
+// Aim calculations. Angles are radians at this boundary.
+
+module Aim2D {
+    input origin_x: Signal<F64>;
+    input origin_y: Signal<F64>;
+    input target_x: Signal<F64>;
+    input target_y: Signal<F64>;
+
+    output yaw: Signal<F64>;
+
+    let dx = target_x - origin_x;
+    let dy = target_y - origin_y;
+    signal angle: Signal<F64> = math.atan2(dy, dx);
+
+    yaw <- angle;
+}
+
+module Aim3D {
+    input origin_x: Signal<F64>;
+    input origin_y: Signal<F64>;
+    input origin_z: Signal<F64>;
+    input target_x: Signal<F64>;
+    input target_y: Signal<F64>;
+    input target_z: Signal<F64>;
+
+    output yaw: Signal<F64>;
+    output pitch: Signal<F64>;
+    output distance: Signal<F64>;
+
+    let dx = target_x - origin_x;
+    let dy = target_y - origin_y;
+    let dz = target_z - origin_z;
+    let horizontal = math.sqrt((dx * dx) + (dy * dy));
+    signal yaw_value: Signal<F64> = math.atan2(dy, dx);
+    signal pitch_value: Signal<F64> = math.atan2(dz, horizontal);
+    signal distance_value: Signal<F64> =
+        math.sqrt((dx * dx) + (dy * dy) + (dz * dz));
+
+    yaw <- yaw_value;
+    pitch <- pitch_value;
+    distance <- distance_value;
+}
