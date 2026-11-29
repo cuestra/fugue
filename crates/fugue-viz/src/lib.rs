@@ -9,6 +9,7 @@ use std::fmt::Write;
 use std::sync::{Arc, Mutex, mpsc::Receiver};
 
 use bevy::asset::LoadState;
+use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::light::PointLight;
 use bevy::prelude::*;
 use fugue_scene::{ScenePropertySnapshot, SceneSnapshot};
@@ -178,6 +179,41 @@ struct GeometryLoaded;
 #[derive(Component)]
 struct HudText;
 
+/// Orbit/pan/zoom state for the viewer camera.
+#[derive(Resource, Debug)]
+struct CameraRig {
+    target: Vec3,
+    yaw: f32,
+    pitch: f32,
+    distance: f32,
+    initialized: bool,
+}
+
+impl Default for CameraRig {
+    fn default() -> Self {
+        Self {
+            target: Vec3::new(0.0, -2.0, 3.0),
+            yaw: -0.785,
+            pitch: 0.6,
+            distance: 15.0,
+            initialized: false,
+        }
+    }
+}
+
+impl CameraRig {
+    fn transform(&self) -> Transform {
+        let horizontal = self.distance * self.pitch.cos();
+        let offset = Vec3::new(
+            horizontal * self.yaw.cos(),
+            horizontal * self.yaw.sin(),
+            self.distance * self.pitch.sin(),
+        );
+        // Scene positions are +Z up, so the camera must use Z as its up axis.
+        Transform::from_translation(self.target + offset).looking_at(self.target, Vec3::Z)
+    }
+}
+
 fn setup_hud(mut commands: Commands) {
     commands
         .spawn((
@@ -192,7 +228,9 @@ fn setup_hud(mut commands: Commands) {
         ))
         .with_children(|parent| {
             parent.spawn((
-                Text::new("scene: waiting"),
+                Text::new(
+                    "scene: waiting\ncontrols: drag orbit / right-drag pan / wheel zoom / F refit",
+                ),
                 TextFont::from_font_size(13.0),
                 TextColor(Color::srgb(0.91, 0.94, 0.97)),
                 HudText,
@@ -206,7 +244,7 @@ fn update_hud(
     mut hud: Query<&mut Text, With<HudText>>,
 ) {
     let text = format!(
-        "{}\nstream: sequence={} gaps={} stale={}",
+        "{}\nstream: sequence={} gaps={} stale={}\ncontrols: drag orbit / right-drag pan / wheel zoom / F refit",
         scene_status_text(&scene.0),
         health.sequence,
         health.gaps,
@@ -366,11 +404,13 @@ struct FugueRenderPlugin;
 
 impl Plugin for FugueRenderPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, (setup_camera, setup_hud))
+        app.init_resource::<CameraRig>()
+            .add_systems(Startup, (setup_camera, setup_hud))
             .add_systems(
                 Update,
                 (
                     fit_camera,
+                    camera_controls,
                     draw_scene,
                     load_geometries,
                     update_geometry_status,
@@ -394,17 +434,60 @@ fn setup_camera(mut commands: Commands) {
     ));
 }
 
-fn fit_camera(scene: Res<DisplayedScene>, mut camera: Query<&mut Transform, With<Camera3d>>) {
+fn fit_camera(
+    scene: Res<DisplayedScene>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut rig: ResMut<CameraRig>,
+    mut camera: Query<&mut Transform, With<Camera3d>>,
+) {
+    if rig.initialized && !keys.just_pressed(KeyCode::KeyF) {
+        return;
+    }
     let Some((min, max)) = scene_bounds(&scene.0) else {
         return;
     };
     let center = (min + max) * 0.5;
     let extent = (max - min).length().max(2.0);
-    let offset = Vec3::new(1.0, -1.0, 1.0).normalize() * extent.max(4.0);
-    let Ok(mut transform) = camera.single_mut() else {
-        return;
-    };
-    *transform = Transform::from_translation(center + offset).looking_at(center, Vec3::Y);
+    rig.target = center;
+    rig.distance = extent.max(4.0) * 1.6;
+    rig.initialized = true;
+    if let Ok(mut transform) = camera.single_mut() {
+        *transform = rig.transform();
+    }
+}
+
+fn camera_controls(
+    buttons: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    scroll: Res<AccumulatedMouseScroll>,
+    mut rig: ResMut<CameraRig>,
+    mut camera: Query<&mut Transform, With<Camera3d>>,
+) {
+    let delta = motion.delta;
+    let mut changed = false;
+    if buttons.pressed(MouseButton::Left) && delta != Vec2::ZERO {
+        rig.yaw -= delta.x * 0.006;
+        rig.pitch = (rig.pitch + delta.y * 0.006).clamp(-1.45, 1.45);
+        changed = true;
+    } else if (buttons.pressed(MouseButton::Right) || buttons.pressed(MouseButton::Middle))
+        && delta != Vec2::ZERO
+    {
+        let view = rig.transform();
+        let forward = (rig.target - view.translation).normalize_or_zero();
+        let right = forward.cross(Vec3::Z).normalize_or_zero();
+        let up = right.cross(forward).normalize_or_zero();
+        let scale = rig.distance * 0.0015;
+        rig.target -= right * delta.x * scale;
+        rig.target += up * delta.y * scale;
+        changed = true;
+    }
+    if scroll.delta.y != 0.0 {
+        rig.distance = (rig.distance * (-scroll.delta.y * 0.12).exp()).clamp(0.5, 500.0);
+        changed = true;
+    }
+    if changed && let Ok(mut transform) = camera.single_mut() {
+        *transform = rig.transform();
+    }
 }
 
 fn scene_bounds(scene: &SceneSnapshot) -> Option<(Vec3, Vec3)> {
@@ -777,6 +860,59 @@ mod tests {
     }
 
     #[test]
+    fn mouse_controls_orbit_pan_and_zoom_the_camera() {
+        let snapshot = SceneSnapshot {
+            scene_id: "stage".to_owned(),
+            sequence: 0,
+            objects: vec![SceneObjectSnapshot {
+                id: "spot".to_owned(),
+                schema: "spatial.group@1".to_owned(),
+                parent: String::new(),
+                geometry: String::new(),
+                position: (0.0, 0.0, 0.0),
+                properties: Vec::new(),
+            }],
+        };
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(DisplayedScene(snapshot))
+            .init_resource::<CameraRig>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<AccumulatedMouseScroll>()
+            .add_systems(Update, (fit_camera, camera_controls));
+        let camera = app
+            .world_mut()
+            .spawn((Camera3d::default(), Transform::default()))
+            .id();
+        app.update();
+        let initial = app.world().get::<Transform>(camera).unwrap().translation;
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::new(20.0, 10.0);
+        app.update();
+        let orbited = app.world().get::<Transform>(camera).unwrap().translation;
+        assert_ne!(initial, orbited);
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Left);
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::ZERO;
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseScroll>()
+            .delta = Vec2::new(0.0, 1.0);
+        app.update();
+        let zoomed = app.world().get::<Transform>(camera).unwrap().translation;
+        assert_ne!(orbited, zoomed);
+    }
+
+    #[test]
     fn camera_fits_scene_bounds() {
         let snapshot = SceneSnapshot {
             scene_id: "stage".to_owned(),
@@ -803,6 +939,8 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(DisplayedScene(snapshot))
+            .init_resource::<CameraRig>()
+            .init_resource::<ButtonInput<KeyCode>>()
             .add_systems(Update, fit_camera);
         let camera = app
             .world_mut()

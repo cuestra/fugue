@@ -328,6 +328,11 @@ fugue viz examples/spatial-scene.fugue --output /tmp/stage.svg
 fugue viz examples/spatial-scene.fugue --output /tmp/stage.html
 ```
 
+Viewer camera controls are mouse-only and presentation-only: left-drag orbits,
+right-drag or middle-drag pans, the wheel zooms, and `F` refits the camera to the
+current scene bounds. Scene positions use +Z up. Camera state never enters the
+graph or its revision digest.
+
 `fugue-viz` has Bevy as a hard dependency; the runtime and compiler do not.
 Non-empty object `geometry` paths are loaded through Bevy's glTF asset loader
 into `WorldAssetRoot` entities. Paths are relative to the source directory's
