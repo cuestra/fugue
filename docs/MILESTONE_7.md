@@ -1,8 +1,9 @@
 # Milestone 7 — Spatial schemas, Fugue transforms and headless simulation
 
-**Status:** planned; not implemented. **Target:** DESIGN.md §18.7 — spatial
-schemas, transform operators and headless simulation; a read-only viewport and
-glTF loading; a tracked marker driving a virtual moving head.
+**Status:** implemented 7.1–7.7. The 7.6 viewport is a read-only SVG/HTML
+snapshot; glTF loading and a Bevy backend remain follow-up work. **Target:**
+DESIGN.md §18.7 — spatial schemas, transform operators and headless simulation;
+a read-only viewport; a tracked marker driving a virtual moving head.
 
 **Primary decision:** spatial is a library, not a new execution core. Scene
 values, transform formulas and aim behaviour should live in Fugue packages. The
@@ -297,36 +298,51 @@ labels remain follow-up work; the first viewport is a geometric preview, not a
 photometric simulator. A slow or disconnected viewer must not block control or
 audio.
 
-## 9. Work breakdown
+## 9. Implemented subset
+
+The repository now contains:
+
+* `7.1` scalar arithmetic lowering and `math.*` primitives;
+* `7.2` generic `structure` declarations and `Graph.structures`;
+* `7.3` `lib/spatial` records, `Transform2D`, `Aim2D` and `Aim3D`;
+* `7.4` `fugue-scene` validation and CLI/LSP diagnostics;
+* `7.5` `fugue-sim` virtual moving head and `fugue sim`;
+* `7.6` read-only scene snapshots and SVG/HTML `fugue viz`;
+* `7.7` examples, package lock entries and documentation.
+
+The viewport is intentionally not a GPU renderer. It is a deterministic
+read-only geometric preview that proves the snapshot boundary works.
+
+## 10. Work breakdown
 
 | Step | Deliverable | Exit test | Status |
 |---|---|---|---|
-| 7.0 | This plan and language/API decisions | Reader can reproduce scope and gaps | planned |
+| 7.0 | This plan and language/API decisions | Reader can reproduce scope and gaps | done |
 | 7.1 | Scalar arithmetic expressions and `math.*` primitives | arithmetic graph lowers; constant folding; invalid operands diagnose | done |
 | 7.2 | `structure` declarations and IR `StructureValue` | source scene lowers to graph metadata; revision changes with semantic values | done |
 | 7.3 | `lib/spatial` records, transforms and aim modules | known reference poses; nested transforms; cyclic hierarchy rejected | done |
 | 7.4 | Scene validator and CLI integration | unique IDs, parents, property ports and schema checks pass/fail predictably | done |
 | 7.5 | `fugue-sim` virtual moving head and deterministic scenario | marker drives head twice with identical ordered outputs; no device I/O | done |
 | 7.6 | Read-only scene snapshot and SVG/HTML viewport | headless build passes without GPU; viewer observes but cannot write; glTF/Bevy backend deferred | done |
-| 7.7 | Docs, examples and lockfile closeout | one command reproduces the demo and every deferral is documented | planned |
+| 7.7 | Docs, examples and lockfile closeout | one command reproduces the demo and every deferral is documented | done |
 
 7.1 and 7.2 are the critical path. 7.3 can start with arithmetic-only modules
 while structural descriptors are being implemented, but the headless demo
 requires both.
 
-## 10. Acceptance mapping
+## 11. Acceptance mapping
 
 | DESIGN.md §16.6 area | M7 evidence |
 |---|---|
 | Transform math | Fugue `spatial` transforms agree with reference poses; cycles and frame mismatches rejected |
 | Reactivity | marker update drives aim and virtual fixture from the same committed tag |
-| Replication | scene snapshot/delta model labels revision, tag and staleness; dropped deltas force resnapshot |
+| Replication | read-only scene snapshot is derived from the graph; revision/tag/delta streaming remains deferred |
 | Isolation | headless simulation and validation run without GPU; viewer cannot stall executor |
 | Simulation | replay the scenario twice and compare ordered desired/measured outputs |
 | Hardware | deferred to milestone 8; virtual adapters cannot access physical devices by default |
 | Security | simulation denies physical capabilities; viewer is read-only |
 
-## 11. Risks and open decisions
+## 12. Risks and open decisions
 
 * **Arithmetic graph growth**: formula-heavy Fugue can create many tiny
   operators. Constant-fold first, measure graph size, and only then consider
@@ -343,7 +359,7 @@ requires both.
 * **Runtime records**: do not introduce `Signal<Record>` for convenience. Use
   scalar bundles until a separate runtime-record design is justified.
 
-## 12. Deferred
+## 13. Deferred
 
 * GDTF/MVR import, DMX patch validation, calibration and hardware bindings.
 * Runtime scene mutation, reparenting, dynamic object creation and live edits.

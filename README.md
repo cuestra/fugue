@@ -4,9 +4,11 @@ A Rust-native runtime for distributed, time-aware, heterogeneous dataflow:
 show control, installations, audio, video, device orchestration. The design and
 the language are drafted in `docs/`.
 
-This repository has **milestones 1–6 of `docs/DESIGN.md` §18 complete**: the
-local layer, a two-node distributed control profile, the media vertical slice,
-clock/lifecycle coordinated playback, and a text frontend with a `fugue` CLI.
+This repository has **milestones 1–6 of `docs/DESIGN.md` §18 complete**, plus
+the Milestone 7 spatial subset: Fugue transforms/aim, scene validation, virtual
+moving-head simulation and a read-only SVG/HTML viewport. The local layer,
+two-node distributed control profile, media vertical slice, clock/lifecycle
+playback and text frontend with a `fugue` CLI are all in place.
 The local layer is graph IR, validation, a typed Rust builder, a manual operator
 registry, a logical-time executor, and recorded-cause replay. It demonstrates
 the diamond consistency case, delayed feedback, scheduled actions under virtual

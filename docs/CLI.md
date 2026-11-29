@@ -464,7 +464,8 @@ trip, plus registry and package introspection output.
   assets in `Graph` remain A.7 work in `docs/AUDIO_GRAPH.md`. Sequence actions
   beyond deterministic input writes and finite effect plans (fades, dynamic
   targets, pause and seek) remain deferred.
-* Scene/spatial declarations, bind/observe, GDTF/MVR (milestone 7).
+* Spatial scene bind/observe, glTF/Bevy rendering, GDTF/MVR and physical
+  fixture output.
 * Explicit output/capture bindings, export inference and textual delayed edges.
 * `fugue deploy` and a live REPL plus richer editor features beyond
   diagnostics and whole-document formatting.
