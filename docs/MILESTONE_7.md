@@ -1,10 +1,10 @@
 # Milestone 7 — Spatial schemas, Fugue transforms and headless simulation
 
-**Status:** implemented 7.1–7.9. The viewport is a Bevy-backed read-only window
-with live scene feeds, glTF geometry loading and SVG/HTML export for headless
-use. **Target:** DESIGN.md §18.7 — spatial schemas, transform operators and
-headless simulation; a read-only viewport; a tracked marker driving a virtual
-moving head.
+**Status:** implemented 7.1–7.10. The viewport is a Bevy-backed read-only
+window with live scene feeds, glTF geometry loading, camera fitting, a grid and
+geometry status indicators, plus SVG/HTML export for headless use. **Target:**
+DESIGN.md §18.7 — spatial schemas, transform operators and headless simulation;
+a read-only viewport; a tracked marker driving a virtual moving head.
 
 **Primary decision:** spatial is a library, not a new execution core. Scene
 values, transform formulas and aim behaviour should live in Fugue packages. The
@@ -313,7 +313,8 @@ The repository now contains:
 * `7.6` Bevy-backed read-only `fugue viz`, with SVG/HTML export;
 * `7.7` examples, package lock entries and documentation;
 * `7.8` live scene property snapshots and a Bevy feed channel;
-* `7.9` optional glTF geometry components and Bevy asset loading.
+* `7.9` optional glTF geometry components and Bevy asset loading;
+* `7.10` 3D camera fitting, grid/axes and geometry status indicators.
 
 The viewport is intentionally not a GPU renderer. It is a deterministic
 read-only geometric preview that proves the snapshot boundary works.
@@ -332,6 +333,7 @@ read-only geometric preview that proves the snapshot boundary works.
 | 7.7 | Docs, examples and lockfile closeout | one command reproduces the demo and every deferral is documented | done |
 | 7.8 | Live property snapshots and Bevy feed | scene values update after executor commits; Bevy feed system tested | done |
 | 7.9 | glTF geometry loading | non-empty geometry is mapped to Bevy `WorldAssetRoot`; missing assets do not block control | done |
+| 7.10 | Viewport framing and diagnostics | camera fits scene bounds; grid/axes render; missing/loaded/failed geometry is visible | done |
 
 7.1 and 7.2 are the critical path. 7.3 can start with arithmetic-only modules
 while structural descriptors are being implemented, but the headless demo

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::sync::{Arc, Mutex, mpsc::Receiver};
 
+use bevy::asset::LoadState;
 use bevy::light::PointLight;
 use bevy::prelude::*;
 use fugue_scene::{ScenePropertySnapshot, SceneSnapshot};
@@ -105,6 +106,18 @@ pub struct SceneGeometry(pub String);
 #[derive(Component)]
 struct GeometryLoaded;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GeometryStatus {
+    #[default]
+    Missing,
+    Loading,
+    Loaded,
+    Failed,
+}
+
+#[derive(Component, Clone, Debug, Default)]
+pub struct SceneGeometryState(pub GeometryStatus);
+
 /// Plugin that mirrors scene snapshots into stable Bevy entities.
 pub struct FugueVizPlugin {
     snapshot: SceneSnapshot,
@@ -132,11 +145,12 @@ fn sync_scene_objects(
         &mut Transform,
         &mut SceneObjectProperties,
         &mut SceneGeometry,
+        &mut SceneGeometryState,
     )>,
 ) {
     let mut entities = objects
         .iter()
-        .map(|(entity, id, _, _, _)| (id.0.clone(), entity))
+        .map(|(entity, id, _, _, _, _)| (id.0.clone(), entity))
         .collect::<BTreeMap<_, _>>();
     let mut seen = BTreeSet::new();
     for object in &scene.0.objects {
@@ -147,10 +161,18 @@ fn sync_scene_objects(
             object.position.2 as f32,
         );
         if let Some(entity) = entities.get(&object.id).copied() {
-            if let Ok((_, _, mut transform, mut properties, mut geometry)) = objects.get_mut(entity)
+            if let Ok((_, _, mut transform, mut properties, mut geometry, mut status)) =
+                objects.get_mut(entity)
             {
                 transform.translation = translation;
                 properties.0 = object.properties.clone();
+                if geometry.0 != object.geometry {
+                    status.0 = if object.geometry.is_empty() {
+                        GeometryStatus::Missing
+                    } else {
+                        GeometryStatus::Loading
+                    };
+                }
                 geometry.0 = object.geometry.clone();
             }
         } else {
@@ -160,12 +182,17 @@ fn sync_scene_objects(
                     Transform::from_translation(translation),
                     SceneObjectProperties(object.properties.clone()),
                     SceneGeometry(object.geometry.clone()),
+                    SceneGeometryState(if object.geometry.is_empty() {
+                        GeometryStatus::Missing
+                    } else {
+                        GeometryStatus::Loading
+                    }),
                 ))
                 .id();
             entities.insert(object.id.clone(), entity);
         }
     }
-    for (entity, id, _, _, _) in objects.iter() {
+    for (entity, id, _, _, _, _) in objects.iter() {
         if !seen.contains(&id.0) {
             commands.entity(entity).despawn();
         }
@@ -210,8 +237,15 @@ struct FugueRenderPlugin;
 
 impl Plugin for FugueRenderPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_camera)
-            .add_systems(Update, (draw_scene, load_geometries));
+        app.add_systems(Startup, setup_camera).add_systems(
+            Update,
+            (
+                fit_camera,
+                draw_scene,
+                load_geometries,
+                update_geometry_status,
+            ),
+        );
     }
 }
 
@@ -229,11 +263,78 @@ fn setup_camera(mut commands: Commands) {
     ));
 }
 
+fn fit_camera(scene: Res<DisplayedScene>, mut camera: Query<&mut Transform, With<Camera3d>>) {
+    let Some((min, max)) = scene_bounds(&scene.0) else {
+        return;
+    };
+    let center = (min + max) * 0.5;
+    let extent = (max - min).length().max(2.0);
+    let offset = Vec3::new(1.0, -1.0, 1.0).normalize() * extent.max(4.0);
+    let Ok(mut transform) = camera.single_mut() else {
+        return;
+    };
+    *transform = Transform::from_translation(center + offset).looking_at(center, Vec3::Y);
+}
+
+fn scene_bounds(scene: &SceneSnapshot) -> Option<(Vec3, Vec3)> {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for object in &scene.objects {
+        let point = Vec3::new(
+            object.position.0 as f32,
+            object.position.1 as f32,
+            object.position.2 as f32,
+        );
+        min = min.min(point);
+        max = max.max(point);
+    }
+    min.is_finite().then_some((min, max))
+}
+
+#[allow(clippy::type_complexity)]
 fn draw_scene(
     mut gizmos: Gizmos,
-    objects: Query<(&Transform, Option<&SceneObjectProperties>), With<SceneObjectId>>,
+    scene: Res<DisplayedScene>,
+    objects: Query<
+        (
+            &Transform,
+            Option<&SceneObjectProperties>,
+            Option<&SceneGeometryState>,
+        ),
+        With<SceneObjectId>,
+    >,
 ) {
-    for (transform, properties) in &objects {
+    if let Some((min, max)) = scene_bounds(&scene.0) {
+        let floor = min.z.min(0.0) - 0.2;
+        let step = ((max.x - min.x).max(max.y - min.y) / 8.0).max(1.0);
+        let start_x = (min.x / step).floor() * step - step;
+        let end_x = (max.x / step).ceil() * step + step;
+        let start_y = (min.y / step).floor() * step - step;
+        let end_y = (max.y / step).ceil() * step + step;
+        let grid = Color::srgba(0.28, 0.36, 0.44, 0.45);
+        let mut x = start_x;
+        while x <= end_x {
+            gizmos.line(
+                Vec3::new(x, start_y, floor),
+                Vec3::new(x, end_y, floor),
+                grid,
+            );
+            x += step;
+        }
+        let mut y = start_y;
+        while y <= end_y {
+            gizmos.line(
+                Vec3::new(start_x, y, floor),
+                Vec3::new(end_x, y, floor),
+                grid,
+            );
+            y += step;
+        }
+        gizmos.line(Vec3::ZERO, Vec3::X * 2.0, Color::srgb(0.9, 0.25, 0.25));
+        gizmos.line(Vec3::ZERO, Vec3::Y * 2.0, Color::srgb(0.25, 0.9, 0.35));
+        gizmos.line(Vec3::ZERO, Vec3::Z * 2.0, Color::srgb(0.25, 0.45, 0.95));
+    }
+    for (transform, properties, geometry) in &objects {
         let position = transform.translation.truncate() * 40.0;
         let intensity = properties
             .and_then(|properties| {
@@ -246,11 +347,15 @@ fn draw_scene(
                     })
             })
             .unwrap_or(0.5);
-        let color = Color::srgb(
-            0.32 + intensity as f32 * 0.5,
-            0.78 - intensity as f32 * 0.2,
-            0.72,
-        );
+        let color = match geometry.map(|geometry| geometry.0) {
+            Some(GeometryStatus::Failed) => Color::srgb(0.95, 0.2, 0.2),
+            Some(GeometryStatus::Missing) => Color::srgb(0.55, 0.55, 0.55),
+            _ => Color::srgb(
+                0.32 + intensity as f32 * 0.5,
+                0.78 - intensity as f32 * 0.2,
+                0.72,
+            ),
+        };
         gizmos.circle_2d(position, 8.0 + intensity as f32 * 8.0, color);
     }
 }
@@ -258,17 +363,32 @@ fn draw_scene(
 fn load_geometries(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    objects: Query<(Entity, &SceneGeometry), Without<GeometryLoaded>>,
+    mut objects: Query<(Entity, &SceneGeometry, &mut SceneGeometryState), Without<GeometryLoaded>>,
 ) {
-    for (entity, geometry) in &objects {
+    for (entity, geometry, mut status) in &mut objects {
         if geometry.0.is_empty() {
+            status.0 = GeometryStatus::Missing;
             commands.entity(entity).insert(GeometryLoaded);
             continue;
         }
         let handle = asset_server.load(format!("{}#Scene0", geometry.0));
+        status.0 = GeometryStatus::Loading;
         commands
             .entity(entity)
             .insert((WorldAssetRoot(handle), GeometryLoaded));
+    }
+}
+
+fn update_geometry_status(
+    asset_server: Res<AssetServer>,
+    mut objects: Query<(&WorldAssetRoot, &mut SceneGeometryState)>,
+) {
+    for (root, mut status) in &mut objects {
+        status.0 = match asset_server.get_load_state(&root.0) {
+            Some(LoadState::Loaded) => GeometryStatus::Loaded,
+            Some(LoadState::Failed(_)) => GeometryStatus::Failed,
+            _ => GeometryStatus::Loading,
+        };
     }
 }
 
@@ -465,13 +585,52 @@ mod tests {
             .add_systems(Update, load_geometries);
         let entity = app
             .world_mut()
-            .spawn(SceneGeometry("models/spot.glb".to_owned()))
+            .spawn((
+                SceneGeometry("models/spot.glb".to_owned()),
+                SceneGeometryState::default(),
+            ))
             .id();
         app.update();
         assert!(
             app.world().get::<WorldAssetRoot>(entity).is_some(),
             "expected a loaded world root component"
         );
+    }
+
+    #[test]
+    fn camera_fits_scene_bounds() {
+        let snapshot = SceneSnapshot {
+            scene_id: "stage".to_owned(),
+            objects: vec![
+                SceneObjectSnapshot {
+                    id: "a".to_owned(),
+                    schema: "spatial.group@1".to_owned(),
+                    parent: String::new(),
+                    geometry: String::new(),
+                    position: (-2.0, -2.0, 0.0),
+                    properties: Vec::new(),
+                },
+                SceneObjectSnapshot {
+                    id: "b".to_owned(),
+                    schema: "spatial.group@1".to_owned(),
+                    parent: String::new(),
+                    geometry: String::new(),
+                    position: (2.0, 2.0, 4.0),
+                    properties: Vec::new(),
+                },
+            ],
+        };
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(DisplayedScene(snapshot))
+            .add_systems(Update, fit_camera);
+        let camera = app
+            .world_mut()
+            .spawn((Camera3d::default(), Transform::default()))
+            .id();
+        app.update();
+        let transform = app.world().get::<Transform>(camera).unwrap();
+        assert!(transform.translation.length() > 4.0);
     }
 
     #[test]

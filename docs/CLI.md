@@ -322,7 +322,8 @@ fugue viz examples/spatial-scene.fugue --output /tmp/stage.html
 Non-empty object `geometry` paths are loaded through Bevy's glTF asset loader
 into `WorldAssetRoot` entities. Paths are relative to the source directory's
 `assets/` root by default: `examples/spatial-scene.fugue` uses
-`examples/assets/spatial-scene.gltf`; `--asset-root DIR` overrides the root. CI tests
+`examples/assets/spatial-scene.gltf`; `--asset-root DIR` overrides the root.
+Missing/failed geometry is marked on the object while control continues. CI tests
 exercise the Bevy ECS synchronization and feed systems rather than opening a
 window; camera framing and stale/delta protocols remain follow-up work.
 
