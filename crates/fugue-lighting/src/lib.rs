@@ -166,8 +166,8 @@ mod tests {
             signal_of::<String>(),
             "Standard".to_owned(),
         );
-        add_constant(&mut graph, "universe", signal_of::<f64>(), 1_i64);
-        add_constant(&mut graph, "address", signal_of::<f64>(), 101_i64);
+        add_constant(&mut graph, "universe", signal_of::<f64>(), 1.0_f64);
+        add_constant(&mut graph, "address", signal_of::<f64>(), 101.0_f64);
         add_constant(&mut graph, "pan", signal_of::<f64>(), 0.25_f64);
         add_constant(&mut graph, "tilt", signal_of::<f64>(), -0.5_f64);
         add_constant(&mut graph, "intensity", signal_of::<f64>(), 0.75_f64);
@@ -220,5 +220,358 @@ mod tests {
                 .iter()
                 .any(|(name, value)| name == "intensity" && value.as_f64() == Some(0.75))
         );
+    }
+}
+
+pub mod patch {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::{Path, PathBuf};
+
+    use fugue_gdtf::{GdtfProfile, ModeSemantics};
+    use fugue_ir::{Graph, Structure, StructureValue};
+
+    use crate::GdtfError;
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct LightingDiagnostic {
+        pub code: &'static str,
+        pub message: String,
+    }
+
+    impl std::fmt::Display for LightingDiagnostic {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "error[{}]: {}", self.code, self.message)
+        }
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct PatchFixture {
+        id: String,
+        profile: String,
+        universe: u16,
+        address: u16,
+        mode: String,
+        limits: [f64; 4],
+    }
+
+    /// Validate every `lighting::Patch` structure against GDTF profiles under
+    /// `asset_root`. This is a library validator; the compiler and runtime do
+    /// not depend on it.
+    pub fn validate_graph(graph: &Graph, asset_root: &Path) -> Vec<LightingDiagnostic> {
+        let mut diagnostics = Vec::new();
+        for structure in &graph.structures {
+            if is_patch(&structure.schema) {
+                validate_patch(structure, asset_root, &mut diagnostics);
+            }
+        }
+        diagnostics
+    }
+
+    pub fn is_patch(schema: &str) -> bool {
+        matches!(
+            schema,
+            "lighting::Patch" | "lighting.Patch" | "lighting.patch@1"
+        )
+    }
+
+    fn validate_patch(
+        structure: &Structure,
+        asset_root: &Path,
+        diagnostics: &mut Vec<LightingDiagnostic>,
+    ) {
+        let StructureValue::Record(fields) = &structure.value else {
+            diagnostics.push(error(
+                "E_LIGHTING_PATCH",
+                format!("patch `{}` must be a record", structure.id),
+            ));
+            return;
+        };
+        let Some(StructureValue::List(fixtures)) = fields.get("fixtures") else {
+            diagnostics.push(error(
+                "E_LIGHTING_FIXTURES",
+                format!("patch `{}` must contain a `fixtures` list", structure.id),
+            ));
+            return;
+        };
+        let mut ids = BTreeSet::new();
+        let mut profiles: BTreeMap<String, Result<GdtfProfile, String>> = BTreeMap::new();
+        let mut occupied: BTreeMap<u16, Vec<(u16, u16, String)>> = BTreeMap::new();
+        for (index, fixture) in fixtures.iter().enumerate() {
+            let fixture = match parse_fixture(fixture) {
+                Ok(fixture) => fixture,
+                Err(message) => {
+                    diagnostics.push(error(
+                        "E_LIGHTING_FIXTURE",
+                        format!("patch `{}` fixture {index}: {message}", structure.id),
+                    ));
+                    continue;
+                }
+            };
+            if !ids.insert(fixture.id.clone()) {
+                diagnostics.push(error(
+                    "E_LIGHTING_DUPLICATE_ID",
+                    format!(
+                        "patch `{}` declares fixture `{}` twice",
+                        structure.id, fixture.id
+                    ),
+                ));
+            }
+            let profile = load_profile(&fixture.profile, asset_root, &mut profiles);
+            let profile = match profile {
+                Ok(profile) => profile,
+                Err(message) => {
+                    diagnostics.push(error(
+                        "E_LIGHTING_PROFILE",
+                        format!("fixture `{}`: {message}", fixture.id),
+                    ));
+                    continue;
+                }
+            };
+            let semantics: ModeSemantics = match profile.semantics(&fixture.mode) {
+                Ok(semantics) => semantics,
+                Err(gdtf_error) => {
+                    diagnostics.push(error(
+                        "E_LIGHTING_MODE",
+                        format!("fixture `{}`: {gdtf_error}", fixture.id),
+                    ));
+                    continue;
+                }
+            };
+            if semantics.pan.is_none() || semantics.tilt.is_none() || semantics.dimmer.is_none() {
+                diagnostics.push(error(
+                    "E_LIGHTING_MODE",
+                    format!(
+                        "fixture `{}` mode `{}` lacks pan, tilt or dimmer semantics",
+                        fixture.id, fixture.mode
+                    ),
+                ));
+                continue;
+            }
+            let end = fixture.address as u32 + semantics.footprint as u32 - 1;
+            if end > 512 {
+                diagnostics.push(error(
+                    "E_LIGHTING_FOOTPRINT",
+                    format!(
+                        "fixture `{}` footprint {} at address {} crosses universe end",
+                        fixture.id, semantics.footprint, fixture.address
+                    ),
+                ));
+            }
+            let ranges = occupied.entry(fixture.universe).or_default();
+            if let Some((_, _, other)) = ranges.iter().find(|(start, end, _)| {
+                fixture.address <= *end && start <= &(fixture.address + semantics.footprint - 1)
+            }) {
+                diagnostics.push(error(
+                    "E_LIGHTING_OVERLAP",
+                    format!(
+                        "fixture `{}` overlaps fixture `{}` in universe {} at address {}",
+                        fixture.id, other, fixture.universe, fixture.address
+                    ),
+                ));
+            }
+            ranges.push((
+                fixture.address,
+                fixture.address + semantics.footprint - 1,
+                fixture.id.clone(),
+            ));
+            let [min_pan, max_pan, min_tilt, max_tilt] = fixture.limits;
+            if !(min_pan.is_finite()
+                && max_pan.is_finite()
+                && min_tilt.is_finite()
+                && max_tilt.is_finite())
+                || min_pan >= max_pan
+                || min_tilt >= max_tilt
+            {
+                diagnostics.push(error(
+                    "E_LIGHTING_LIMITS",
+                    format!(
+                        "fixture `{}` has invalid pan/tilt limits ({min_pan}..{max_pan}, {min_tilt}..{max_tilt})",
+                        fixture.id
+                    ),
+                ));
+            }
+        }
+    }
+
+    fn parse_fixture(value: &StructureValue) -> Result<PatchFixture, String> {
+        let StructureValue::Record(fields) = value else {
+            return Err("fixture entry must be a record".to_owned());
+        };
+        let id = string(fields, "id")?;
+        let profile = string(fields, "profile")?;
+        let universe = scalar(fields, "universe")?;
+        let address = scalar(fields, "address")?;
+        let mode = string(fields, "mode")?;
+        if id.trim().is_empty() {
+            return Err("fixture id is empty".to_owned());
+        }
+        if profile.trim().is_empty() {
+            return Err(format!("fixture `{id}` has an empty profile path"));
+        }
+        if mode.trim().is_empty() {
+            return Err(format!("fixture `{id}` has an empty mode"));
+        }
+        let universe = integral(universe, "universe", 1.0, 63_999.0)? as u16;
+        let address = integral(address, "address", 1.0, 512.0)? as u16;
+        let StructureValue::Record(limits) = fields
+            .get("limits")
+            .ok_or_else(|| format!("fixture `{id}` has no `limits` record"))?
+        else {
+            return Err(format!("fixture `{id}` limits must be a record"));
+        };
+        Ok(PatchFixture {
+            id,
+            profile,
+            universe,
+            address,
+            mode,
+            limits: [
+                scalar(limits, "min_pan")?,
+                scalar(limits, "max_pan")?,
+                scalar(limits, "min_tilt")?,
+                scalar(limits, "max_tilt")?,
+            ],
+        })
+    }
+
+    fn load_profile<'a>(
+        path: &str,
+        asset_root: &Path,
+        cache: &'a mut BTreeMap<String, Result<GdtfProfile, String>>,
+    ) -> Result<&'a GdtfProfile, String> {
+        if !cache.contains_key(path) {
+            let resolved = resolve_profile(path, asset_root);
+            let result = fugue_gdtf::load_path(&resolved).map_err(|error| match error {
+                GdtfError::Io(message) => {
+                    format!("cannot load profile `{}`: {message}", resolved.display())
+                }
+                other => format!("profile `{}`: {other}", resolved.display()),
+            });
+            cache.insert(path.to_owned(), result);
+        }
+        cache
+            .get(path)
+            .expect("profile was inserted")
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    fn resolve_profile(path: &str, asset_root: &Path) -> PathBuf {
+        let path = Path::new(path);
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            asset_root.join(path)
+        }
+    }
+
+    fn string(fields: &BTreeMap<String, StructureValue>, name: &str) -> Result<String, String> {
+        match fields.get(name) {
+            Some(StructureValue::String(value)) => Ok(value.clone()),
+            Some(_) => Err(format!("field `{name}` must be a string")),
+            None => Err(format!("missing field `{name}`")),
+        }
+    }
+
+    fn scalar(fields: &BTreeMap<String, StructureValue>, name: &str) -> Result<f64, String> {
+        match fields.get(name) {
+            Some(StructureValue::F64(value)) => Ok(*value),
+            Some(StructureValue::I64(value)) => Ok(*value as f64),
+            Some(_) => Err(format!("field `{name}` must be numeric")),
+            None => Err(format!("missing field `{name}`")),
+        }
+    }
+
+    fn integral(value: f64, name: &str, min: f64, max: f64) -> Result<u64, String> {
+        if !value.is_finite() || value.fract() != 0.0 || value < min || value > max {
+            return Err(format!(
+                "field `{name}` must be an integer in {}..={}",
+                min as u64, max as u64
+            ));
+        }
+        Ok(value as u64)
+    }
+
+    fn error(code: &'static str, message: String) -> LightingDiagnostic {
+        LightingDiagnostic { code, message }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use fugue_ir::{Graph, Structure, StructureValue};
+
+        fn graph(profile: &str, universe: f64, address: f64) -> Graph {
+            let mut graph = Graph::new("patch");
+            let mut fields = BTreeMap::new();
+            fields.insert("id".to_owned(), StructureValue::String("spot".to_owned()));
+            fields.insert(
+                "profile".to_owned(),
+                StructureValue::String(profile.to_owned()),
+            );
+            fields.insert("universe".to_owned(), StructureValue::F64(universe));
+            fields.insert("address".to_owned(), StructureValue::F64(address));
+            fields.insert(
+                "mode".to_owned(),
+                StructureValue::String("Standard".to_owned()),
+            );
+            let mut limits = BTreeMap::new();
+            limits.insert(
+                "min_pan".to_owned(),
+                StructureValue::F64(-std::f64::consts::PI),
+            );
+            limits.insert(
+                "max_pan".to_owned(),
+                StructureValue::F64(std::f64::consts::PI),
+            );
+            limits.insert(
+                "min_tilt".to_owned(),
+                StructureValue::F64(-std::f64::consts::FRAC_PI_2),
+            );
+            limits.insert(
+                "max_tilt".to_owned(),
+                StructureValue::F64(std::f64::consts::FRAC_PI_2),
+            );
+            fields.insert("limits".to_owned(), StructureValue::Record(limits));
+            graph.structures.push(Structure {
+                id: "rig".to_owned(),
+                schema: "lighting::Patch".to_owned(),
+                value: StructureValue::Record(BTreeMap::from([(
+                    "fixtures".to_owned(),
+                    StructureValue::List(vec![StructureValue::Record(fields)]),
+                )])),
+            });
+            graph
+        }
+
+        #[test]
+        fn validates_a_profile_patch() {
+            let root = Path::new("../../examples/assets");
+            let diagnostics = validate_graph(&graph("fixtures/spot.gdtf", 1.0, 101.0), root);
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        }
+
+        #[test]
+        fn rejects_address_overlap() {
+            let mut graph = graph("fixtures/spot.gdtf", 1.0, 101.0);
+            let StructureValue::Record(fields) = &mut graph.structures[0].value else {
+                unreachable!()
+            };
+            let StructureValue::List(fixtures) = fields.get_mut("fixtures").unwrap() else {
+                unreachable!()
+            };
+            let StructureValue::Record(mut second) = fixtures[0].clone() else {
+                unreachable!()
+            };
+            second.insert("id".to_owned(), StructureValue::String("wash".to_owned()));
+            second.insert("address".to_owned(), StructureValue::F64(104.0));
+            fixtures.push(StructureValue::Record(second));
+            let diagnostics = validate_graph(&graph, Path::new("../../examples/assets"));
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|item| item.code == "E_LIGHTING_OVERLAP")
+            );
+        }
     }
 }

@@ -112,6 +112,59 @@ fn lighting_fixture_example_checks_and_plans() {
 }
 
 #[test]
+fn lighting_patch_validation_rejects_overlap() {
+    let source = r#"
+import lighting;
+
+structure rig: lighting::Patch = lighting::Patch {
+    fixtures: [
+        lighting::FixturePatch {
+            id: "a";
+            profile: "fixtures/spot.gdtf";
+            universe: 1.0;
+            address: 101.0;
+            mode: "Standard";
+            limits: lighting::PanTiltLimits {
+                min_pan: -3.14;
+                max_pan: 3.14;
+                min_tilt: -1.57;
+                max_tilt: 1.57;
+            };
+        },
+        lighting::FixturePatch {
+            id: "b";
+            profile: "fixtures/spot.gdtf";
+            universe: 1.0;
+            address: 104.0;
+            mode: "Standard";
+            limits: lighting::PanTiltLimits {
+                min_pan: -3.14;
+                max_pan: 3.14;
+                min_tilt: -1.57;
+                max_tilt: 1.57;
+            };
+        },
+    ];
+};
+"#;
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+    let (code, stdout, stderr) = run(
+        &[
+            "check",
+            "-",
+            "--package-root",
+            library.to_str().unwrap(),
+            "--asset-root",
+            assets.to_str().unwrap(),
+        ],
+        Some(source),
+    );
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("E_LIGHTING_OVERLAP"), "{stdout}");
+}
+
+#[test]
 fn audio_lighting_example_checks_and_plans() {
     let path = example_path("audio-lighting.fugue");
     let (code, stdout, stderr) = run(&["inspect", &path], None);

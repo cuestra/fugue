@@ -207,6 +207,7 @@ fn discover(file: &str, options: &PackageOptions) -> Result<BTreeMap<String, Can
     for base in bases {
         add_root(&base.join("lib/std"), &mut candidates, false, false)?;
         add_root(&base.join("lib/spatial"), &mut candidates, false, false)?;
+        add_root(&base.join("lib/lighting"), &mut candidates, false, false)?;
     }
     for root in &options.roots {
         add_root(Path::new(root), &mut candidates, true, true)?;

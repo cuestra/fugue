@@ -258,18 +258,26 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     let registry = builtin_registry(registry_name.as_deref());
     let packages = packages::load(&file, &package_options)?;
     let output = compile_file_with_packages("fugue", file, &source, &registry, &packages);
+    let lighting_asset_root = asset_root_for(&path, asset_root.as_deref());
     let scene_diagnostics = output
         .graph
         .as_ref()
         .map(fugue_scene::validate_graph)
+        .unwrap_or_default();
+    let lighting_diagnostics = output
+        .graph
+        .as_ref()
+        .map(|graph| fugue_lighting::patch::validate_graph(graph, &lighting_asset_root))
         .unwrap_or_default();
 
     match command.as_str() {
         "check" => {
             render_diagnostics(&output);
             render_scene_diagnostics(&scene_diagnostics);
+            render_lighting_diagnostics(&lighting_diagnostics);
             let errors = output.has_errors()
                 || !scene_diagnostics.is_empty()
+                || !lighting_diagnostics.is_empty()
                 || (deny_warnings
                     && output
                         .diagnostics
@@ -284,7 +292,11 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         "inspect" => {
             render_diagnostics(&output);
             render_scene_diagnostics(&scene_diagnostics);
-            if output.has_errors() || !scene_diagnostics.is_empty() {
+            render_lighting_diagnostics(&lighting_diagnostics);
+            if output.has_errors()
+                || !scene_diagnostics.is_empty()
+                || !lighting_diagnostics.is_empty()
+            {
                 return Ok(ExitCode::from(1));
             }
             print_inspect(&output);
@@ -293,7 +305,11 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         "build" => {
             render_diagnostics(&output);
             render_scene_diagnostics(&scene_diagnostics);
-            if output.has_errors() || !scene_diagnostics.is_empty() {
+            render_lighting_diagnostics(&lighting_diagnostics);
+            if output.has_errors()
+                || !scene_diagnostics.is_empty()
+                || !lighting_diagnostics.is_empty()
+            {
                 return Ok(ExitCode::from(1));
             }
             print_build(&output, json);
@@ -302,7 +318,11 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         "viz" => {
             render_diagnostics(&output);
             render_scene_diagnostics(&scene_diagnostics);
-            if output.has_errors() || !scene_diagnostics.is_empty() {
+            render_lighting_diagnostics(&lighting_diagnostics);
+            if output.has_errors()
+                || !scene_diagnostics.is_empty()
+                || !lighting_diagnostics.is_empty()
+            {
                 return Ok(ExitCode::from(1));
             }
             let Some(graph) = output.graph.as_ref() else {
@@ -346,23 +366,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                         eprintln!("fugue viz: live feed stopped: {error}");
                     }
                 });
-                let scene_asset_root = asset_root
-                    .clone()
-                    .map(std::path::PathBuf::from)
-                    .or_else(|| {
-                        (path != "-" && path != "<stdin>").then(|| {
-                            Path::new(&path)
-                                .parent()
-                                .map(|parent| parent.join("assets"))
-                                .unwrap_or_else(|| Path::new("assets").to_path_buf())
-                        })
-                    })
-                    .map(|root| {
-                        std::fs::canonicalize(&root)
-                            .unwrap_or(root)
-                            .to_string_lossy()
-                            .into_owned()
-                    });
+                let scene_asset_root = Some(lighting_asset_root.to_string_lossy().into_owned());
                 fugue_viz::run_live(snapshot, receiver, scene_asset_root);
             }
             Ok(ExitCode::SUCCESS)
@@ -370,7 +374,11 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         "sim" => {
             render_diagnostics(&output);
             render_scene_diagnostics(&scene_diagnostics);
-            if output.has_errors() || !scene_diagnostics.is_empty() {
+            render_lighting_diagnostics(&lighting_diagnostics);
+            if output.has_errors()
+                || !scene_diagnostics.is_empty()
+                || !lighting_diagnostics.is_empty()
+            {
                 return Ok(ExitCode::from(1));
             }
             run_graph(
@@ -392,7 +400,11 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         "run" => {
             render_diagnostics(&output);
             render_scene_diagnostics(&scene_diagnostics);
-            if output.has_errors() || !scene_diagnostics.is_empty() {
+            render_lighting_diagnostics(&lighting_diagnostics);
+            if output.has_errors()
+                || !scene_diagnostics.is_empty()
+                || !lighting_diagnostics.is_empty()
+            {
                 return Ok(ExitCode::from(1));
             }
             run_graph(
@@ -496,6 +508,27 @@ fn render_scene_diagnostics(diagnostics: &[fugue_scene::SceneDiagnostic]) {
     for diagnostic in diagnostics {
         println!("{}", diagnostic);
     }
+}
+
+fn render_lighting_diagnostics(diagnostics: &[fugue_lighting::patch::LightingDiagnostic]) {
+    for diagnostic in diagnostics {
+        println!("{}", diagnostic);
+    }
+}
+
+fn asset_root_for(path: &str, configured: Option<&str>) -> PathBuf {
+    let root = configured
+        .map(PathBuf::from)
+        .or_else(|| {
+            (path != "-" && path != "<stdin>").then(|| {
+                Path::new(path)
+                    .parent()
+                    .map(|parent| parent.join("assets"))
+                    .unwrap_or_else(|| Path::new("assets").to_path_buf())
+            })
+        })
+        .unwrap_or_else(|| Path::new("assets").to_path_buf());
+    std::fs::canonicalize(&root).unwrap_or(root)
 }
 
 fn render_diagnostic(source_map: &SourceMap, diagnostic: &CompileDiagnostic) {
