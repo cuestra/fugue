@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use fugue_ir::{
     ClockDecl, ClockId, Consistency, Direction, Duration, Edge, EdgeId, Endpoint, ExecutionClass,
     Graph, Handler, HandlerAction, HandlerActionTarget, HandlerActionValue, HandlerId, ModuleName,
-    NodeName, OperatorId, OperatorInstance, ParamMap, PortSchema, QueuePolicy, Severity, Trigger,
-    TypeSchema, Value,
+    NodeName, OperatorId, OperatorInstance, ParamMap, PortSchema, QueuePolicy, Severity, Structure,
+    StructureValue, Trigger, TypeSchema, Value,
 };
 use fugue_sdk::Registry;
 use fugue_sdk::builder::{CLOCK_EVENT_KIND, CONSTANT_KIND, CORE_VERSION, SOURCE_KIND};
@@ -14,8 +14,8 @@ use fugue_sdk::builder::{CLOCK_EVENT_KIND, CONSTANT_KIND, CORE_VERSION, SOURCE_K
 use crate::ast::{
     Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl as AstClock, Connection,
     ConstructField, DeployStmt, ExpandDecl, Expr, HandlerDecl, Item, Literal, ModuleDecl,
-    ModuleMember, ModulePortDirection, Program, RecordDecl, TypeExpr, UnaryOp, UnsupportedDecl,
-    UseDecl,
+    ModuleMember, ModulePortDirection, Program, RecordDecl, StructureDecl, TypeExpr, UnaryOp,
+    UnsupportedDecl, UseDecl,
 };
 use crate::parser::parse_with_recovery;
 use crate::source::{SourceMap, Span};
@@ -503,9 +503,47 @@ impl<'r> Lowerer<'r> {
                 }
                 Item::Asset(asset) => self.lower_asset(asset),
                 Item::Module(module) => self.lower_module(module),
+                Item::Structure(_) => {}
                 Item::Unsupported(unsupported) => self.unsupported_decl(unsupported),
             }
         }
+        for item in &program.items {
+            if let Item::Structure(structure) = item {
+                self.lower_structure(structure);
+            }
+        }
+    }
+
+    fn lower_structure(&mut self, structure: &StructureDecl) {
+        let Some(ty) = self.elab_type(&structure.ty) else {
+            return;
+        };
+        let Some(value) = self.elab_value(&ty, &structure.expr, structure.span) else {
+            return;
+        };
+        let Some(value) = structure_value(value, structure.span, self) else {
+            return;
+        };
+        let TypeExpr::Path { path, .. } = &structure.ty;
+        let schema = path.join("::");
+        if self
+            .graph
+            .structures
+            .iter()
+            .any(|item| item.id == structure.name)
+        {
+            self.error(
+                "E_DUPLICATE_STRUCTURE",
+                format!("structure `{}` is declared twice", structure.name),
+                structure.span,
+            );
+            return;
+        }
+        self.graph.structures.push(Structure {
+            id: structure.name.clone(),
+            schema,
+            value,
+        });
     }
 
     fn add_record(&mut self, record: &RecordDecl, package: Option<&str>) {
@@ -3208,6 +3246,36 @@ impl<'r> Lowerer<'r> {
     }
 }
 
+fn structure_value(
+    value: ElabValue,
+    span: Span,
+    lowerer: &mut Lowerer<'_>,
+) -> Option<StructureValue> {
+    match value {
+        ElabValue::Scalar(value) => Some(StructureValue::from_value(value)),
+        ElabValue::Record { fields } => {
+            let mut result = BTreeMap::new();
+            for (name, value) in fields {
+                result.insert(name, structure_value(value, span, lowerer)?);
+            }
+            Some(StructureValue::Record(result))
+        }
+        ElabValue::List(values) => values
+            .into_iter()
+            .map(|value| structure_value(value, span, lowerer))
+            .collect::<Option<Vec<_>>>()
+            .map(StructureValue::List),
+        ElabValue::Action(_) => {
+            lowerer.error(
+                "E_STRUCTURE_VALUE",
+                "action values cannot appear in a structure descriptor",
+                span,
+            );
+            None
+        }
+    }
+}
+
 fn item_span(item: &Item) -> Span {
     match item {
         Item::Import(value) => value.span,
@@ -3218,6 +3286,7 @@ fn item_span(item: &Item) -> Span {
         Item::Binding(value) => value.span,
         Item::Connection(value) => value.span,
         Item::Record(value) => value.span,
+        Item::Structure(value) => value.span,
         Item::Handler(value) => value.span,
         Item::Module(value) => value.span,
         Item::Unsupported(value) => value.span,

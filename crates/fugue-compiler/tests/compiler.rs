@@ -315,6 +315,47 @@ let look = time::Sequence {
 }
 
 #[test]
+fn structural_descriptors_lower_to_graph_metadata() {
+    let source = r#"
+record Point {
+    x: F64;
+    y: F64;
+}
+
+record Scene {
+    name: String;
+    points: List<Point>;
+}
+
+structure stage: Scene = Scene {
+    name: "stage";
+    points: [
+        Point { x: 1.0; y: 2.0; },
+        Point { x: 3.0; y: 4.0; },
+    ];
+};
+"#;
+    let output = compile("structure", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert_eq!(graph.structures.len(), 1);
+    let structure = &graph.structures[0];
+    assert_eq!(structure.id, "stage");
+    assert_eq!(structure.schema, "Scene");
+    let fugue_ir::StructureValue::Record(fields) = &structure.value else {
+        panic!("expected record structure");
+    };
+    assert_eq!(
+        fields.get("name"),
+        Some(&fugue_ir::StructureValue::String("stage".to_owned()))
+    );
+    let Some(fugue_ir::StructureValue::List(points)) = fields.get("points") else {
+        panic!("expected points list");
+    };
+    assert_eq!(points.len(), 2);
+}
+
+#[test]
 fn user_records_and_action_values_expand() {
     let source = r#"
 record Config {

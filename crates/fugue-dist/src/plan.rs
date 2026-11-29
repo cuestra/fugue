@@ -121,6 +121,11 @@ impl DeploymentPlan {
                 hash.i64(edge.timeout.map_or(-1, |timeout| timeout.as_nanos()));
                 hash.u32(edge.queue.depth);
             }
+            for structure in &node.graph.structures {
+                hash.str(&structure.id);
+                hash.str(&structure.schema);
+                hash_structure(&mut hash, &structure.value);
+            }
             for handler in &node.graph.handlers {
                 hash.str(handler.id.as_str());
                 hash.str(handler.event.operator.as_str());
@@ -172,6 +177,47 @@ impl DeploymentPlan {
             }
         }
         hash.finish()
+    }
+}
+
+fn hash_structure(hash: &mut Fnv, value: &fugue_ir::StructureValue) {
+    match value {
+        fugue_ir::StructureValue::Unit => hash.str("unit"),
+        fugue_ir::StructureValue::Bool(value) => {
+            hash.str("bool");
+            hash.u8(u8::from(*value));
+        }
+        fugue_ir::StructureValue::I64(value) => {
+            hash.str("i64");
+            hash.i64(*value);
+        }
+        fugue_ir::StructureValue::F64(value) => {
+            hash.str("f64");
+            hash.str(&format!("{value:?}"));
+        }
+        fugue_ir::StructureValue::String(value) => {
+            hash.str("string");
+            hash.str(value);
+        }
+        fugue_ir::StructureValue::Duration(value) => {
+            hash.str("duration");
+            hash.i64(value.as_nanos());
+        }
+        fugue_ir::StructureValue::Record(fields) => {
+            hash.str("record");
+            hash.u32(fields.len() as u32);
+            for (name, value) in fields {
+                hash.str(name);
+                hash_structure(hash, value);
+            }
+        }
+        fugue_ir::StructureValue::List(values) => {
+            hash.str("list");
+            hash.u32(values.len() as u32);
+            for value in values {
+                hash_structure(hash, value);
+            }
+        }
     }
 }
 
@@ -462,6 +508,7 @@ fn build(
             sub.modules = graph.modules.clone();
             sub.nodes = vec![node.clone()];
             sub.clocks = graph.clocks.clone();
+            sub.structures = graph.structures.clone();
             NodePlan {
                 node: node.clone(),
                 graph: sub,

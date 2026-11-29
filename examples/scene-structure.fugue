@@ -1,0 +1,22 @@
+// A generic structural descriptor carried alongside the executable graph.
+//
+// Run:
+//   fugue inspect examples/scene-structure.fugue
+
+record Point {
+    x: F64;
+    y: F64;
+}
+
+record Scene {
+    name: String;
+    points: List<Point>;
+}
+
+structure stage: Scene = Scene {
+    name: "stage";
+    points: [
+        Point { x: 0.0; y: 0.0; },
+        Point { x: 2.0; y: 3.0; },
+    ];
+};

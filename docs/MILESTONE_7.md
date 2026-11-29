@@ -303,7 +303,7 @@ neutral. A slow or disconnected viewer must not block control or audio.
 |---|---|---|---|
 | 7.0 | This plan and language/API decisions | Reader can reproduce scope and gaps | planned |
 | 7.1 | Scalar arithmetic expressions and `math.*` primitives | arithmetic graph lowers; constant folding; invalid operands diagnose | done |
-| 7.2 | `structure` declarations and IR `StructureValue` | source scene lowers to graph metadata; revision changes with semantic values | planned |
+| 7.2 | `structure` declarations and IR `StructureValue` | source scene lowers to graph metadata; revision changes with semantic values | done |
 | 7.3 | `lib/spatial` records, transforms and aim modules | known reference poses; nested transforms; cyclic hierarchy rejected | planned |
 | 7.4 | Scene validator and CLI integration | unique IDs, parents, property ports and schema checks pass/fail predictably | planned |
 | 7.5 | `fugue-sim` virtual moving head and deterministic scenario | marker drives head twice with identical ordered outputs; no device I/O | planned |

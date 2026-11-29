@@ -345,6 +345,15 @@ fn package_dependency_version_mismatch_is_diagnosed() {
 }
 
 #[test]
+fn structure_descriptor_example_is_inspectable() {
+    let path = example_path("scene-structure.fugue");
+    let (code, stdout, stderr) = run(&["inspect", &path], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("structures: 1"), "{stdout}");
+    assert!(stdout.contains("stage  Scene"), "{stdout}");
+}
+
+#[test]
 fn scalar_math_example_lowers_and_evaluates() {
     let path = example_path("scalar-math.fugue");
     let (code, stdout, stderr) = run(&["run", &path, "--virtual"], None);

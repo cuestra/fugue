@@ -617,6 +617,10 @@ fn print_inspect(output: &CompileOutput) {
     println!("edges: {}", graph.edges.len());
     println!("handlers: {}", graph.handlers.len());
     println!("inputs: {}", graph.inputs.len());
+    println!("structures: {}", graph.structures.len());
+    for structure in &graph.structures {
+        println!("  {}  {}", structure.id, structure.schema);
+    }
     println!("schedules: {}", output.schedules.len());
     println!("exports: {}", graph.exports.len());
     match revision(output) {
@@ -632,12 +636,13 @@ fn print_build(output: &CompileOutput, json: bool) {
     let revision = revision(output);
     if json {
         println!(
-            "{{\"name\":{},\"revision\":{},\"nodes\":{},\"operators\":{},\"edges\":{}}}",
+            "{{\"name\":{},\"revision\":{},\"nodes\":{},\"operators\":{},\"edges\":{},\"structures\":{}}}",
             json_string(&graph.name),
             revision.map_or_else(|| "null".to_owned(), |value| value.to_string()),
             graph.nodes.len(),
             graph.operators.len(),
-            graph.edges.len()
+            graph.edges.len(),
+            graph.structures.len()
         );
     } else {
         println!("built: {}", graph.name);
@@ -645,6 +650,7 @@ fn print_build(output: &CompileOutput, json: bool) {
         println!("modules: {}", output.modules.len());
         println!("assets: {}", output.assets.len());
         println!("edges: {}", graph.edges.len());
+        println!("structures: {}", graph.structures.len());
         match revision {
             Some(revision) => println!("revision: {revision}"),
             None => println!("revision: unavailable (graph does not plan)"),

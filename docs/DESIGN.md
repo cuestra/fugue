@@ -41,7 +41,7 @@ Use a versioned, serializable graph with stable IDs, independent of Rust memory 
 
 ```json
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "operators": [
     {"id":"rms", "kind":"audio.rms", "version":"0.1.0",
      "parameters":{"window_ns":20000000}, "placement":"foh"},

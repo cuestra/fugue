@@ -243,6 +243,31 @@ Both handler and sequence effect actions are supported. Non-constant general
 action expressions remain deferred. `examples/effect-action.fugue` is the
 executable example.
 
+### Structural descriptors
+
+A `structure` declaration carries a typed elaboration value as semantic graph
+metadata. It is not an executable operator and it cannot be used as a signal:
+
+```fugue
+record Scene {
+    name: String;
+    points: List<Point>;
+}
+
+structure stage: Scene = Scene {
+    name: "stage";
+    points: [
+        Point { x: 0.0; y: 0.0; },
+    ];
+};
+```
+
+The value is type-checked through the existing record/list elaboration path and
+lowered to `Graph.structures` as a `StructureValue` tree. Structure ids and
+schemas are validated by the core graph; domain validators such as scene
+hierarchy checks belong to library crates. Structures participate in the
+deployment revision and are excluded from executable scheduling.
+
 ### Scalar expressions
 
 The compiler lowers scalar arithmetic expressions for `F64` (and constant

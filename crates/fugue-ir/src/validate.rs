@@ -187,6 +187,7 @@ pub fn validate(graph: &Graph) -> ValidationReport {
     check_placement(graph, &mut report);
     check_ports_carriable(graph, &mut report);
     check_handlers(graph, &mut report);
+    check_structures(graph, &mut report);
     check_exports(graph, &mut report);
     check_connectivity(graph, &mut report);
 
@@ -576,6 +577,29 @@ fn check_handler_action(
             }
         }
         crate::graph::HandlerActionTarget::CancelScope { .. } => {}
+    }
+}
+
+fn check_structures(graph: &Graph, report: &mut ValidationReport) {
+    let mut ids = BTreeSet::new();
+    for structure in &graph.structures {
+        if structure.id.trim().is_empty() {
+            report.push(Diagnostic::error(
+                "E_STRUCTURE_ID",
+                "structure id must not be empty",
+            ));
+        } else if !ids.insert(structure.id.as_str()) {
+            report.push(Diagnostic::error(
+                "E_DUPLICATE_STRUCTURE",
+                format!("structure `{}` is declared twice", structure.id),
+            ));
+        }
+        if structure.schema.trim().is_empty() {
+            report.push(Diagnostic::error(
+                "E_STRUCTURE_SCHEMA",
+                format!("structure `{}` has an empty schema", structure.id),
+            ));
+        }
     }
 }
 

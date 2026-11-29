@@ -16,6 +16,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `sequence-cancel.fugue` | A `time::Sequence` stopped at 1s: later steps never run or enter the trace. |
 | `stateful-counter.fugue` | A `time::after` one-shot driving a module state cell. |
 | `scalar-math.fugue` | Scalar arithmetic expressions and native `math.atan2` lowering to pure operators. |
+| `scene-structure.fugue` | A generic structural descriptor with nested records and a list. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
 | `stdlib.fugue` | Uses `std::{Constant, Identity}` from the `lib/std` source package through a `use` directive. |
@@ -36,6 +37,7 @@ cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-cancel.fugue --vi
 cargo run -q -p fugue-cli --bin fugue -- run examples/timer-event.fugue --advance 1.1s --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/stateful-counter.fugue --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/scalar-math.fugue --virtual
+cargo run -q -p fugue-cli --bin fugue -- inspect examples/scene-structure.fugue
 # sequence examples require `import time;`
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue --virtual

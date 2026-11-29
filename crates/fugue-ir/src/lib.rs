@@ -24,7 +24,8 @@ pub mod value;
 pub use graph::{
     ClockDecl, Consistency, Direction, Edge, Endpoint, ExecutionClass, Graph, Handler,
     HandlerAction, HandlerActionTarget, HandlerActionValue, ModuleRequirement, OperatorInstance,
-    OverflowPolicy, ParamMap, ParamValue, PortSchema, QueuePolicy, SourceSpan, Trigger,
+    OverflowPolicy, ParamMap, ParamValue, PortSchema, QueuePolicy, SourceSpan, Structure,
+    StructureValue, Trigger,
 };
 pub use ids::{ClockId, EdgeId, HandlerId, ModuleName, NodeName, OperatorId, OriginId};
 pub use schema::{Schema, TypeSchema, element_schema};
@@ -36,4 +37,4 @@ pub use value::Value;
 /// Version of the IR schema. Bump when the canonical representation changes in
 /// a way that older readers cannot handle; readers must reject versions they do
 /// not understand rather than guessing (DESIGN.md §4).
-pub const IR_SCHEMA_VERSION: u32 = 5;
+pub const IR_SCHEMA_VERSION: u32 = 6;

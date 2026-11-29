@@ -465,6 +465,41 @@ pub struct Handler {
     pub actions: Vec<HandlerAction>,
 }
 
+/// A typed, elaboration-time structural value. It is not a runtime wire value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StructureValue {
+    Unit,
+    Bool(bool),
+    I64(i64),
+    F64(f64),
+    String(String),
+    Duration(Duration),
+    Record(BTreeMap<String, StructureValue>),
+    List(Vec<StructureValue>),
+}
+
+impl StructureValue {
+    pub fn from_value(value: Value) -> Self {
+        match value {
+            Value::Unit => Self::Unit,
+            Value::Bool(value) => Self::Bool(value),
+            Value::I64(value) => Self::I64(value),
+            Value::F64(value) => Self::F64(value),
+            Value::String(value) => Self::String(value),
+            Value::Duration(value) => Self::Duration(value),
+        }
+    }
+}
+
+/// One semantic structural descriptor carried by the graph, e.g. a scene.
+/// It participates in the deployment revision but is not executable by itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Structure {
+    pub id: String,
+    pub schema: String,
+    pub value: StructureValue,
+}
+
 /// A graph is finite and its topology is fixed before execution (§2).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Graph {
@@ -482,6 +517,8 @@ pub struct Graph {
     pub inputs: Vec<Endpoint>,
     /// Ports the host may read (observers, and the graph's own outputs).
     pub exports: Vec<Endpoint>,
+    /// Typed elaboration-time descriptors such as scenes and venue metadata.
+    pub structures: Vec<Structure>,
 }
 
 impl Graph {
@@ -497,6 +534,7 @@ impl Graph {
             handlers: Vec::new(),
             inputs: Vec::new(),
             exports: Vec::new(),
+            structures: Vec::new(),
         }
     }
 

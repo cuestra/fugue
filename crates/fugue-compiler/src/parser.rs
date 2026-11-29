@@ -4,7 +4,7 @@ use crate::ast::{
     ActionStmt, Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl, Connection,
     ConstructField, DeployStmt, ExpandDecl, Expr, HandlerDecl, ImportDecl, Item, Literal,
     ModuleDecl, ModuleMember, ModuleParam, ModulePortDirection, NodeDecl, Program, RecordDecl,
-    RecordField, TypeExpr, UnaryOp, UnsupportedDecl, UseDecl, UseName,
+    RecordField, StructureDecl, TypeExpr, UnaryOp, UnsupportedDecl, UseDecl, UseName,
 };
 use crate::lexer::{Token, TokenKind, lex};
 use crate::source::Span;
@@ -107,6 +107,8 @@ impl Parser {
             Ok(Item::Node(self.parse_node()?))
         } else if self.eat_ident("record") {
             Ok(Item::Record(self.parse_record()?))
+        } else if self.eat_ident("structure") {
+            Ok(Item::Structure(self.parse_structure()?))
         } else if self.eat_ident("let") {
             Ok(Item::Binding(self.parse_binding(
                 placement,
@@ -312,6 +314,22 @@ impl Parser {
             name,
             fields,
             span: start.join(self.previous_span()),
+        })
+    }
+
+    fn parse_structure(&mut self) -> Result<StructureDecl, ParseError> {
+        let start = self.previous_span();
+        let name = self.expect_ident()?;
+        self.expect_punct(TokenKind::Colon)?;
+        let ty = self.parse_type()?;
+        self.expect_punct(TokenKind::Eq)?;
+        let expr = self.parse_expr()?;
+        let end = self.expect_semicolon()?;
+        Ok(StructureDecl {
+            name,
+            ty,
+            expr,
+            span: start.join(end),
         })
     }
 
