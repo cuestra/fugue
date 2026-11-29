@@ -9,6 +9,10 @@ use std::{Constant, Identity};
 
 node foh;
 
-@foh let constant = Constant { value: 0.5; };
-@foh let identity = Identity { value: constant.result; };
+@foh let constant = Constant {
+    value: 0.5;
+};
+@foh let identity = Identity {
+    value: constant.result;
+};
 @foh let output = demo.clamp(identity.result);

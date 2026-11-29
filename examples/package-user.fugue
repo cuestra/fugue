@@ -6,5 +6,7 @@ import lib;
 node foh;
 
 @foh signal level: Signal<F64> = 1.2;
-@foh let gain = lib::Gain { value: level; };
+@foh let gain = lib::Gain {
+    value: level;
+};
 @foh let output = demo.clamp(gain.result);

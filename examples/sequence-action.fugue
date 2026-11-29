@@ -7,23 +7,28 @@
 //   fugue run examples/sequence-action.fugue --virtual
 
 import time;
+use time::Sequence;
 
 let fixture = demo.command();
 
 event start: Event<Unit> = time::after(0s);
 event stop: Event<Unit> = time::after(3s);
 
-let look = time::Sequence {
+let look = Sequence {
     start: start;
     stop: stop;
     steps: [
-        time::Step {
+        Step {
             at: 1s;
-            action: action { fixture.set(level: 0.25); };
+            action: action {
+                fixture.set(level: 0.25);
+            };
         },
-        time::Step {
+        Step {
             at: 2s;
-            action: action { fixture.set(level: 0.75); };
+            action: action {
+                fixture.set(level: 0.75);
+            };
         },
     ];
 };

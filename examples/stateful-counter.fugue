@@ -18,5 +18,7 @@ module Counter {
 }
 
 event go: Event<Unit> = time::after(1s);
-let counter = Counter { tick: go; };
+let counter = Counter {
+    tick: go;
+};
 let out = demo.clamp(counter.result);
