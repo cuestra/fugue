@@ -117,10 +117,34 @@ impl SacnSender {
     /// zero except for the requested channel.
     pub fn send_level(&self, level: &SacnLevel) -> Result<usize, SacnError> {
         level.validate()?;
-        let mut packet = SacnPacket::new(self.cid, self.source_name.clone(), level.universe);
-        packet.priority = level.priority;
+        self.send_channels(
+            level.universe,
+            &[(level.channel, level.level)],
+            level.priority,
+        )
+    }
+
+    /// Send one universe frame with several channel levels. This is the path
+    /// used by a fixture adapter: pan, tilt and dimmer land in one packet
+    /// rather than as separate single-channel packets.
+    pub fn send_channels(
+        &self,
+        universe: u16,
+        channels: &[(u16, u8)],
+        priority: u8,
+    ) -> Result<usize, SacnError> {
+        if !(1..=SACN_MAX_UNIVERSE).contains(&universe) {
+            return Err(SacnError::InvalidUniverse(universe));
+        }
+        if priority > SACN_MAX_PRIORITY {
+            return Err(SacnError::InvalidPriority(priority));
+        }
+        let mut packet = SacnPacket::new(self.cid, self.source_name.clone(), universe);
+        packet.priority = priority;
         packet.sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
-        packet.set_channel(level.channel, level.level)?;
+        for (channel, level) in channels {
+            packet.set_channel(*channel, *level)?;
+        }
         self.send(&packet)
     }
 

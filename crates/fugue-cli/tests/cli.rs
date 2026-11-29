@@ -878,6 +878,45 @@ fn run_sends_sacn_effects_to_a_loopback_sink() {
 }
 
 #[test]
+fn run_sends_fixture_channels_to_a_loopback_sink() {
+    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+    receiver
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .unwrap();
+    let target = receiver.local_addr().unwrap().to_string();
+    let path = example_path("lighting-fixture.fugue");
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+    let (code, stdout, stderr) = run(
+        &[
+            "run",
+            &path,
+            "--virtual",
+            "--package-root",
+            library.to_str().unwrap(),
+            "--asset-root",
+            assets.to_str().unwrap(),
+            "--sacn",
+            &target,
+        ],
+        None,
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        stdout.contains("fixture__output [lighting.fixture]"),
+        "{stdout}"
+    );
+
+    let mut bytes = [0u8; 1024];
+    let len = receiver.recv(&mut bytes).unwrap();
+    let packet = fugue_io::decode_sacn_packet(&bytes[..len]).unwrap();
+    assert_eq!(packet.universe, 1);
+    assert_eq!(packet.channel(101).unwrap(), 21);
+    assert_eq!(packet.channel(102).unwrap(), 85);
+    assert_eq!(packet.channel(105).unwrap(), 191);
+}
+
+#[test]
 fn run_sends_osc_effect_messages_to_a_loopback_sink() {
     let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
     receiver

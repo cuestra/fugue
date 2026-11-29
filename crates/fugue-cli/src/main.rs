@@ -4,6 +4,7 @@
 //! resolves, lowers and validates source, then renders diagnostics or a stable
 //! graph summary. It does not implement a live editor or deployment control.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -890,7 +891,13 @@ fn run_graph(
         options.audio_gain,
         options.virtual_time,
     )?;
-    let mut sinks = EffectSinks::new(options.sacn.as_deref(), options.osc.as_deref(), graph_audio)?;
+    let run_asset_root = asset_root_for(&output.source_map.file, options.asset_root.as_deref());
+    let mut sinks = EffectSinks::new(
+        options.sacn.as_deref(),
+        options.osc.as_deref(),
+        graph_audio,
+        run_asset_root,
+    )?;
     let mut sent_effects = 0usize;
 
     let mut exec = match Executor::new(graph.clone(), registry) {
@@ -1253,6 +1260,8 @@ struct EffectSinks {
     sacn: Option<SacnSender>,
     osc: Option<OscSender>,
     audio: Option<AudioEngine>,
+    asset_root: PathBuf,
+    profiles: BTreeMap<PathBuf, fugue_lighting::GdtfProfile>,
 }
 
 impl EffectSinks {
@@ -1260,6 +1269,7 @@ impl EffectSinks {
         sacn: Option<&str>,
         osc: Option<&str>,
         audio: Option<AudioEngine>,
+        asset_root: PathBuf,
     ) -> Result<Self, String> {
         let sacn = sacn
             .map(|target| {
@@ -1273,7 +1283,13 @@ impl EffectSinks {
                     .map_err(|error| format!("cannot open OSC sink `{target}`: {error}"))
             })
             .transpose()?;
-        Ok(Self { sacn, osc, audio })
+        Ok(Self {
+            sacn,
+            osc,
+            audio,
+            asset_root,
+            profiles: BTreeMap::new(),
+        })
     }
 
     fn send(&mut self, effect: &EffectRecord) -> Result<(), String> {
@@ -1289,6 +1305,33 @@ impl EffectSinks {
                     "audio.player effect from `{}` has no prepared audio engine",
                     effect.operator
                 ));
+            }
+        }
+        if effect.label == fugue_lighting::FIXTURE_EFFECT_LABEL {
+            let profile_path = effect_string(effect, "profile")?;
+            let mode = effect_string(effect, "mode")?;
+            let universe = effect_f64_int(effect, "universe", 1.0, 63_999.0)? as u16;
+            let address = effect_f64_int(effect, "address", 1.0, 512.0)? as u16;
+            let pan = effect_f64(effect, "pan")?;
+            let tilt = effect_f64(effect, "tilt")?;
+            let intensity = effect_f64(effect, "intensity")?;
+            let profile = self.fixture_profile(&profile_path)?;
+            let channels = fugue_lighting::encode::encode_fixture(
+                profile, &mode, address, pan, tilt, intensity,
+            )
+            .map_err(|error| {
+                format!(
+                    "fixture effect from `{}` cannot encode profile `{profile_path}`: {error}",
+                    effect.operator
+                )
+            })?;
+            if let Some(sacn) = &self.sacn {
+                let wire = channels
+                    .iter()
+                    .map(|channel| (channel.channel, channel.value))
+                    .collect::<Vec<_>>();
+                sacn.send_channels(universe, &wire, 100)
+                    .map_err(|error| format!("sACN fixture send failed: {error}"))?;
             }
         }
         if let Some(sacn) = &self.sacn
@@ -1311,6 +1354,25 @@ impl EffectSinks {
                 .map_err(|error| format!("OSC send failed: {error}"))?;
         }
         Ok(())
+    }
+
+    fn fixture_profile(&mut self, path: &str) -> Result<&fugue_lighting::GdtfProfile, String> {
+        let path = Path::new(path);
+        let resolved = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            self.asset_root.join(path)
+        };
+        if !self.profiles.contains_key(&resolved) {
+            let profile = fugue_lighting::fugue_gdtf::load_path(&resolved).map_err(|error| {
+                format!(
+                    "cannot load fixture profile `{}`: {error}",
+                    resolved.display()
+                )
+            })?;
+            self.profiles.insert(resolved.clone(), profile);
+        }
+        Ok(self.profiles.get(&resolved).expect("profile was inserted"))
     }
 
     fn stop_audio(&mut self) -> Result<Option<AudioSummary>, String> {
@@ -1341,6 +1403,31 @@ fn effect_f64(effect: &EffectRecord, name: &str) -> Result<f64, String> {
         .find(|(key, _)| key == name)
         .and_then(|(_, value)| value.as_f64())
         .ok_or_else(|| format!("effect `{}` lacks numeric field `{name}`", effect.label))
+}
+
+fn effect_string(effect: &EffectRecord, name: &str) -> Result<String, String> {
+    effect
+        .payload
+        .iter()
+        .find(|(key, _)| key == name)
+        .and_then(|(_, value)| value.as_str().map(str::to_owned))
+        .ok_or_else(|| format!("effect `{}` lacks string field `{name}`", effect.label))
+}
+
+fn effect_f64_int(
+    effect: &EffectRecord,
+    name: &str,
+    minimum: f64,
+    maximum: f64,
+) -> Result<u64, String> {
+    let value = effect_f64(effect, name)?;
+    if !value.is_finite() || value.fract() != 0.0 || value < minimum || value > maximum {
+        return Err(format!(
+            "effect `{}` field `{name}` must be an integer in {}..={}",
+            effect.label, minimum as u64, maximum as u64
+        ));
+    }
+    Ok(value as u64)
 }
 
 fn effect_bool(effect: &EffectRecord, name: &str) -> Result<bool, String> {

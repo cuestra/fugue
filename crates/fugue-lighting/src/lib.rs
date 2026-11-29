@@ -16,6 +16,7 @@ use fugue_sdk::{
 pub const LIGHTING_VERSION: &str = "0.1.0";
 pub const FIXTURE_EFFECT_LABEL: &str = "lighting.fixture";
 
+pub use fugue_gdtf;
 pub use fugue_gdtf::{
     ChannelFunction, GdtfChannel, GdtfError, GdtfMode, GdtfProfile, ModeSemantics,
 };
@@ -572,6 +573,212 @@ pub mod patch {
                     .iter()
                     .any(|item| item.code == "E_LIGHTING_OVERLAP")
             );
+        }
+    }
+}
+
+pub mod encode {
+    use super::{GdtfChannel, GdtfError, GdtfProfile, ModeSemantics};
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct ChannelValue {
+        pub channel: u16,
+        pub value: u8,
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum FixtureError {
+        Profile(GdtfError),
+        Mode(String),
+        Address(String),
+        Value(String),
+    }
+
+    impl std::fmt::Display for FixtureError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                FixtureError::Profile(error) => write!(f, "{error}"),
+                FixtureError::Mode(error) => write!(f, "fixture mode: {error}"),
+                FixtureError::Address(error) => write!(f, "fixture address: {error}"),
+                FixtureError::Value(error) => write!(f, "fixture value: {error}"),
+            }
+        }
+    }
+
+    impl std::error::Error for FixtureError {}
+
+    impl From<GdtfError> for FixtureError {
+        fn from(error: GdtfError) -> Self {
+            FixtureError::Profile(error)
+        }
+    }
+
+    /// Encode semantic pan/tilt (radians) and intensity (0..=1) into the
+    /// channels selected by one GDTF mode. Channels are returned in ascending
+    /// DMX order and do not include untouched profile channels.
+    pub fn encode_fixture(
+        profile: &GdtfProfile,
+        mode: &str,
+        address: u16,
+        pan: f64,
+        tilt: f64,
+        intensity: f64,
+    ) -> Result<Vec<ChannelValue>, FixtureError> {
+        let mode_data = profile
+            .mode(mode)
+            .ok_or_else(|| FixtureError::Mode(format!("profile has no `{mode}` mode")))?;
+        let semantics = profile.semantics(mode)?;
+        validate_address(address, &semantics, mode)?;
+        let mut channels = Vec::new();
+        encode_axis(
+            mode_data.channels.as_slice(),
+            semantics.pan,
+            semantics.pan_fine,
+            address,
+            pan,
+            -std::f64::consts::PI,
+            std::f64::consts::PI,
+            "pan",
+            &mut channels,
+        )?;
+        encode_axis(
+            mode_data.channels.as_slice(),
+            semantics.tilt,
+            semantics.tilt_fine,
+            address,
+            tilt,
+            -std::f64::consts::FRAC_PI_2,
+            std::f64::consts::FRAC_PI_2,
+            "tilt",
+            &mut channels,
+        )?;
+        encode_axis(
+            mode_data.channels.as_slice(),
+            semantics.dimmer,
+            semantics.dimmer_fine,
+            address,
+            intensity,
+            0.0,
+            1.0,
+            "intensity",
+            &mut channels,
+        )?;
+        channels.sort_by_key(|channel| channel.channel);
+        Ok(channels)
+    }
+
+    fn validate_address(
+        address: u16,
+        semantics: &ModeSemantics,
+        mode: &str,
+    ) -> Result<(), FixtureError> {
+        if address == 0 || semantics.footprint == 0 {
+            return Err(FixtureError::Address(
+                "address and footprint must be non-zero".to_owned(),
+            ));
+        }
+        if address as u32 + semantics.footprint as u32 - 1 > 512 {
+            return Err(FixtureError::Address(format!(
+                "mode `{mode}` footprint {} at address {address} crosses the universe",
+                semantics.footprint
+            )));
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_axis(
+        channels: &[GdtfChannel],
+        coarse: Option<u16>,
+        fine: Option<u16>,
+        address: u16,
+        value: f64,
+        default_minimum: f64,
+        default_maximum: f64,
+        label: &str,
+        output: &mut Vec<ChannelValue>,
+    ) -> Result<(), FixtureError> {
+        let Some(coarse_offset) = coarse else {
+            return Err(FixtureError::Mode(format!("no coarse {label} channel")));
+        };
+        if !value.is_finite() {
+            return Err(FixtureError::Value(format!("{label} is not finite")));
+        }
+        let channel = channels
+            .iter()
+            .find(|channel| channel.offset == coarse_offset)
+            .ok_or_else(|| {
+                FixtureError::Mode(format!("{label} offset {coarse_offset} is not in the mode"))
+            })?;
+        let minimum = channel.minimum.unwrap_or(default_minimum);
+        let maximum = channel.maximum.unwrap_or(default_maximum);
+        if !(minimum.is_finite() && maximum.is_finite()) || minimum >= maximum {
+            return Err(FixtureError::Mode(format!(
+                "{label} physical range {minimum}..{maximum} is invalid"
+            )));
+        }
+        let normalized = ((value - minimum) / (maximum - minimum)).clamp(0.0, 1.0);
+        if let Some(fine) = fine {
+            let raw = (normalized * 65535.0).round() as u16;
+            output.push(ChannelValue {
+                channel: address + coarse_offset - 1,
+                value: (raw >> 8) as u8,
+            });
+            output.push(ChannelValue {
+                channel: address + fine - 1,
+                value: raw as u8,
+            });
+        } else {
+            output.push(ChannelValue {
+                channel: address + coarse_offset - 1,
+                value: (normalized * 255.0).round() as u8,
+            });
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn encodes_pan_tilt_and_dimmer_channels() {
+            let bytes = include_bytes!("../../../examples/assets/fixtures/spot.gdtf");
+            let profile = fugue_gdtf::load_bytes(bytes).unwrap();
+            let channels = encode_fixture(&profile, "Standard", 101, 0.0, 0.0, 0.75).unwrap();
+            assert_eq!(
+                channels,
+                vec![
+                    ChannelValue {
+                        channel: 101,
+                        value: 0
+                    },
+                    ChannelValue {
+                        channel: 102,
+                        value: 0
+                    },
+                    ChannelValue {
+                        channel: 103,
+                        value: 0
+                    },
+                    ChannelValue {
+                        channel: 104,
+                        value: 0
+                    },
+                    ChannelValue {
+                        channel: 105,
+                        value: 191
+                    },
+                ]
+            );
+        }
+
+        #[test]
+        fn rejects_a_footprint_past_the_universe() {
+            let bytes = include_bytes!("../../../examples/assets/fixtures/spot.gdtf");
+            let profile = fugue_gdtf::load_bytes(bytes).unwrap();
+            let error = encode_fixture(&profile, "Standard", 510, 0.0, 0.0, 0.0).unwrap_err();
+            assert!(matches!(error, FixtureError::Address(_)), "{error}");
         }
     }
 }

@@ -2013,11 +2013,10 @@ impl<'r> Lowerer<'r> {
                         );
                         return;
                     }
-                    if let Some(capability) = &binding.capability {
-                        if !self.apply_input_capability(&symbol.endpoint, capability, binding.span)
-                        {
-                            return;
-                        }
+                    if let Some(capability) = &binding.capability
+                        && !self.apply_input_capability(&symbol.endpoint, capability, binding.span)
+                    {
+                        return;
                     }
                     self.symbols.insert(binding.name.clone(), symbol);
                 }
