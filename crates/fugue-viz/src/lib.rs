@@ -17,6 +17,49 @@ const WIDTH: f64 = 720.0;
 const HEIGHT: f64 = 480.0;
 const MARGIN: f64 = 48.0;
 
+fn role_label(id: &str) -> &'static str {
+    if id.contains("virtual") {
+        "virtual"
+    } else if id.contains("physical") {
+        "physical"
+    } else {
+        ""
+    }
+}
+
+fn format_property_value(value: Option<&fugue_ir::Value>) -> String {
+    match value {
+        None => "absent".to_owned(),
+        Some(fugue_ir::Value::Unit) => "()".to_owned(),
+        Some(fugue_ir::Value::Bool(value)) => value.to_string(),
+        Some(fugue_ir::Value::I64(value)) => value.to_string(),
+        Some(fugue_ir::Value::F64(value)) => format!("{value:.4}"),
+        Some(fugue_ir::Value::String(value)) => format!("\"{value}\""),
+        Some(fugue_ir::Value::Duration(value)) => format!("{}ns", value.as_nanos()),
+    }
+}
+
+fn scene_status_text(scene: &SceneSnapshot) -> String {
+    let mut text = format!("scene: {}\n", scene.scene_id);
+    for object in &scene.objects {
+        let role = role_label(&object.id);
+        if role.is_empty() {
+            text.push_str(&format!("{} [{}]\n", object.id, object.schema));
+        } else {
+            text.push_str(&format!("{} ({role}) [{}]\n", object.id, object.schema));
+        }
+        for property in &object.properties {
+            text.push_str(&format!(
+                "  {}.{} = {}\n",
+                object.id,
+                property.name,
+                format_property_value(property.value.as_ref())
+            ));
+        }
+    }
+    text
+}
+
 pub fn render_svg(snapshot: &SceneSnapshot) -> String {
     let bounds = Bounds::from(snapshot);
     let mut svg = String::new();
@@ -57,12 +100,19 @@ pub fn render_svg(snapshot: &SceneSnapshot) -> String {
             svg,
             r##"<circle cx="{x:.2}" cy="{y:.2}" r="7" fill="#52c7b8" stroke="#e8eef5" stroke-width="2"/>"##
         );
+        let role = role_label(&object.id);
+        let role = if role.is_empty() {
+            String::new()
+        } else {
+            format!(" ({role})")
+        };
         let _ = writeln!(
             svg,
-            r##"<text x="{:.2}" y="{:.2}" fill="#e8eef5" font-family="sans-serif" font-size="12">{} <tspan fill="#91a4b7">{}</tspan></text>"##,
+            r##"<text x="{:.2}" y="{:.2}" fill="#e8eef5" font-family="sans-serif" font-size="12">{}{} <tspan fill="#91a4b7">{}</tspan></text>"##,
             x + 12.0,
             y - 10.0,
             escape(&object.id),
+            role,
             escape(&object.schema)
         );
         let _ = writeln!(
@@ -74,6 +124,16 @@ pub fn render_svg(snapshot: &SceneSnapshot) -> String {
             object.position.1,
             object.position.2
         );
+        for (index, property) in object.properties.iter().enumerate() {
+            let _ = writeln!(
+                svg,
+                r##"<text x="{:.2}" y="{:.2}" fill="#91a4b7" font-family="sans-serif" font-size="9">{} = {}</text>"##,
+                x + 12.0,
+                y + 18.0 + index as f64 * 11.0,
+                escape(&property.name),
+                escape(&format_property_value(property.value.as_ref()))
+            );
+        }
     }
     let _ = writeln!(svg, "</svg>");
     svg
@@ -105,6 +165,38 @@ pub struct SceneGeometry(pub String);
 
 #[derive(Component)]
 struct GeometryLoaded;
+
+#[derive(Component)]
+struct HudText;
+
+fn setup_hud(mut commands: Commands) {
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(12.0),
+                top: px(12.0),
+                padding: UiRect::all(px(8.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.04, 0.07, 0.10, 0.82)),
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                Text::new("scene: waiting"),
+                TextFont::from_font_size(13.0),
+                TextColor(Color::srgb(0.91, 0.94, 0.97)),
+                HudText,
+            ));
+        });
+}
+
+fn update_hud(scene: Res<DisplayedScene>, mut hud: Query<&mut Text, With<HudText>>) {
+    let text = scene_status_text(&scene.0);
+    for mut label in &mut hud {
+        label.0 = text.clone();
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GeometryStatus {
@@ -237,15 +329,17 @@ struct FugueRenderPlugin;
 
 impl Plugin for FugueRenderPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_camera).add_systems(
-            Update,
-            (
-                fit_camera,
-                draw_scene,
-                load_geometries,
-                update_geometry_status,
-            ),
-        );
+        app.add_systems(Startup, (setup_camera, setup_hud))
+            .add_systems(
+                Update,
+                (
+                    fit_camera,
+                    draw_scene,
+                    load_geometries,
+                    update_geometry_status,
+                    update_hud,
+                ),
+            );
     }
 }
 
@@ -514,6 +608,50 @@ mod tests {
         assert!(svg.contains("<svg"));
         assert!(svg.contains("spot"));
         assert!(svg.contains("lighting.moving_head@1"));
+    }
+
+    #[test]
+    fn svg_and_status_text_show_desired_and_measured_values() {
+        let snapshot = SceneSnapshot {
+            scene_id: "stage".to_owned(),
+            objects: vec![
+                SceneObjectSnapshot {
+                    id: "virtual_head".to_owned(),
+                    schema: "lighting.moving_head@1".to_owned(),
+                    parent: String::new(),
+                    geometry: String::new(),
+                    position: (0.0, 0.0, 1.0),
+                    properties: vec![ScenePropertySnapshot {
+                        name: "measured_pan".to_owned(),
+                        port: "head.measured_pan".to_owned(),
+                        value: Some(fugue_ir::Value::F64(0.5)),
+                        tag: None,
+                    }],
+                },
+                SceneObjectSnapshot {
+                    id: "physical_head".to_owned(),
+                    schema: "lighting.sacn_fixture@1".to_owned(),
+                    parent: String::new(),
+                    geometry: String::new(),
+                    position: (1.0, 0.0, 1.0),
+                    properties: vec![ScenePropertySnapshot {
+                        name: "desired_pan".to_owned(),
+                        port: "fixture.pan".to_owned(),
+                        value: Some(fugue_ir::Value::F64(0.75)),
+                        tag: None,
+                    }],
+                },
+            ],
+        };
+        let svg = render_svg(&snapshot);
+        assert!(svg.contains("virtual"), "{svg}");
+        assert!(svg.contains("physical"), "{svg}");
+        assert!(svg.contains("desired_pan"), "{svg}");
+        assert!(svg.contains("measured_pan"), "{svg}");
+        let status = scene_status_text(&snapshot);
+        assert!(status.contains("virtual_head (virtual)"), "{status}");
+        assert!(status.contains("physical_head (physical)"), "{status}");
+        assert!(status.contains("0.7500"), "{status}");
     }
 
     #[test]

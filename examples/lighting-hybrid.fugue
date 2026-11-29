@@ -1,0 +1,128 @@
+// One desired aim drives both a virtual moving head and an sACN fixture.
+//
+// Check:
+//   fugue check examples/lighting-hybrid.fugue --package-root lib
+// Simulate and send real sACN frames to a loopback or console:
+//   fugue sim examples/lighting-hybrid.fugue --package-root lib \
+//     --asset-root examples/assets --sacn 127.0.0.1:5568
+// View desired and measured state:
+//   fugue viz examples/lighting-hybrid.fugue --package-root lib
+
+import lighting;
+import spatial;
+import time;
+
+node sim;
+
+@sim signal marker_x: Signal<F64> = 1.0;
+@sim signal marker_y: Signal<F64> = 0.0;
+@sim signal level: Signal<F64> = 0.75;
+
+@sim let aim = spatial::Aim2D {
+    origin_x: 0.0;
+    origin_y: 0.0;
+    target_x: marker_x;
+    target_y: marker_y;
+};
+
+@sim let virtual = sim.moving_head(
+    desired_pan: aim.yaw,
+    desired_tilt: 0.0
+);
+
+@sim let physical = lighting::SacnFixture {
+    profile: "fixtures/spot.gdtf";
+    universe: 1.0;
+    address: 101.0;
+    mode: "Standard";
+    pan: aim.yaw;
+    tilt: 0.0;
+    intensity: level;
+};
+
+structure stage: spatial::Scene = spatial::Scene {
+    objects: [
+        spatial::Object {
+            id: "virtual_head";
+            schema: "lighting.moving_head@1";
+            parent: "";
+            geometry: "";
+            position: spatial::Vec3 { x: 0.0; y: 0.0; z: 1.0; };
+            properties: [
+                spatial::Property {
+                    name: "desired_pan";
+                    port: "virtual.desired_pan";
+                },
+                spatial::Property {
+                    name: "measured_pan";
+                    port: "virtual.measured_pan";
+                },
+                spatial::Property {
+                    name: "desired_tilt";
+                    port: "virtual.desired_tilt";
+                },
+                spatial::Property {
+                    name: "measured_tilt";
+                    port: "virtual.measured_tilt";
+                },
+            ];
+        },
+        spatial::Object {
+            id: "physical_head";
+            schema: "lighting.sacn_fixture@1";
+            parent: "";
+            geometry: "";
+            position: spatial::Vec3 { x: -1.0; y: 0.0; z: 1.0; };
+            properties: [
+                spatial::Property {
+                    name: "desired_pan";
+                    port: "physical__output.pan";
+                },
+                spatial::Property {
+                    name: "desired_tilt";
+                    port: "physical__output.tilt";
+                },
+                spatial::Property {
+                    name: "desired_intensity";
+                    port: "physical__output.intensity";
+                },
+            ];
+        },
+    ];
+};
+
+structure rig: lighting::Patch = lighting::Patch {
+    fixtures: [
+        lighting::FixturePatch {
+            id: "physical";
+            profile: "fixtures/spot.gdtf";
+            universe: 1.0;
+            address: 101.0;
+            mode: "Standard";
+            limits: lighting::PanTiltLimits {
+                min_pan: -3.141592653589793;
+                max_pan: 3.141592653589793;
+                min_tilt: -1.5707963267948966;
+                max_tilt: 1.5707963267948966;
+            };
+        },
+    ];
+};
+
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(2s);
+
+let motion = time::Sequence {
+    start: start;
+    stop: stop;
+    steps: [
+        time::Step {
+            at: 0s;
+            action: action { marker_x.emit(2.0); marker_y.emit(0.0); };
+        },
+        time::Step {
+            at: 1s;
+            action: action { marker_x.emit(0.0); marker_y.emit(2.0); };
+        },
+    ];
+};
