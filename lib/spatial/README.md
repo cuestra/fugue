@@ -3,7 +3,8 @@
 This source package provides the first spatial vocabulary for Fugue:
 
 * `spatial::Vec3`, `Property`, `Object` and `Scene` elaboration records;
-  `Object.geometry` optionally names a glTF/GLB asset for the Bevy viewport;
+  `Object.geometry` optionally names a glTF/GLB asset for the Bevy viewport
+  (assets are resolved under Bevy's `assets/` root);
 * `spatial::Transform2D`, a rigid local-to-parent transform;
 * `spatial::Aim2D` and `spatial::Aim3D`, written with scalar arithmetic and
   native math primitives;
