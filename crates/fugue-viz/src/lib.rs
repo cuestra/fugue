@@ -262,36 +262,44 @@ fn load_geometries(
 }
 
 /// Run the Bevy viewport until the user closes the window.
-pub fn run(snapshot: SceneSnapshot) {
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: format!("Fugue scene: {}", snapshot.scene_id),
-                resolution: (1024, 768).into(),
-                ..Window::default()
-            }),
-            ..WindowPlugin::default()
-        }))
+pub fn run(snapshot: SceneSnapshot, asset_root: Option<String>) {
+    viewer_plugins(asset_root)
         .add_plugins(FugueVizPlugin::new(snapshot))
         .add_plugins(FugueRenderPlugin)
         .run();
 }
 
 /// Run the Bevy viewport against a live snapshot channel.
-pub fn run_live(snapshot: SceneSnapshot, receiver: Receiver<SceneSnapshot>) {
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: format!("Fugue scene: {}", snapshot.scene_id),
-                resolution: (1024, 768).into(),
-                ..Window::default()
-            }),
-            ..WindowPlugin::default()
-        }))
+pub fn run_live(
+    snapshot: SceneSnapshot,
+    receiver: Receiver<SceneSnapshot>,
+    asset_root: Option<String>,
+) {
+    viewer_plugins(asset_root)
         .add_plugins(FugueVizPlugin::new(snapshot))
         .add_plugins(FugueLiveFeedPlugin::new(receiver))
         .add_plugins(FugueRenderPlugin)
         .run();
+}
+
+fn viewer_plugins(asset_root: Option<String>) -> App {
+    let mut plugins = DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "Fugue scene".to_owned(),
+            resolution: (1024, 768).into(),
+            ..Window::default()
+        }),
+        ..WindowPlugin::default()
+    });
+    if let Some(root) = asset_root {
+        plugins = plugins.set(AssetPlugin {
+            file_path: root,
+            ..AssetPlugin::default()
+        });
+    }
+    let mut app = App::new();
+    app.add_plugins(plugins);
+    app
 }
 
 struct Bounds {

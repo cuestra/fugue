@@ -76,7 +76,7 @@ crates/fugue-sim       virtual spatial devices and deterministic scenarios
 crates/fugue-viz       Bevy-backed read-only scene viewport with SVG/HTML export
 crates/fugue-demo      audio/lighting and scheduled-playback fixtures, children and tests
 examples/*.fugue       runnable text-frontend examples; see examples/README.md
-assets/                small example assets, including the spatial glTF triangle
+examples/assets/       small example assets, including the spatial glTF triangle
 docs/LANGUAGE_SPEC.md  language draft (0.3)
 docs/DESIGN.md         technical design draft (0.3)
 docs/SEMANTICS.md      executor semantics: the decisions the drafts leave open

@@ -18,7 +18,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `scalar-math.fugue` | Scalar arithmetic expressions and native `math.atan2` lowering to pure operators. |
 | `scene-structure.fugue` | A generic structural descriptor with nested records and a list. |
 | `spatial-transform.fugue` | Nested 2D transforms and `Aim2D` written in `lib/spatial`. |
-| `spatial-scene.fugue` | A `spatial::Scene` structural descriptor with parented objects and `assets/spatial-scene.gltf`. |
+| `spatial-scene.fugue` | A `spatial::Scene` structural descriptor with parented objects and `examples/assets/spatial-scene.gltf`. |
 | `spatial-aim.fugue` | A tracked marker driving a deterministic virtual moving head. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |

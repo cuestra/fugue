@@ -320,8 +320,9 @@ fugue viz examples/spatial-scene.fugue --output /tmp/stage.html
 
 `fugue-viz` has Bevy as a hard dependency; the runtime and compiler do not.
 Non-empty object `geometry` paths are loaded through Bevy's glTF asset loader
-into `WorldAssetRoot` entities. Paths are relative to Bevy's `assets/` root:
-`examples/spatial-scene.fugue` uses `assets/spatial-scene.gltf`. CI tests
+into `WorldAssetRoot` entities. Paths are relative to the source directory's
+`assets/` root by default: `examples/spatial-scene.fugue` uses
+`examples/assets/spatial-scene.gltf`; `--asset-root DIR` overrides the root. CI tests
 exercise the Bevy ECS synchronization and feed systems rather than opening a
 window; camera framing and stale/delta protocols remain follow-up work.
 
