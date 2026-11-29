@@ -151,6 +151,15 @@ pub fn render_html(snapshot: &SceneSnapshot) -> String {
 #[derive(Resource, Clone, Debug)]
 pub struct DisplayedScene(pub SceneSnapshot);
 
+/// Live-feed sequence and gap state. Static scenes keep the default.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct SceneFeedHealth {
+    pub sequence: u64,
+    pub gaps: u64,
+    pub stale: bool,
+    initialized: bool,
+}
+
 /// Stable Fugue object identity attached to a Bevy entity.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct SceneObjectId(pub String);
@@ -191,8 +200,18 @@ fn setup_hud(mut commands: Commands) {
         });
 }
 
-fn update_hud(scene: Res<DisplayedScene>, mut hud: Query<&mut Text, With<HudText>>) {
-    let text = scene_status_text(&scene.0);
+fn update_hud(
+    scene: Res<DisplayedScene>,
+    health: Res<SceneFeedHealth>,
+    mut hud: Query<&mut Text, With<HudText>>,
+) {
+    let text = format!(
+        "{}\nstream: sequence={} gaps={} stale={}",
+        scene_status_text(&scene.0),
+        health.sequence,
+        health.gaps,
+        if health.stale { "yes" } else { "no" }
+    );
     for mut label in &mut hud {
         label.0 = text.clone();
     }
@@ -224,6 +243,7 @@ impl FugueVizPlugin {
 impl Plugin for FugueVizPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(DisplayedScene(self.snapshot.clone()))
+            .init_resource::<SceneFeedHealth>()
             .add_systems(Update, sync_scene_objects);
     }
 }
@@ -315,11 +335,28 @@ impl Plugin for FugueLiveFeedPlugin {
     }
 }
 
-fn apply_scene_feed(feed: Res<SceneFeed>, mut scene: ResMut<DisplayedScene>) {
+fn apply_scene_feed(
+    feed: Res<SceneFeed>,
+    mut scene: ResMut<DisplayedScene>,
+    mut health: ResMut<SceneFeedHealth>,
+) {
     let Ok(receiver) = feed.0.lock() else {
         return;
     };
     while let Ok(snapshot) = receiver.try_recv() {
+        if health.initialized {
+            if snapshot.sequence > health.sequence.saturating_add(1) {
+                health.gaps += 1;
+                health.stale = true;
+            } else if snapshot.sequence == health.sequence.saturating_add(1) {
+                health.stale = false;
+            } else if snapshot.sequence < health.sequence {
+                health.stale = true;
+            }
+        } else {
+            health.initialized = true;
+        }
+        health.sequence = snapshot.sequence;
         scene.0 = snapshot;
     }
 }
@@ -595,6 +632,7 @@ mod tests {
     fn svg_contains_objects_and_labels() {
         let snapshot = SceneSnapshot {
             scene_id: "stage".to_owned(),
+            sequence: 0,
             objects: vec![SceneObjectSnapshot {
                 id: "spot".to_owned(),
                 schema: "lighting.moving_head@1".to_owned(),
@@ -614,6 +652,7 @@ mod tests {
     fn svg_and_status_text_show_desired_and_measured_values() {
         let snapshot = SceneSnapshot {
             scene_id: "stage".to_owned(),
+            sequence: 0,
             objects: vec![
                 SceneObjectSnapshot {
                     id: "virtual_head".to_owned(),
@@ -658,6 +697,7 @@ mod tests {
     fn bevy_plugin_spawns_updates_and_removes_objects() {
         let snapshot = SceneSnapshot {
             scene_id: "stage".to_owned(),
+            sequence: 0,
             objects: vec![
                 SceneObjectSnapshot {
                     id: "stage".to_owned(),
@@ -695,6 +735,7 @@ mod tests {
 
         app.world_mut().resource_mut::<DisplayedScene>().0 = SceneSnapshot {
             scene_id: "stage".to_owned(),
+            sequence: 0,
             objects: vec![SceneObjectSnapshot {
                 id: "stage".to_owned(),
                 schema: "spatial.group@1".to_owned(),
@@ -739,6 +780,7 @@ mod tests {
     fn camera_fits_scene_bounds() {
         let snapshot = SceneSnapshot {
             scene_id: "stage".to_owned(),
+            sequence: 0,
             objects: vec![
                 SceneObjectSnapshot {
                     id: "a".to_owned(),
@@ -772,9 +814,49 @@ mod tests {
     }
 
     #[test]
+    fn live_feed_labels_sequence_gaps_as_stale() {
+        let initial = SceneSnapshot {
+            scene_id: "stage".to_owned(),
+            sequence: 0,
+            objects: Vec::new(),
+        };
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(FugueVizPlugin::new(initial))
+            .add_plugins(FugueLiveFeedPlugin::new(receiver));
+        app.update();
+        for sequence in [1, 3] {
+            sender
+                .send(SceneSnapshot {
+                    scene_id: "stage".to_owned(),
+                    sequence,
+                    objects: Vec::new(),
+                })
+                .unwrap();
+            app.update();
+        }
+        let health = *app.world().resource::<SceneFeedHealth>();
+        assert_eq!(health.sequence, 3);
+        assert_eq!(health.gaps, 1);
+        assert!(health.stale);
+        sender
+            .send(SceneSnapshot {
+                scene_id: "stage".to_owned(),
+                sequence: 4,
+                objects: Vec::new(),
+            })
+            .unwrap();
+        app.update();
+        let health = *app.world().resource::<SceneFeedHealth>();
+        assert!(!health.stale);
+    }
+
+    #[test]
     fn live_feed_updates_the_displayed_scene() {
         let initial = SceneSnapshot {
             scene_id: "stage".to_owned(),
+            sequence: 0,
             objects: Vec::new(),
         };
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -786,6 +868,7 @@ mod tests {
         sender
             .send(SceneSnapshot {
                 scene_id: "stage".to_owned(),
+                sequence: 1,
                 objects: vec![SceneObjectSnapshot {
                     id: "spot".to_owned(),
                     schema: "lighting.moving_head@1".to_owned(),

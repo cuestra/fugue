@@ -117,8 +117,10 @@ an sACN socket when that option is present. The same aim/intensity values feed:
 
 `examples/lighting-hybrid.fugue` demonstrates both adapters and a scene with
 `virtual_head` and `physical_head` objects. SVG/HTML exports and the Bevy HUD
-show object role labels and every desired/measured property value. The Bevy
-window itself is not exercised in CI.
+show object role labels and every desired/measured property value. Live scene
+snapshots carry a monotonic sequence; a sequence gap increments the HUD gap
+counter and marks the displayed state stale until the next contiguous snapshot.
+The Bevy window itself is not exercised in CI.
 
 ## 6. Authorization
 

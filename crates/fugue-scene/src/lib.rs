@@ -53,6 +53,9 @@ pub struct SceneObjectSnapshot {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneSnapshot {
     pub scene_id: String,
+    /// Monotonic snapshot sequence. Static snapshots use 0; captured live
+    /// frames advance with the executor's committed tags.
+    pub sequence: u64,
     pub objects: Vec<SceneObjectSnapshot>,
 }
 
@@ -114,6 +117,7 @@ pub fn snapshot(graph: &Graph) -> Option<SceneSnapshot> {
     }
     Some(SceneSnapshot {
         scene_id: structure.id.clone(),
+        sequence: 0,
         objects: result,
     })
 }
@@ -121,6 +125,7 @@ pub fn snapshot(graph: &Graph) -> Option<SceneSnapshot> {
 /// Capture the current committed values for a scene snapshot.
 pub fn capture(graph: &Graph, executor: &Executor) -> Option<SceneSnapshot> {
     let mut snapshot = snapshot(graph)?;
+    snapshot.sequence = executor.commits().len() as u64;
     let tag = executor.commits().last().copied();
     for object in &mut snapshot.objects {
         for property in &mut object.properties {
@@ -409,6 +414,7 @@ mod tests {
         let mut exec = Executor::new(graph.clone(), &Registry::new()).unwrap();
         exec.start().unwrap();
         let frame = capture(&graph, &exec).expect("scene frame");
+        assert!(frame.sequence > 0);
         assert_eq!(frame.objects[0].properties[0].name, "level");
         assert_eq!(frame.objects[0].properties[0].value, Some(Value::F64(0.2)));
         assert!(frame.objects[0].properties[0].tag.is_some());

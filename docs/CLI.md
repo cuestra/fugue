@@ -333,9 +333,10 @@ into `WorldAssetRoot` entities. Paths are relative to the source directory's
 `examples/assets/spatial-scene.gltf`; `--asset-root DIR` overrides the root.
 Missing/failed geometry is marked on the object while control continues. A
 startup HUD and SVG/HTML labels show object IDs, virtual/physical role labels and
-desired/measured property values; the Bevy ECS tests exercise synchronization
-without opening a window. Camera framing, stale/delta protocols and full
-interactive controls remain follow-up work.
+desired/measured property values. The live HUD also displays the snapshot
+sequence, gap count and stale marker after a missed sequence. The Bevy ECS tests
+exercise synchronization without opening a window. Camera framing, full
+delta/resnapshot protocol and interactive controls remain follow-up work.
 
 ### `lsp`
 
