@@ -82,7 +82,8 @@ Profiles resolve relative to the source file's `assets/` directory or
 * universes outside 1..=63,999;
 * addresses outside 1..=512 and footprints crossing the universe end;
 * overlapping fixture footprints in one universe;
-* reversed or non-finite pan/tilt limits.
+* reversed or non-finite pan/tilt limits;
+* patch pan/tilt limits outside the selected GDTF mode's physical travel.
 
 The validator uses the selected mode's footprint. A patch conflict is a hard
 error and prevents `check`, `build`, `inspect`, `run`, `sim` and `viz`.

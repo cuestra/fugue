@@ -83,8 +83,9 @@ Spatial scene structures are additionally checked for unique IDs, parent
 existence/cycles and resolvable property ports. Lighting patches are checked
 against GDTF profiles under the source directory's `assets/` root or
 `--asset-root DIR`: duplicate IDs, missing profiles/modes, universe/address
-ranges, channel footprints, overlapping patches and pan/tilt limits. Warnings do
-not fail the command unless `--deny-warnings` is given.
+ranges, channel footprints, overlapping patches and pan/tilt limits, including
+compatibility with the selected GDTF mode's physical travel. Warnings do not fail
+the command unless `--deny-warnings` is given.
 
 ```sh
 cat > /tmp/level.fugue <<'EOF'
@@ -237,7 +238,8 @@ Behavior:
 * declared input initial values seed the first commit;
 * `--input NAME=VALUE` may be repeated; `NAME` may be an input operator name
   such as `rms` or the full endpoint `rms.out`. A source input declared with
-  `capability "name"` also requires `--capability name`;
+  `capability "name"`, or a module input that requires one, also requires
+  `--capability name`;
 * values are parsed from the input port schema (`F64`, `I64`, `Bool`, `String`,
   `Duration`, `Unit`);
 * `--advance` sets the logical end time; in real-time mode it is the wall-clock

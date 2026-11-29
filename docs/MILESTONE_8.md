@@ -1,6 +1,6 @@
 # Milestone 8 — Calibrated fixtures, authorized inputs and hybrid visualization
 
-**Status:** implemented 8.1–8.7 for the minimal profile below. **Target:**
+**Status:** implemented 8.1–8.8 for the minimal profile below. **Target:**
 DESIGN.md §18.8 — calibrated GDTF fixture binding, authorized interactive inputs
 and hybrid visualization; demonstrate the same desired state driving a virtual
 fixture and sACN hardware. The implemented subset is recorded in
@@ -252,10 +252,15 @@ timing remain separate, explicitly authorized tests.
 | 8.5 | sACN fixture adapter and loopback test | same desired state drives virtual fixture and sACN receiver | done |
 | 8.6 | Hybrid visualization and desired/measured presentation | viewer labels virtual/physical and desired/measured state | done |
 | 8.7 | Examples, lockfile, docs and closeout | one command reproduces the hybrid demo; deferrals documented | done |
+| 8.8.1 | Profile physical-range validation | patch pan/tilt limits outside GDTF travel are rejected | done |
+| 8.8.2 | Capability propagation through modules | module input requirements reach the host source, including pure upstream operators | done |
+| 8.8.3 | Snapshot sequence and stale labels | live sequence gaps increment the HUD gap count and mark state stale | done |
+| 8.8.4 | Real-time fixture pacing test | a bounded real-time run emits a later sACN update after its scheduled delay | done |
+| 8.8.5 | Hardening documentation and closeout | limits, capability propagation and stale sequence behavior are documented | done |
 
-8.1 and 8.2 were the critical path. The capability syntax is implemented on
-top-level signal/event bindings; propagation through deployment bindings is
-still deferred. 8.5 uses the validated patch/profile model.
+8.1 and 8.2 were the critical path. Capability syntax now covers top-level
+signal/event bindings and module input ports; propagation through deployment
+bindings is still deferred. 8.5 uses the validated patch/profile model.
 
 ## 11. Acceptance mapping
 

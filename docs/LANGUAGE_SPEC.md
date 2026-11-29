@@ -10,7 +10,7 @@ MUST, SHOULD and MAY describe requirements of a future conforming implementation
 
 ## 2. Program model
 
-A program elaborates into a finite typed graph of operator instances, ports and edges. Operators may be pure, stateful or effectful. Graph construction occurs before execution; runtime values cannot create arbitrary graph topology. Bounded polyphony is represented by a stateful operator, not dynamic graph construction. A module may define reusable graph templates with compile-time parameters and typed capability parameters. Runtime collections are values, not permission to instantiate arbitrary graph topology. See section 14. Names are lexical, immutable bindings; mutable state exists only within declared stateful operators. A deployment binds logical endpoints to physical resources and assigns operators to nodes.
+A program elaborates into a finite typed graph of operator instances, ports and edges. Operators may be pure, stateful or effectful. Graph construction occurs before execution; runtime values cannot create arbitrary graph topology. Bounded polyphony is represented by a stateful operator, not dynamic graph construction. A module may define reusable graph templates with compile-time parameters and typed capability parameters; an input port may require a host capability that propagates to the host-driven sources feeding it. Runtime collections are values, not permission to instantiate arbitrary graph topology. See section 14. Names are lexical, immutable bindings; mutable state exists only within declared stateful operators. A deployment binds logical endpoints to physical resources and assigns operators to nodes.
 
 ```rust
 import audio::{player, gain, output};
