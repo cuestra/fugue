@@ -423,6 +423,8 @@ fn builtin_registry(name: Option<&str>) -> Registry {
                 .expect("spatial math operators register once");
             fugue_sim::register_sim_operators(&mut registry)
                 .expect("simulation operators register once");
+            fugue_lighting::register_lighting_operators(&mut registry)
+                .expect("lighting operators register once");
             registry
         }
         Some(other) => panic!("validated registry `{other}` is not implemented"),

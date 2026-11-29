@@ -1,0 +1,8 @@
+[package]
+name = "lighting"
+version = "0.1.0"
+language = "0.4"
+description = "Fugue fixture profiles, patches and semantic fixture adapters"
+
+[exports]
+modules = ["profile", "patch", "fixture"]

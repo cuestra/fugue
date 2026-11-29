@@ -1,0 +1,46 @@
+// A minimal fixture declaration used by the lighting package smoke test.
+
+import lighting;
+import spatial;
+
+node foh;
+node lighting;
+
+@foh signal pan: Signal<F64> = 0.0;
+@foh signal tilt: Signal<F64> = 0.0;
+@foh signal level: Signal<F64> = 0.75;
+
+@foh let aim = spatial::Aim2D {
+    origin_x: 0.0;
+    origin_y: 0.0;
+    target_x: 1.0;
+    target_y: 1.0;
+};
+
+@lighting let fixture = lighting::SacnFixture {
+    profile: "fixtures/spot.gdtf";
+    universe: 1;
+    address: 101;
+    mode: "Standard";
+    pan: aim.yaw;
+    tilt: tilt;
+    intensity: level;
+};
+
+structure rig: lighting::Patch = lighting::Patch {
+    fixtures: [
+        lighting::FixturePatch {
+            id: "spot";
+            profile: "fixtures/spot.gdtf";
+            universe: 1;
+            address: 101;
+            mode: "Standard";
+            limits: lighting::PanTiltLimits {
+                min_pan: -3.141592653589793;
+                max_pan: 3.141592653589793;
+                min_tilt: -1.5707963267948966;
+                max_tilt: 1.5707963267948966;
+            };
+        },
+    ];
+};

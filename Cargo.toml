@@ -18,6 +18,7 @@ fugue-io = { path = "crates/fugue-io" }
 fugue-clock = { path = "crates/fugue-clock" }
 fugue-compiler = { path = "crates/fugue-compiler" }
 fugue-spatial = { path = "crates/fugue-spatial" }
+fugue-lighting = { path = "crates/fugue-lighting" }
 fugue-scene = { path = "crates/fugue-scene" }
 fugue-sim = { path = "crates/fugue-sim" }
 fugue-viz = { path = "crates/fugue-viz" }

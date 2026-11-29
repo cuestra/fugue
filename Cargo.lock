@@ -2522,6 +2522,7 @@ dependencies = [
  "fugue-dist",
  "fugue-io",
  "fugue-ir",
+ "fugue-lighting",
  "fugue-media",
  "fugue-runtime",
  "fugue-scene",
@@ -2586,6 +2587,15 @@ version = "0.1.0"
 [[package]]
 name = "fugue-ir"
 version = "0.1.0"
+
+[[package]]
+name = "fugue-lighting"
+version = "0.1.0"
+dependencies = [
+ "fugue-ir",
+ "fugue-runtime",
+ "fugue-sdk",
+]
 
 [[package]]
 name = "fugue-media"

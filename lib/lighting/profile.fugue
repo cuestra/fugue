@@ -1,0 +1,22 @@
+// Elaboration-time fixture profile records. These describe a calibrated
+// profile; the GDTF importer populates the same shape from Description.xml.
+
+record Channel {
+    name: String;
+    offset: F64;
+    fine: Bool;
+    min: F64;
+    max: F64;
+}
+
+record Mode {
+    name: String;
+    footprint: F64;
+    channels: List < Channel > ;
+}
+
+record FixtureProfile {
+    id: String;
+    name: String;
+    modes: List < Mode > ;
+}

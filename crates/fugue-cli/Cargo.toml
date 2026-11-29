@@ -24,6 +24,7 @@ fugue-media = { path = "../fugue-media" }
 fugue-runtime = { workspace = true }
 fugue-scene = { workspace = true }
 fugue-sim = { workspace = true }
+fugue-lighting = { workspace = true }
 fugue-viz = { workspace = true }
 fugue-spatial = { workspace = true }
 fugue-sdk = { workspace = true }

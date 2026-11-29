@@ -94,6 +94,24 @@ fn build_has_text_and_json_summaries() {
 }
 
 #[test]
+fn lighting_fixture_example_checks_and_plans() {
+    let path = example_path("lighting-fixture.fugue");
+    let package_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let (code, stdout, stderr) = run(
+        &[
+            "inspect",
+            &path,
+            "--package-root",
+            package_root.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("lighting.sacn_fixture"), "{stdout}");
+    assert!(stdout.contains("lighting::Patch"), "{stdout}");
+}
+
+#[test]
 fn audio_lighting_example_checks_and_plans() {
     let path = example_path("audio-lighting.fugue");
     let (code, stdout, stderr) = run(&["inspect", &path], None);

@@ -1,0 +1,21 @@
+// A patch maps semantic fixtures to universes, addresses and profile modes.
+
+record PanTiltLimits {
+    min_pan: F64;
+    max_pan: F64;
+    min_tilt: F64;
+    max_tilt: F64;
+}
+
+record FixturePatch {
+    id: String;
+    profile: String;
+    universe: F64;
+    address: F64;
+    mode: String;
+    limits: PanTiltLimits;
+}
+
+record Patch {
+    fixtures: List < FixturePatch > ;
+}
