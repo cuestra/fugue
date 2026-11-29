@@ -346,14 +346,23 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                         eprintln!("fugue viz: live feed stopped: {error}");
                     }
                 });
-                let scene_asset_root = asset_root.clone().or_else(|| {
-                    (path != "-" && path != "<stdin>").then(|| {
-                        Path::new(&path)
-                            .parent()
-                            .map(|parent| parent.join("assets").to_string_lossy().into_owned())
-                            .unwrap_or_else(|| "assets".to_owned())
+                let scene_asset_root = asset_root
+                    .clone()
+                    .map(std::path::PathBuf::from)
+                    .or_else(|| {
+                        (path != "-" && path != "<stdin>").then(|| {
+                            Path::new(&path)
+                                .parent()
+                                .map(|parent| parent.join("assets"))
+                                .unwrap_or_else(|| Path::new("assets").to_path_buf())
+                        })
                     })
-                });
+                    .map(|root| {
+                        std::fs::canonicalize(&root)
+                            .unwrap_or(root)
+                            .to_string_lossy()
+                            .into_owned()
+                    });
                 fugue_viz::run_live(snapshot, receiver, scene_asset_root);
             }
             Ok(ExitCode::SUCCESS)
