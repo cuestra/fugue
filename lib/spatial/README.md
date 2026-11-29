@@ -19,6 +19,7 @@ root:
 fugue check examples/spatial-transform.fugue --package-root lib
 fugue inspect examples/spatial-scene.fugue --package-root lib
 fugue sim examples/spatial-aim.fugue --virtual
+fugue viz examples/spatial-scene.fugue --output /tmp/stage.svg
 ```
 
 The package is pinned by the repository `fugue.lock`. Scene hierarchy and

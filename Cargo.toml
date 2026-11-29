@@ -20,4 +20,5 @@ fugue-compiler = { path = "crates/fugue-compiler" }
 fugue-spatial = { path = "crates/fugue-spatial" }
 fugue-scene = { path = "crates/fugue-scene" }
 fugue-sim = { path = "crates/fugue-sim" }
+fugue-viz = { path = "crates/fugue-viz" }
 fugue-cli = { path = "crates/fugue-cli" }

@@ -363,6 +363,21 @@ fn spatial_package_transforms_and_aim_work() {
 }
 
 #[test]
+fn spatial_scene_renders_a_read_only_svg() {
+    let path = example_path("spatial-scene.fugue");
+    let output = std::env::temp_dir().join(format!("fugue-viz-{}.svg", std::process::id()));
+    let _ = std::fs::remove_file(&output);
+    let (code, stdout, stderr) = run(&["viz", &path, "--output", output.to_str().unwrap()], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let svg = std::fs::read_to_string(&output).unwrap();
+    let _ = std::fs::remove_file(&output);
+    assert!(svg.contains("<svg"), "{svg}");
+    assert!(svg.contains("scene: venue"), "{svg}");
+    assert!(svg.contains("spot"), "{svg}");
+    assert!(svg.contains("lighting.moving_head@1"), "{svg}");
+}
+
+#[test]
 fn spatial_aim_simulation_is_deterministic() {
     let path = example_path("spatial-aim.fugue");
     let (code, first, stderr) = run(&["sim", &path, "--virtual"], None);

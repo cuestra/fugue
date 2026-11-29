@@ -286,16 +286,16 @@ scenario wrapper rather than a second execution path.
 
 Only after the headless slice passes:
 
-* load verified glTF/GLB geometry through the existing asset store;
-* subscribe to revision-pinned scene snapshots and timestamped property deltas;
-* map stable object IDs to renderer entities;
-* interpolate visual poses in a bounded presentation buffer;
-* label stale data and distinguish commanded from measured pose;
+* derive a read-only `SceneSnapshot` from `Graph.structures`;
+* render deterministic SVG/HTML as the first viewport;
 * keep camera/editor state out of the semantic revision;
-* run the extension behind a feature gate and never require a GPU in CI.
+* never require a GPU in CI or on headless nodes.
 
-Bevy/wgpu is the initial candidate, but the scene protocol must remain renderer
-neutral. A slow or disconnected viewer must not block control or audio.
+A later Bevy/glTF backend can replace the drawing layer behind the same snapshot
+interface. glTF/geometry loading, presentation interpolation and stale-state
+labels remain follow-up work; the first viewport is a geometric preview, not a
+photometric simulator. A slow or disconnected viewer must not block control or
+audio.
 
 ## 9. Work breakdown
 
@@ -307,7 +307,7 @@ neutral. A slow or disconnected viewer must not block control or audio.
 | 7.3 | `lib/spatial` records, transforms and aim modules | known reference poses; nested transforms; cyclic hierarchy rejected | done |
 | 7.4 | Scene validator and CLI integration | unique IDs, parents, property ports and schema checks pass/fail predictably | done |
 | 7.5 | `fugue-sim` virtual moving head and deterministic scenario | marker drives head twice with identical ordered outputs; no device I/O | done |
-| 7.6 | Optional read-only glTF viewport | headless build passes without GPU; viewer observes but cannot write | planned |
+| 7.6 | Read-only scene snapshot and SVG/HTML viewport | headless build passes without GPU; viewer observes but cannot write; glTF/Bevy backend deferred | done |
 | 7.7 | Docs, examples and lockfile closeout | one command reproduces the demo and every deferral is documented | planned |
 
 7.1 and 7.2 are the critical path. 7.3 can start with arithmetic-only modules

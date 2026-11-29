@@ -414,6 +414,7 @@ dependencies = [
  "fugue-sdk",
  "fugue-sim",
  "fugue-spatial",
+ "fugue-viz",
  "semver",
  "serde_json",
  "tokio",
@@ -523,6 +524,13 @@ version = "0.1.0"
 dependencies = [
  "fugue-ir",
  "fugue-sdk",
+]
+
+[[package]]
+name = "fugue-viz"
+version = "0.1.0"
+dependencies = [
+ "fugue-scene",
 ]
 
 [[package]]

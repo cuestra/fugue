@@ -74,6 +74,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut audio = None;
     let mut audio_gain = 1.0f32;
     let mut asset_root = None;
+    let mut view_output = None;
     let mut package_specs = Vec::new();
     let mut package_roots = Vec::new();
     let mut lockfile = None;
@@ -176,6 +177,14 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 package_roots.push(
                     args.get(index)
                         .ok_or_else(|| "`--package-root` needs a directory".to_owned())?
+                        .clone(),
+                );
+            }
+            "--output" => {
+                index += 1;
+                view_output = Some(
+                    args.get(index)
+                        .ok_or_else(|| "`--output` needs a path".to_owned())?
                         .clone(),
                 );
             }
@@ -288,6 +297,36 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 return Ok(ExitCode::from(1));
             }
             print_build(&output, json);
+            Ok(ExitCode::SUCCESS)
+        }
+        "viz" => {
+            render_diagnostics(&output);
+            render_scene_diagnostics(&scene_diagnostics);
+            if output.has_errors() || !scene_diagnostics.is_empty() {
+                return Ok(ExitCode::from(1));
+            }
+            let Some(graph) = output.graph.as_ref() else {
+                return Ok(ExitCode::from(1));
+            };
+            let Some(snapshot) = fugue_scene::snapshot(graph) else {
+                eprintln!("fugue viz: graph has no spatial::Scene structure");
+                return Ok(ExitCode::from(1));
+            };
+            let html = view_output
+                .as_deref()
+                .is_some_and(|path| path.ends_with(".html") || path.ends_with(".htm"));
+            let content = if html {
+                fugue_viz::render_html(&snapshot)
+            } else {
+                fugue_viz::render_svg(&snapshot)
+            };
+            if let Some(path) = &view_output {
+                std::fs::write(path, content)
+                    .map_err(|error| format!("cannot write `{path}`: {error}"))?;
+                println!("view: {path}");
+            } else {
+                print!("{content}");
+            }
             Ok(ExitCode::SUCCESS)
         }
         "sim" => {
@@ -1459,7 +1498,7 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue registry [--registry demo] [--json]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue sim FILE [--input NAME=VALUE]... [--advance DURATION] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.
+        "fugue {}\n\nUsage:\n  fugue check FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue registry [--registry demo] [--json]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue sim FILE [--input NAME=VALUE]... [--advance DURATION] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue viz FILE [--output PATH] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.
 lsp serves diagnostics and formatting over Language Server Protocol stdio.",
         env!("CARGO_PKG_VERSION")
     );

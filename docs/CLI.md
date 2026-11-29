@@ -41,6 +41,7 @@ fugue run FILE [--input NAME=VALUE]... [--advance DURATION] [--virtual] \
              [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] \
              [--package-root DIR] [--lockfile PATH] [--locked] [--json] [--registry demo]
 fugue sim FILE [--input NAME=VALUE]... [--advance DURATION] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
+fugue viz FILE [--output PATH] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]
 fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]
 fugue --version
 fugue help
@@ -303,6 +304,22 @@ fugue sim examples/spatial-aim.fugue --advance 3s --json
 The current virtual device is `sim.moving_head`: it consumes desired pan/tilt
 signals and exposes measured pan/tilt with a bounded slew rate. The graph and
 the Fugue `spatial` math remain ordinary source packages.
+
+### `viz`
+
+Renders the first validated `spatial::Scene` as a read-only SVG or HTML
+snapshot. `--output` selects a file; `.html`/`.htm` produce a standalone HTML
+page, otherwise SVG. Without `--output`, the SVG is printed to stdout. The
+viewport only reads scene metadata and cannot write graph state.
+
+```sh
+fugue viz examples/spatial-scene.fugue --output /tmp/stage.svg
+fugue viz examples/spatial-scene.fugue --output /tmp/stage.html
+```
+
+The first renderer is deliberately lightweight. A Bevy/glTF backend can replace
+the drawing layer behind the same snapshot interface; no GPU is required by the
+default build.
 
 ### `lsp`
 

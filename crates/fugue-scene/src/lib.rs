@@ -30,6 +30,79 @@ pub fn validate_graph(graph: &Graph) -> Vec<SceneDiagnostic> {
     diagnostics
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneObjectSnapshot {
+    pub id: String,
+    pub schema: String,
+    pub parent: String,
+    pub position: (f64, f64, f64),
+    pub properties: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneSnapshot {
+    pub scene_id: String,
+    pub objects: Vec<SceneObjectSnapshot>,
+}
+
+/// Build a read-only snapshot from the first spatial scene descriptor.
+pub fn snapshot(graph: &Graph) -> Option<SceneSnapshot> {
+    let structure = graph
+        .structures
+        .iter()
+        .find(|structure| is_spatial_scene(&structure.schema))?;
+    let StructureValue::Record(fields) = &structure.value else {
+        return None;
+    };
+    let StructureValue::List(objects) = fields.get("objects")? else {
+        return None;
+    };
+    let mut result = Vec::new();
+    for object in objects {
+        let StructureValue::Record(object) = object else {
+            return None;
+        };
+        let id = string_field(object, "id")?;
+        let schema = string_field(object, "schema").unwrap_or_default();
+        let parent = string_field(object, "parent").unwrap_or_default();
+        let StructureValue::Record(position) = object.get("position")? else {
+            return None;
+        };
+        let x = f64_field(position, "x")?;
+        let y = f64_field(position, "y")?;
+        let z = f64_field(position, "z")?;
+        let properties = object
+            .get("properties")
+            .and_then(|value| match value {
+                StructureValue::List(values) => Some(values),
+                _ => None,
+            })
+            .into_iter()
+            .flatten()
+            .filter_map(|property| {
+                let StructureValue::Record(property) = property else {
+                    return None;
+                };
+                Some((
+                    string_field(property, "name")?,
+                    string_field(property, "port")?,
+                ))
+            })
+            .collect();
+        result.push(SceneObjectSnapshot {
+            id,
+            schema,
+            parent,
+            position: (x, y, z),
+            properties,
+        });
+    }
+    Some(SceneSnapshot {
+        scene_id: structure.id.clone(),
+        objects: result,
+    })
+}
+
 pub fn is_spatial_scene(schema: &str) -> bool {
     matches!(
         schema,
@@ -208,6 +281,13 @@ fn validate_properties(
                 ),
             ));
         }
+    }
+}
+
+fn f64_field(fields: &BTreeMap<String, StructureValue>, name: &str) -> Option<f64> {
+    match fields.get(name) {
+        Some(StructureValue::F64(value)) => Some(*value),
+        _ => None,
     }
 }
 

@@ -44,6 +44,7 @@ cargo run -q -p fugue-cli --bin fugue -- inspect examples/scene-structure.fugue
 cargo run -q -p fugue-cli --bin fugue -- check examples/spatial-transform.fugue --package-root lib
 cargo run -q -p fugue-cli --bin fugue -- check examples/spatial-scene.fugue --package-root lib
 cargo run -q -p fugue-cli --bin fugue -- sim examples/spatial-aim.fugue --virtual
+cargo run -q -p fugue-cli --bin fugue -- viz examples/spatial-scene.fugue --output /tmp/fugue-stage.svg
 # sequence examples require `import time;`
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue --virtual
