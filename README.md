@@ -86,6 +86,7 @@ docs/MEDIA.md          implemented media profile, reproduction and deferrals
 docs/MILESTONE_5.md    clocks, lifecycle, timing and coordinated-playback plan/status
 docs/MILESTONE_6.md    text frontend, CLI, diagnostics and frontend-equivalence plan/status
 docs/MILESTONE_7.md    spatial schemas, Fugue transforms and headless simulation plan
+docs/MILESTONE_8.md    calibrated fixtures, authorized inputs and hybrid visualization plan
 docs/CLI.md            implemented text subset, CLI commands, diagnostics and deferrals
 docs/AUDIO_GRAPH.md    implemented A.1–A.6 graph-driven asset, player and CPAL audio profile
 docs/CORE.md           implemented package-backed modules, events, handlers, actions and stdlib time
