@@ -1600,6 +1600,7 @@ impl<'r> Lowerer<'r> {
             let ModuleMember::Port {
                 direction: ModulePortDirection::Input,
                 name: port,
+                capability,
                 ..
             } = member
             else {
@@ -1615,6 +1616,11 @@ impl<'r> Lowerer<'r> {
             };
             consumed.insert(field.name.clone());
             if let Some(symbol) = self.lower_expr(&field.value) {
+                if let Some(capability) = capability
+                    && !self.require_capability(&symbol.endpoint, capability, field.span)
+                {
+                    continue;
+                }
                 locals.insert(port.clone(), symbol);
             }
         }
@@ -2177,6 +2183,68 @@ impl<'r> Lowerer<'r> {
         }
         operator.capabilities.push(capability.to_owned());
         true
+    }
+
+    /// Propagate a module input's required capability to the host-driven
+    /// source(s) that feed the bound expression. Constants need no grant;
+    /// a pure/stateful operator with no host source cannot satisfy the
+    /// requirement and is rejected.
+    fn require_capability(&mut self, endpoint: &Endpoint, capability: &str, span: Span) -> bool {
+        let mut pending = vec![endpoint.clone()];
+        let mut seen = BTreeSet::new();
+        let mut valid = true;
+        while let Some(endpoint) = pending.pop() {
+            if !seen.insert(endpoint.clone()) {
+                continue;
+            }
+            let Some(operator) = self.graph.operator(&endpoint.operator) else {
+                self.error(
+                    "E_INPUT_CAPABILITY",
+                    format!("capability source `{endpoint}` is not a declared operator"),
+                    span,
+                );
+                valid = false;
+                continue;
+            };
+            if operator.externally_driven {
+                if let Some(operator) = self
+                    .graph
+                    .operators
+                    .iter_mut()
+                    .find(|candidate| candidate.id == endpoint.operator)
+                    && !operator.capabilities.iter().any(|item| item == capability)
+                {
+                    operator.capabilities.push(capability.to_owned());
+                }
+                continue;
+            }
+            if operator.kind == CONSTANT_KIND {
+                continue;
+            }
+            let input_endpoints = operator
+                .inputs()
+                .map(|port| Endpoint::new(operator.id.clone(), &port.name))
+                .collect::<Vec<_>>();
+            let mut has_producer = false;
+            for input in input_endpoints {
+                for edge in self.graph.incoming(&input) {
+                    has_producer = true;
+                    pending.push(edge.from.clone());
+                }
+            }
+            if !has_producer {
+                self.error(
+                    "E_INPUT_CAPABILITY",
+                    format!(
+                        "module input requiring `{capability}` is fed by `{}`, which has no host source",
+                        endpoint.operator
+                    ),
+                    span,
+                );
+                valid = false;
+            }
+        }
+        valid
     }
 
     fn lower_connection(&mut self, connection: &Connection) {

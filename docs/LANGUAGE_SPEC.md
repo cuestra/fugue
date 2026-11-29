@@ -51,7 +51,7 @@ action     = [ "do" ] expr ";" ;
 module     = "module" ident "(" [ parameter { "," parameter } ] ")" "{" { declaration | port | state | expand } "}" ;
 expand     = "expand" [ "(" ident "," ident ")" | ident ] "in" expr "{" { declaration | port | state | expand } "}" ;
 parameter  = ident ":" type ;
-port       = ("input" | "output") ident ":" type ";" ;
+port       = ("input" | "output") ident ":" type [ "capability" string ] ";" ;
 state      = "state" ident ":" type "=" expr ";" ;
 expr       = tuple | literal | path | call | field | unary | binary | construct | list | "(" expr ")" ;
 call       = expr "(" [ argument { "," argument } ] ")" ;

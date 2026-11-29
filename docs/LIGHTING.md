@@ -128,10 +128,23 @@ Host-driven signals and events may declare a required capability:
 signal level: Signal<F64> = 0.75 capability "lighting.control";
 ```
 
-The compiler records it on the source operator. `fugue run` and `fugue sim`
-reject `--input` writes without a matching `--capability NAME`; the CLI prints
-the required capability. `fugue viz` is read-only and has no write path.
-Capabilities are host-boundary checks, not a safety interlock.
+A module input port may also require a capability:
+
+```fugue
+module FixtureControl {
+    input level: Signal<F64> capability "lighting.control";
+    output result: Signal<F64>;
+    result <- level;
+}
+```
+
+The compiler records the capability on the source operator. Module requirements
+walk upstream through pure operators to every host-driven source, so the host
+must grant the capability at the actual write boundary. Constants need no host
+grant. `fugue run` and `fugue sim` reject `--input` writes without a matching
+`--capability NAME`; the CLI prints the required capability. `fugue viz` is
+read-only and has no write path. Capabilities are host-boundary checks, not a
+safety interlock.
 
 ## 7. Deferred
 

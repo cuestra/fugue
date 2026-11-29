@@ -230,11 +230,17 @@ impl Parser {
             let port_name = self.expect_ident()?;
             self.expect_punct(TokenKind::Colon)?;
             let ty = self.parse_type()?;
+            let capability = if self.eat_ident("capability") {
+                Some(self.expect_string()?)
+            } else {
+                None
+            };
             let end = self.expect_semicolon()?;
             return Ok(ModuleMember::Port {
                 direction,
                 name: port_name,
                 ty,
+                capability,
                 span: member_start.join(end),
             });
         }

@@ -815,3 +815,44 @@ fn capability_on_let_is_rejected() {
             .any(|item| item.code == "E_INPUT_CAPABILITY")
     );
 }
+
+#[test]
+fn module_input_capability_propagates_to_the_host_source() {
+    let source = r#"
+module Guard {
+    input value: Signal<F64> capability "lighting.control";
+    output result: Signal<F64>;
+    result <- value;
+}
+signal level: Signal<F64> = 0.0;
+let guard = Guard { value: level; };
+let out = test.mul2(guard.result);
+"#;
+    let output = compile("fugue", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    let input = graph.inputs.first().expect("host input");
+    let operator = graph.operator(&input.operator).unwrap();
+    assert_eq!(operator.capabilities, vec!["lighting.control"]);
+}
+
+#[test]
+fn module_input_capability_walks_upstream_operators() {
+    let source = r#"
+module Guard {
+    input value: Signal<F64> capability "lighting.control";
+    output result: Signal<F64>;
+    result <- value;
+}
+signal level: Signal<F64> = 0.0;
+let scaled = test.mul2(level);
+let guard = Guard { value: scaled.out; };
+let out = test.mul2(guard.result);
+"#;
+    let output = compile("fugue", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    let input = graph.inputs.first().expect("host input");
+    let operator = graph.operator(&input.operator).unwrap();
+    assert_eq!(operator.capabilities, vec!["lighting.control"]);
+}

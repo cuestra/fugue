@@ -153,6 +153,8 @@ pub enum ModuleMember {
         direction: ModulePortDirection,
         name: String,
         ty: TypeExpr,
+        /// Optional host capability required by an input port.
+        capability: Option<String>,
         span: Span,
     },
     State {
