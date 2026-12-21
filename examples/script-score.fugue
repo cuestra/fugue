@@ -1,0 +1,29 @@
+// A normalized script and score with a stable anchor.
+
+import script;
+
+structure show_script: script::Script = script::Script {
+    id: "show-script";
+    revision: "1";
+    elements: [
+        script::Element {
+            id: "line-1";
+            kind: "dialogue";
+            speaker: "ALLY";
+            text: "House lights down.";
+            parent: "";
+            line: 12.0;
+        },
+    ];
+};
+
+structure show_score: script::Score = script::Score {
+    id: "show-score";
+    anchors: [
+        script::Anchor {
+            id: "storm.begin";
+            element: "line-1";
+            cue: "cue-storm";
+        },
+    ];
+};

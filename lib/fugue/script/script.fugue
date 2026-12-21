@@ -1,0 +1,35 @@
+// Normalized script and score records. Imported text and annotations are
+// separate from executable graph logic; scores reference stable anchors and
+// typed cue IDs, not page numbers.
+
+record Element {
+    id: String;
+    kind: String;
+    speaker: String;
+    text: String;
+    parent: String;
+    line: F64;
+}
+
+record Anchor {
+    id: String;
+    element: String;
+    cue: String;
+}
+
+record Annotation {
+    id: String;
+    element: String;
+    text: String;
+}
+
+record Script {
+    id: String;
+    revision: String;
+    elements: List<Element>;
+}
+
+record Score {
+    id: String;
+    anchors: List<Anchor>;
+}

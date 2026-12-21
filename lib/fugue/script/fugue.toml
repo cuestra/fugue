@@ -1,0 +1,8 @@
+[package]
+name = "script"
+version = "0.1.0"
+language = "0.4"
+description = "Fugue script element, anchor, annotation and score records"
+
+[exports]
+modules = ["script"]

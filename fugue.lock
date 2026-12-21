@@ -14,6 +14,12 @@ version = "0.1.0"
 
 [[package]]
 dependencies = []
+name = "script"
+source = "lib/fugue/script"
+version = "0.1.0"
+
+[[package]]
+dependencies = []
 name = "spatial"
 source = "lib/fugue/spatial"
 version = "0.1.0"
