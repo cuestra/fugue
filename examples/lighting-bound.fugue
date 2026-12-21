@@ -1,0 +1,33 @@
+// A production bound to logical venue roles rather than fixed addresses.
+//
+// Run against a configured venue:
+//   fugue run examples/lighting-bound.fugue --venue examples/venue-a.fugue \
+//     --asset-root examples/assets --virtual
+
+import lighting;
+import venue;
+
+node foh;
+
+@foh signal pan: Signal<F64> = 0.25;
+@foh signal tilt: Signal<F64> = 0.0;
+@foh signal level: Signal<F64> = 0.75;
+
+@foh let physical = lighting::BoundFixture {
+    binding: "front_spot";
+    pan: pan;
+    tilt: tilt;
+    intensity: level;
+};
+
+structure show: venue::Production = venue::Production {
+    id: "key-light-show";
+    version: "1";
+    roles: [
+        venue::Role {
+            id: "front_spot";
+            kind: "fixture";
+            requirements: ["dmx.sacn", "lighting.pan-tilt"];
+        },
+    ];
+};

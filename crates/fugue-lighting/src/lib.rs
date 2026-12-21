@@ -17,6 +17,8 @@ use fugue_sdk::{
 
 pub const LIGHTING_VERSION: &str = "0.1.0";
 pub const FIXTURE_EFFECT_LABEL: &str = "lighting.fixture";
+pub const BOUND_FIXTURE_KIND: &str = "lighting.sacn_fixture_binding";
+pub const BOUND_FIXTURE_EFFECT_LABEL: &str = "lighting.bound_fixture";
 
 pub use fugue_gdtf;
 pub use fugue_gdtf::{
@@ -53,6 +55,22 @@ pub fn register_lighting_operators(
         )
         .summary("map desired fixture properties to a validated sACN fixture effect")
         .with_asset_parameter(AssetParameter::new("profile", "Gdtf"))
+        .requires_capability("dmx.sacn"),
+    )?;
+    registry.register(
+        OperatorDescriptor::new(
+            BOUND_FIXTURE_KIND,
+            LIGHTING_VERSION,
+            vec![
+                PortSchema::input("binding", signal_of::<String>()),
+                PortSchema::input("pan", signal_of::<f64>()),
+                PortSchema::input("tilt", signal_of::<f64>()),
+                PortSchema::input("intensity", signal_of::<f64>()),
+            ],
+            ExecutionClass::Effect,
+            Arc::new(|_params: &ParamMap| Ok(Box::new(BoundFixture) as Box<dyn ControlOperator>)),
+        )
+        .summary("map desired fixture properties to a logical venue binding")
         .requires_capability("dmx.sacn"),
     )
 }
@@ -107,6 +125,51 @@ impl ControlOperator for Fixture {
                 ("mode".to_owned(), Value::String(mode)),
                 ("universe".to_owned(), Value::F64(universe)),
                 ("address".to_owned(), Value::F64(address)),
+                ("pan".to_owned(), Value::F64(pan)),
+                ("tilt".to_owned(), Value::F64(tilt)),
+                ("intensity".to_owned(), Value::F64(intensity)),
+            ],
+        );
+        Ok(())
+    }
+}
+
+struct BoundFixture;
+
+impl ControlOperator for BoundFixture {
+    fn evaluate(
+        &mut self,
+        _ctx: &EvalContext,
+        inputs: &InputSnapshot<'_>,
+        _outputs: &mut OutputBatch<'_>,
+        effects: &mut EffectBatch<'_>,
+    ) -> Result<(), OperatorError> {
+        let names = ["binding", "pan", "tilt", "intensity"];
+        let mut changed = false;
+        for name in names {
+            changed |= inputs
+                .changed(name)
+                .map_err(|error| OperatorError::new(error.to_string()))?;
+        }
+        if !changed {
+            return Ok(());
+        }
+        let binding = inputs
+            .required::<String>("binding")
+            .map_err(|error| OperatorError::new(error.to_string()))?;
+        let pan = inputs
+            .required::<f64>("pan")
+            .map_err(|error| OperatorError::new(error.to_string()))?;
+        let tilt = inputs
+            .required::<f64>("tilt")
+            .map_err(|error| OperatorError::new(error.to_string()))?;
+        let intensity = inputs
+            .required::<f64>("intensity")
+            .map_err(|error| OperatorError::new(error.to_string()))?;
+        effects.emit(
+            BOUND_FIXTURE_EFFECT_LABEL,
+            vec![
+                ("binding".to_owned(), Value::String(binding)),
                 ("pan".to_owned(), Value::F64(pan)),
                 ("tilt".to_owned(), Value::F64(tilt)),
                 ("intensity".to_owned(), Value::F64(intensity)),

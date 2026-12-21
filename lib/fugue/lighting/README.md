@@ -7,7 +7,9 @@ This source package introduces the first calibrated fixture vocabulary:
 * `lighting::Patch`, `FixturePatch` and `PanTiltLimits` records for a rig;
 * `lighting::Fixture`, a source module whose `profile` parameter is an
   `Asset<Gdtf>`; universe, address and mode are elaboration parameters and
-  pan, tilt and intensity are ordinary signal inputs.
+  pan, tilt and intensity are ordinary signal inputs;
+* `lighting::BoundFixture`, a production-facing module that resolves a logical
+  role against a venue device instead of carrying a fixed address.
 
 `Fixture` lowers to the native `lighting.sacn_fixture` effect. The native
 operator emits a semantic `lighting.fixture` effect; the CLI resolves the GDTF

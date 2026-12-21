@@ -36,6 +36,7 @@ struct RunOptions {
     audio: Option<String>,
     audio_gain: f32,
     asset_root: Option<String>,
+    deployment: Option<fugue_venue::ResolvedDeployment>,
     json: bool,
 }
 
@@ -77,6 +78,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut audio = None;
     let mut audio_gain = 1.0f32;
     let mut asset_root = None;
+    let mut venue_path = None;
+    let mut deployment_path = None;
     let mut view_output = None;
     let mut package_specs = Vec::new();
     let mut package_roots = Vec::new();
@@ -164,6 +167,22 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 if !audio_gain.is_finite() || audio_gain < 0.0 {
                     return Err(format!("invalid --audio-gain `{raw}`"));
                 }
+            }
+            "--venue" => {
+                index += 1;
+                venue_path = Some(
+                    args.get(index)
+                        .ok_or_else(|| "`--venue` needs a source file".to_owned())?
+                        .clone(),
+                );
+            }
+            "--deployment" => {
+                index += 1;
+                deployment_path = Some(
+                    args.get(index)
+                        .ok_or_else(|| "`--deployment` needs a source file".to_owned())?
+                        .clone(),
+                );
             }
             "--asset-root" => {
                 index += 1;
@@ -400,6 +419,23 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             {
                 return Ok(ExitCode::from(1));
             }
+            let Some(graph) = output.graph.as_ref() else {
+                return Ok(ExitCode::from(1));
+            };
+            let deployment = match resolve_deployment(
+                graph,
+                &registry,
+                &package_options,
+                venue_path.as_deref(),
+                deployment_path.as_deref(),
+                &lighting_asset_root,
+            ) {
+                Ok(deployment) => deployment,
+                Err(error) => {
+                    eprintln!("fugue sim: {error}");
+                    return Ok(ExitCode::from(1));
+                }
+            };
             run_graph(
                 &output,
                 &registry,
@@ -413,6 +449,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     audio: None,
                     audio_gain,
                     asset_root,
+                    deployment,
                     json,
                 },
             )
@@ -427,6 +464,23 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             {
                 return Ok(ExitCode::from(1));
             }
+            let Some(graph) = output.graph.as_ref() else {
+                return Ok(ExitCode::from(1));
+            };
+            let deployment = match resolve_deployment(
+                graph,
+                &registry,
+                &package_options,
+                venue_path.as_deref(),
+                deployment_path.as_deref(),
+                &lighting_asset_root,
+            ) {
+                Ok(deployment) => deployment,
+                Err(error) => {
+                    eprintln!("fugue run: {error}");
+                    return Ok(ExitCode::from(1));
+                }
+            };
             run_graph(
                 &output,
                 &registry,
@@ -440,6 +494,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     audio,
                     audio_gain,
                     asset_root,
+                    deployment,
                     json,
                 },
             )
@@ -462,6 +517,82 @@ fn builtin_registry(name: Option<&str>) -> Registry {
         }
         Some(other) => panic!("validated registry `{other}` is not implemented"),
     }
+}
+
+fn compile_reference(
+    path: &str,
+    registry: &Registry,
+    package_options: &PackageOptions,
+) -> Result<CompileOutput, String> {
+    if path == "-" {
+        return Err("`--venue`/`--deployment` needs a file path, not stdin".to_owned());
+    }
+    let source = read_source(path)?;
+    let packages = packages::load(path, package_options)?;
+    Ok(compile_file_with_packages(
+        "fugue",
+        path.to_owned(),
+        &source,
+        registry,
+        &packages,
+    ))
+}
+
+fn reference_errors(output: &CompileOutput) -> String {
+    output
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == Severity::Error)
+        .map(|diagnostic| format!("error[{}]: {}", diagnostic.code, diagnostic.message))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn resolve_deployment(
+    production: &Graph,
+    registry: &Registry,
+    package_options: &PackageOptions,
+    venue_path: Option<&str>,
+    deployment_path: Option<&str>,
+    _asset_root: &Path,
+) -> Result<Option<fugue_venue::ResolvedDeployment>, String> {
+    let Some(venue_path) = venue_path else {
+        if deployment_path.is_some() {
+            return Err("`--deployment` requires `--venue`".to_owned());
+        }
+        return Ok(None);
+    };
+    let venue_output = compile_reference(venue_path, registry, package_options)?;
+    if venue_output.has_errors() {
+        return Err(reference_errors(&venue_output));
+    }
+    let venue_graph = venue_output
+        .graph
+        .as_ref()
+        .ok_or_else(|| format!("`{venue_path}` did not produce a graph"))?;
+    let venue = fugue_venue::extract_venue(venue_graph).map_err(|error| error.to_string())?;
+    let deployment = if let Some(path) = deployment_path {
+        let output = compile_reference(path, registry, package_options)?;
+        if output.has_errors() {
+            return Err(reference_errors(&output));
+        }
+        let graph = output
+            .graph
+            .as_ref()
+            .ok_or_else(|| format!("`{path}` did not produce a graph"))?;
+        Some(fugue_venue::extract_deployment(graph).map_err(|error| error.to_string())?)
+    } else {
+        None
+    };
+    fugue_venue::resolve_graph(production, &venue, deployment.as_ref())
+        .map(Some)
+        .map_err(|diagnostics| {
+            diagnostics
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
 }
 
 fn format_command(path: &str, source: &str, check: bool) -> Result<ExitCode, String> {
@@ -944,6 +1075,7 @@ fn run_graph(
         options.osc.as_deref(),
         graph_audio,
         run_asset_root,
+        options.deployment.clone(),
     )?;
     let mut sent_effects = 0usize;
 
@@ -1309,6 +1441,7 @@ struct EffectSinks {
     audio: Option<AudioEngine>,
     asset_root: PathBuf,
     profiles: BTreeMap<PathBuf, fugue_lighting::GdtfProfile>,
+    deployment: Option<fugue_venue::ResolvedDeployment>,
 }
 
 impl EffectSinks {
@@ -1317,6 +1450,7 @@ impl EffectSinks {
         osc: Option<&str>,
         audio: Option<AudioEngine>,
         asset_root: PathBuf,
+        deployment: Option<fugue_venue::ResolvedDeployment>,
     ) -> Result<Self, String> {
         let sacn = sacn
             .map(|target| {
@@ -1336,6 +1470,7 @@ impl EffectSinks {
             audio,
             asset_root,
             profiles: BTreeMap::new(),
+            deployment,
         })
     }
 
@@ -1362,24 +1497,47 @@ impl EffectSinks {
             let pan = effect_f64(effect, "pan")?;
             let tilt = effect_f64(effect, "tilt")?;
             let intensity = effect_f64(effect, "intensity")?;
-            let profile = self.fixture_profile(&profile_path)?;
-            let channels = fugue_lighting::encode::encode_fixture(
-                profile, &mode, address, pan, tilt, intensity,
-            )
-            .map_err(|error| {
-                format!(
-                    "fixture effect from `{}` cannot encode profile `{profile_path}`: {error}",
+            self.send_fixture(
+                &profile_path,
+                &mode,
+                universe,
+                address,
+                pan,
+                tilt,
+                intensity,
+                effect.operator.as_str(),
+            )?;
+        }
+        if effect.label == fugue_lighting::BOUND_FIXTURE_EFFECT_LABEL {
+            let binding = effect_string(effect, "binding")?;
+            let Some(deployment) = &self.deployment else {
+                return Err(format!(
+                    "bound fixture `{binding}` from `{}` requires `--venue`",
                     effect.operator
-                )
-            })?;
-            if let Some(sacn) = &self.sacn {
-                let wire = channels
-                    .iter()
-                    .map(|channel| (channel.channel, channel.value))
-                    .collect::<Vec<_>>();
-                sacn.send_channels(universe, &wire, 100)
-                    .map_err(|error| format!("sACN fixture send failed: {error}"))?;
-            }
+                ));
+            };
+            let Some(target) = deployment.bindings.get(&binding) else {
+                return Err(format!(
+                    "bound fixture `{binding}` has no resolved venue binding"
+                ));
+            };
+            let profile_path = target.device.profile.locator.clone();
+            let mode = target.device.mode.clone();
+            let universe = target.device.universe;
+            let address = target.device.address;
+            let pan = effect_f64(effect, "pan")?;
+            let tilt = effect_f64(effect, "tilt")?;
+            let intensity = effect_f64(effect, "intensity")?;
+            self.send_fixture(
+                &profile_path,
+                &mode,
+                universe,
+                address,
+                pan,
+                tilt,
+                intensity,
+                effect.operator.as_str(),
+            )?;
         }
         if let Some(sacn) = &self.sacn
             && effect.label == "sacn"
@@ -1399,6 +1557,38 @@ impl EffectSinks {
             let message = osc_message(effect);
             osc.send_message(&message)
                 .map_err(|error| format!("OSC send failed: {error}"))?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn send_fixture(
+        &mut self,
+        profile_path: &str,
+        mode: &str,
+        universe: u16,
+        address: u16,
+        pan: f64,
+        tilt: f64,
+        intensity: f64,
+        operator: &str,
+    ) -> Result<(), String> {
+        let profile = self.fixture_profile(profile_path)?;
+        let channels = fugue_lighting::encode::encode_fixture(
+            profile, mode, address, pan, tilt, intensity,
+        )
+        .map_err(|error| {
+            format!(
+                "fixture effect from `{operator}` cannot encode profile `{profile_path}`: {error}"
+            )
+        })?;
+        if let Some(sacn) = &self.sacn {
+            let wire = channels
+                .iter()
+                .map(|channel| (channel.channel, channel.value))
+                .collect::<Vec<_>>();
+            sacn.send_channels(universe, &wire, 100)
+                .map_err(|error| format!("sACN fixture send failed: {error}"))?;
         }
         Ok(())
     }

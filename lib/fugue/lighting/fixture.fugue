@@ -15,3 +15,18 @@ module Fixture(profile: Asset<Gdtf>, universe: F64, address: F64, mode: String) 
         intensity: intensity
     );
 }
+
+// Production-facing fixture bound to a logical venue role. The resolved
+// profile, mode, universe and address come from the selected venue.
+module BoundFixture(binding: String) {
+    input pan: Signal<F64>;
+    input tilt: Signal<F64>;
+    input intensity: Signal<F64>;
+
+    let output = lighting.sacn_fixture_binding(
+        binding: binding,
+        pan: pan,
+        tilt: tilt,
+        intensity: intensity
+    );
+}

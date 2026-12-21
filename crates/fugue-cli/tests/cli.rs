@@ -1044,6 +1044,44 @@ fn sim_can_drive_both_virtual_and_sacn_fixtures() {
 }
 
 #[test]
+fn bound_fixture_resolves_against_two_venue_documents() {
+    let production = example_path("lighting-bound.fugue");
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    for (venue, base_channel) in [("venue-a.fugue", 101u16), ("venue-b.fugue", 111u16)] {
+        let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+        receiver
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        let target = receiver.local_addr().unwrap().to_string();
+        let venue = example_path(venue);
+        let (code, stdout, stderr) = run(
+            &[
+                "run",
+                &production,
+                "--venue",
+                &venue,
+                "--asset-root",
+                assets.to_str().unwrap(),
+                "--package-root",
+                library.to_str().unwrap(),
+                "--virtual",
+                "--sacn",
+                &target,
+            ],
+            None,
+        );
+        assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+        assert!(stdout.contains("binding=\"front_spot\""), "{stdout}");
+        let mut bytes = [0u8; 1024];
+        let len = receiver.recv(&mut bytes).unwrap();
+        let packet = fugue_io::decode_sacn_packet(&bytes[..len]).unwrap();
+        assert_eq!(packet.universe, 1);
+        assert!(packet.channel(base_channel).unwrap() > 0);
+    }
+}
+
+#[test]
 fn run_sends_osc_effect_messages_to_a_loopback_sink() {
     let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
     receiver

@@ -38,7 +38,7 @@ fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PA
 fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]
 fugue run FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--virtual] \
              [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] \
-             [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] \
+             [--audio-gain GAIN] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] \
              [--package-root DIR] [--lockfile PATH] [--locked] [--json] [--registry demo]
 fugue sim FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--sacn HOST:PORT] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
 fugue viz FILE [--output PATH] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]
@@ -268,6 +268,10 @@ Behavior:
   instant;
 * all output ports are observed so a graph without explicit exports still
   shows useful values, including host inputs;
+* `--venue FILE` resolves `lighting::BoundFixture` roles against a configured
+  venue; `--deployment FILE` selects explicit role-to-resource bindings and
+  revision pins. Bound fixture effects require a resolved venue and use the
+  venue device's profile, mode, universe and address;
 * `--sacn HOST:PORT` sends effects with label `sacn` as E1.31 packets. Fixture
   effects with label `lighting.fixture` are resolved through the GDTF profile
   under `--asset-root` and sent as one multi-channel frame; their profile,
