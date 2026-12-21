@@ -350,6 +350,12 @@ The current virtual device is `sim.moving_head`: it consumes desired pan/tilt
 signals and exposes measured pan/tilt with a bounded slew rate. The graph and
 the Fugue `spatial` math remain ordinary source packages.
 
+`sim` is also the virtual-venue path: with `--venue` it resolves
+`lighting::BoundFixture` roles against the venue document and encodes the
+result in memory without opening an sACN socket or any other physical adapter.
+Passing `--sacn HOST:PORT` is the explicit opt-in that transmits the resulting
+frames.
+
 ### `viz`
 
 Opens the first validated `spatial::Scene` in a read-only Bevy viewport. In live

@@ -1114,6 +1114,32 @@ fn preflight_validates_venue_and_deployment_documents() {
 }
 
 #[test]
+fn sim_bound_fixture_uses_the_virtual_venue_without_physical_io() {
+    let production = example_path("lighting-bound.fugue");
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    for venue in ["venue-a.fugue", "venue-b.fugue"] {
+        let venue = example_path(venue);
+        let (code, stdout, stderr) = run(
+            &[
+                "sim",
+                &production,
+                "--venue",
+                &venue,
+                "--asset-root",
+                assets.to_str().unwrap(),
+                "--package-root",
+                library.to_str().unwrap(),
+            ],
+            None,
+        );
+        assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+        assert!(stdout.contains("lighting.bound_fixture"), "{stdout}");
+        assert!(stdout.contains("binding=\"front_spot\""), "{stdout}");
+    }
+}
+
+#[test]
 fn preflight_reports_observed_inventory_mismatches() {
     let production = example_path("lighting-bound.fugue");
     let venue = example_path("venue-a.fugue");

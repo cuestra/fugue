@@ -54,6 +54,7 @@ cargo run -q -p fugue-cli --bin fugue -- check examples/lighting-hybrid.fugue --
 cargo run -q -p fugue-cli --bin fugue -- sim examples/lighting-hybrid.fugue --package-root lib --asset-root examples/assets
 cargo run -q -p fugue-cli --bin fugue -- sim examples/lighting-hybrid.fugue --package-root lib --asset-root examples/assets --sacn 127.0.0.1:5568
 cargo run -q -p fugue-cli --bin fugue -- run examples/lighting-bound.fugue --venue examples/venue-a.fugue --asset-root examples/assets --virtual
+cargo run -q -p fugue-cli --bin fugue -- sim examples/lighting-bound.fugue --venue examples/venue-b.fugue --asset-root examples/assets
 cargo run -q -p fugue-cli --bin fugue -- preflight examples/lighting-bound.fugue --venue examples/venue-a.fugue --deployment examples/deployment-a.fugue --asset-root examples/assets --package-root lib
 cargo run -q -p fugue-cli --bin fugue -- viz examples/spatial-scene.fugue --output /tmp/fugue-stage.svg
 # sequence examples require `import time;`
