@@ -9,8 +9,10 @@ deployment bindings:
 
 Records contain stable IDs rather than the live observed inventory. Device
 profiles are typed `Asset<Gdtf>` values. A deployment pins production and venue
-versions and supplies explicit bindings; resolution and preflight live in the
-`fugue-venue` library and CLI.
+versions and supplies explicit bindings; resolution, observed-snapshot
+comparison, preflight, exclusive lease/fencing and release policies live in the
+`fugue-venue` library and CLI. Observed snapshots are separate `Observed`
+records and never modify configured inventory.
 
 Import the package and declare structures:
 
