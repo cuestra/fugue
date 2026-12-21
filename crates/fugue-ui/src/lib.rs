@@ -272,6 +272,7 @@ pub struct UiCommand {
 }
 
 impl UiCommand {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         panel_id: impl Into<String>,
         widget_id: impl Into<String>,
