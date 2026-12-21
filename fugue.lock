@@ -38,6 +38,12 @@ version = "0.1.0"
 
 [[package]]
 dependencies = []
+name = "ui"
+source = "lib/fugue/ui"
+version = "0.1.0"
+
+[[package]]
+dependencies = []
 name = "venue"
 source = "lib/fugue/venue"
 version = "0.1.0"

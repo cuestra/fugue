@@ -1,0 +1,30 @@
+// Generic UI panel descriptors. These values are elaboration-time structures;
+// the browser renderer and headless mount harness consume them read-only.
+
+record Widget {
+    id: String;
+    kind: String;
+    label: String;
+    text: String;
+    min: F64;
+    max: F64;
+    value: String;
+    command: String;
+    capability: String;
+}
+
+record Column {
+    id: String;
+    widgets: List<Widget>;
+}
+
+record Row {
+    id: String;
+    columns: List<Column>;
+}
+
+record Panel {
+    id: String;
+    title: String;
+    rows: List<Row>;
+}

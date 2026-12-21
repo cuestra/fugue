@@ -1,0 +1,8 @@
+[package]
+name = "ui"
+version = "0.1.0"
+language = "0.4"
+description = "Fugue panel, layout and widget descriptors"
+
+[exports]
+modules = ["panel"]

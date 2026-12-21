@@ -1,6 +1,6 @@
 # Milestone 10 — Browser UI, script anchors, rehearsal and agent tooling
 
-**Status:** planned; not implemented. **Target:** DESIGN.md §18.10, §22–§24 and
+**Status:** implemented through 10.1; remaining steps planned. **Target:** DESIGN.md §18.10, §22–§24 and
 §26 — a browser UI driven by typed structural descriptors, headless interaction
 tests, imported script anchors, rehearsal entry presets, agent-facing tooling
 and a reproducible benchmark harness.
@@ -334,7 +334,7 @@ Native UI/agent crates must not be dependencies of `fugue-runtime` or
 | Step | Deliverable | Exit test | Status |
 |---|---|---|---|
 | 10.0 | This plan and UI/script/rehearsal/agent decisions | reader can reproduce scope and gaps | done |
-| 10.1 | `lib/fugue/ui` panel/widget records and validator | source panel descriptors type-check with stable IDs and bindings | planned |
+| 10.1 | `lib/fugue/ui` panel/widget records and validator | source panel descriptors type-check with stable IDs and bindings | done |
 | 10.2 | `fugue-ui` headless mount harness and snapshot/command model | panel bindings update; unauthorized/stale commands fail headlessly | planned |
 | 10.3 | `fugue-ui-web` accessible DOM renderer and server bridge | MVP widgets render from snapshots; read-only panel has no write path | planned |
 | 10.4 | Authorized UI input path and command status | accepted/pending/confirmed values work; GO is never coalesced | planned |

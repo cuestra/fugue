@@ -1,0 +1,64 @@
+// A minimal read-only-capable FOH control panel.
+
+import ui;
+
+structure controls: ui::Panel = ui::Panel {
+    id: "foh-controls";
+    title: "FOH Controls";
+    rows: [
+        ui::Row {
+            id: "main";
+            columns: [
+                ui::Column {
+                    id: "level-control";
+                    widgets: [
+                        ui::Widget {
+                            id: "level-label";
+                            kind: "text";
+                            label: "";
+                            text: "Master level";
+                            min: 0.0;
+                            max: 0.0;
+                            value: "";
+                            command: "";
+                            capability: "";
+                        },
+                        ui::Widget {
+                            id: "level";
+                            kind: "slider";
+                            label: "Level";
+                            text: "";
+                            min: 0.0;
+                            max: 1.0;
+                            value: "level.out";
+                            command: "level";
+                            capability: "lighting.control";
+                        },
+                        ui::Widget {
+                            id: "go";
+                            kind: "button";
+                            label: "GO";
+                            text: "";
+                            min: 0.0;
+                            max: 0.0;
+                            value: "";
+                            command: "go";
+                            capability: "cue.go";
+                        },
+                        ui::Widget {
+                            id: "active";
+                            kind: "indicator";
+                            label: "Active";
+                            text: "";
+                            min: 0.0;
+                            max: 0.0;
+                            value: "active.out";
+                            command: "";
+                            capability: "";
+                        },
+                    ];
+                },
+            ];
+        },
+    ];
+};

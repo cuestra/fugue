@@ -100,6 +100,7 @@ lib/fugue/lighting/    source fixture profiles, patches and sACN adapter module
 lib/fugue/venue/       source venue inventory, production roles and deployment bindings
 lib/fugue/cue/         source cue-list records and GO/cancel player
 lib/fugue/timeline/    source timeline records and event-crossing player
+lib/fugue/ui/          source panel, layout and widget descriptors
 fugue.lock              resolved source-package versions and paths for the repository examples
 docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
