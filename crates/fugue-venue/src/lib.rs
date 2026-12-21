@@ -116,11 +116,182 @@ pub struct ResolvedBinding {
     pub device: Device,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReleasePolicy {
+    #[default]
+    Stop,
+    Hold,
+}
+
+impl ReleasePolicy {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "stop" => Some(Self::Stop),
+            "hold" => Some(Self::Hold),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedDeployment {
     pub production: Production,
     pub venue: Venue,
     pub bindings: BTreeMap<String, ResolvedBinding>,
+    pub release: ReleasePolicy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lease {
+    pub resource: String,
+    pub owner: String,
+    pub epoch: u64,
+    pub revision: u64,
+    pub expires_at_ns: i64,
+    pub release: ReleasePolicy,
+}
+
+/// Exclusive resource leases with monotonically increasing fencing epochs.
+#[derive(Clone, Debug, Default)]
+pub struct ResourceManager {
+    leases: BTreeMap<String, Lease>,
+    next_epoch: u64,
+}
+
+impl ResourceManager {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn acquire(
+        &mut self,
+        resource: &str,
+        owner: &str,
+        revision: u64,
+        now_ns: i64,
+        ttl_ns: i64,
+        release: ReleasePolicy,
+    ) -> Result<Lease, VenueDiagnostic> {
+        if owner.trim().is_empty() || ttl_ns <= 0 {
+            return Err(error(
+                "E_VENUE_LEASE",
+                "lease requires a non-empty owner and positive ttl",
+            ));
+        }
+        if let Some(current) = self.leases.get(resource)
+            && current.expires_at_ns > now_ns
+            && current.owner != owner
+        {
+            return Err(error(
+                "E_VENUE_LEASE_CONFLICT",
+                format!(
+                    "resource `{resource}` is owned by `{}` until {}ns",
+                    current.owner, current.expires_at_ns
+                ),
+            ));
+        }
+        self.next_epoch = self.next_epoch.saturating_add(1);
+        let lease = Lease {
+            resource: resource.to_owned(),
+            owner: owner.to_owned(),
+            epoch: self.next_epoch,
+            revision,
+            expires_at_ns: now_ns.saturating_add(ttl_ns),
+            release,
+        };
+        self.leases.insert(resource.to_owned(), lease.clone());
+        Ok(lease)
+    }
+
+    pub fn validate_write(
+        &self,
+        resource: &str,
+        owner: &str,
+        epoch: u64,
+        now_ns: i64,
+    ) -> Result<(), VenueDiagnostic> {
+        let Some(lease) = self.leases.get(resource) else {
+            return Err(error(
+                "E_VENUE_STALE_LEASE",
+                format!("resource `{resource}` has no active lease"),
+            ));
+        };
+        if lease.owner != owner || lease.epoch != epoch {
+            return Err(error(
+                "E_VENUE_STALE_LEASE",
+                format!(
+                    "resource `{resource}` rejected stale owner `{owner}` epoch {epoch}; current owner is `{}` epoch {}",
+                    lease.owner, lease.epoch
+                ),
+            ));
+        }
+        if lease.expires_at_ns <= now_ns {
+            return Err(error(
+                "E_VENUE_LEASE_EXPIRED",
+                format!(
+                    "resource `{resource}` lease expired at {}ns",
+                    lease.expires_at_ns
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn release(
+        &mut self,
+        resource: &str,
+        owner: &str,
+        epoch: u64,
+    ) -> Result<(), VenueDiagnostic> {
+        let Some(lease) = self.leases.get(resource) else {
+            return Err(error(
+                "E_VENUE_STALE_LEASE",
+                format!("resource `{resource}` has no lease"),
+            ));
+        };
+        if lease.owner != owner || lease.epoch != epoch {
+            return Err(error(
+                "E_VENUE_STALE_LEASE",
+                format!("resource `{resource}` lease is owned by another holder"),
+            ));
+        }
+        self.leases.remove(resource);
+        Ok(())
+    }
+
+    pub fn reserve_deployment(
+        &mut self,
+        deployment: &ResolvedDeployment,
+        owner: &str,
+        revision: u64,
+        now_ns: i64,
+        ttl_ns: i64,
+    ) -> Result<Vec<Lease>, Vec<VenueDiagnostic>> {
+        let mut leases = Vec::new();
+        for binding in deployment.bindings.values() {
+            match self.acquire(
+                &binding.device.id,
+                owner,
+                revision,
+                now_ns,
+                ttl_ns,
+                deployment.release,
+            ) {
+                Ok(lease) => leases.push(lease),
+                Err(diagnostic) => {
+                    for lease in leases {
+                        let _ = self.release(&lease.resource, &lease.owner, lease.epoch);
+                    }
+                    return Err(vec![diagnostic]);
+                }
+            }
+        }
+        Ok(leases)
+    }
+
+    pub fn lease(&self, resource: &str) -> Option<&Lease> {
+        self.leases.get(resource)
+    }
 }
 
 fn error(code: &'static str, message: impl Into<String>) -> VenueDiagnostic {
@@ -733,6 +904,19 @@ pub fn resolve(
         }
     }
 
+    let release = match deployment {
+        Some(deployment) => match ReleasePolicy::parse(&deployment.release) {
+            Some(policy) => policy,
+            None => {
+                diagnostics.push(error(
+                    "E_VENUE_RELEASE",
+                    format!("unknown deployment release policy `{}`", deployment.release),
+                ));
+                ReleasePolicy::Stop
+            }
+        },
+        None => ReleasePolicy::Stop,
+    };
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
@@ -740,6 +924,7 @@ pub fn resolve(
         production: production.clone(),
         venue: venue.clone(),
         bindings: resolved,
+        release,
     })
 }
 
@@ -851,4 +1036,69 @@ pub fn preflight(
         Err(error) => diagnostics.push(error),
     }
     diagnostics
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lease_manager() -> ResourceManager {
+        ResourceManager::new()
+    }
+
+    #[test]
+    fn exclusive_leases_reject_a_second_owner() {
+        let mut manager = lease_manager();
+        let first = manager
+            .acquire("stage.dmx-1", "owner-a", 7, 0, 1_000, ReleasePolicy::Stop)
+            .unwrap();
+        let conflict = manager
+            .acquire("stage.dmx-1", "owner-b", 7, 100, 1_000, ReleasePolicy::Stop)
+            .unwrap_err();
+        assert_eq!(conflict.code, "E_VENUE_LEASE_CONFLICT");
+        manager
+            .release("stage.dmx-1", "owner-a", first.epoch)
+            .unwrap();
+        assert!(
+            manager
+                .acquire("stage.dmx-1", "owner-b", 7, 200, 1_000, ReleasePolicy::Stop)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn expired_lease_rejects_stale_fencing_epoch() {
+        let mut manager = lease_manager();
+        let old = manager
+            .acquire("stage.dmx-1", "owner-a", 7, 0, 10, ReleasePolicy::Stop)
+            .unwrap();
+        assert_eq!(
+            manager
+                .validate_write("stage.dmx-1", "owner-a", old.epoch, 10)
+                .unwrap_err()
+                .code,
+            "E_VENUE_LEASE_EXPIRED"
+        );
+        let new = manager
+            .acquire("stage.dmx-1", "owner-b", 7, 20, 100, ReleasePolicy::Stop)
+            .unwrap();
+        assert!(new.epoch > old.epoch);
+        assert_eq!(
+            manager
+                .validate_write("stage.dmx-1", "owner-a", old.epoch, 30)
+                .unwrap_err()
+                .code,
+            "E_VENUE_STALE_LEASE"
+        );
+        manager
+            .validate_write("stage.dmx-1", "owner-b", new.epoch, 30)
+            .unwrap();
+    }
+
+    #[test]
+    fn release_policies_are_parsed() {
+        assert_eq!(ReleasePolicy::parse("stop"), Some(ReleasePolicy::Stop));
+        assert_eq!(ReleasePolicy::parse("hold"), Some(ReleasePolicy::Hold));
+        assert_eq!(ReleasePolicy::parse("unknown"), None);
+    }
 }
