@@ -12,6 +12,7 @@ use std::time::Instant;
 
 mod lsp;
 mod packages;
+mod ui_server;
 
 use fugue_compiler::{
     CompileDiagnostic, CompileOutput, ScheduledAction, SourceMap, compile_file_with_packages,
@@ -37,6 +38,8 @@ struct RunOptions {
     audio_gain: f32,
     asset_root: Option<String>,
     deployment: Option<fugue_venue::ResolvedDeployment>,
+    serve_ui: bool,
+    ui_bind: Option<String>,
     json: bool,
 }
 
@@ -84,6 +87,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut venue_path = None;
     let mut deployment_path = None;
     let mut observed_path = None;
+    let mut serve_ui = false;
+    let mut ui_bind = None;
     let mut view_output = None;
     let mut package_specs = Vec::new();
     let mut package_roots = Vec::new();
@@ -177,6 +182,15 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 venue_path = Some(
                     args.get(index)
                         .ok_or_else(|| "`--venue` needs a source file".to_owned())?
+                        .clone(),
+                );
+            }
+            "--serve-ui" => serve_ui = true,
+            "--ui-bind" => {
+                index += 1;
+                ui_bind = Some(
+                    args.get(index)
+                        .ok_or_else(|| "`--ui-bind` needs HOST:PORT".to_owned())?
                         .clone(),
                 );
             }
@@ -596,6 +610,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     audio_gain,
                     asset_root,
                     deployment,
+                    serve_ui: false,
+                    ui_bind: None,
                     json,
                 },
             )
@@ -641,6 +657,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     audio_gain,
                     asset_root,
                     deployment,
+                    serve_ui,
+                    ui_bind,
                     json,
                 },
             )
@@ -1320,6 +1338,40 @@ fn run_graph(
         render_runtime_diagnostics(&exec);
         return Ok(ExitCode::from(1));
     }
+    let ui_runtime = if options.serve_ui {
+        let Some(panel) = fugue_ui::extract_panel(graph).ok() else {
+            eprintln!("fugue run: source has no ui::Panel structure for --serve-ui");
+            return Ok(ExitCode::from(1));
+        };
+        let diagnostics = fugue_ui::validate_panel(&panel);
+        if !diagnostics.is_empty() {
+            for diagnostic in diagnostics {
+                eprintln!("{diagnostic}");
+            }
+            return Ok(ExitCode::from(1));
+        }
+        let revision = revision(output).unwrap_or(0);
+        match ui_server::start(
+            panel,
+            revision,
+            options.capabilities.clone(),
+            options.ui_bind.as_deref().unwrap_or("127.0.0.1:8787"),
+        ) {
+            Ok((runtime, addr, token)) => {
+                println!("ui: http://{addr}/?token={token}");
+                Some(runtime)
+            }
+            Err(error) => {
+                eprintln!("fugue run: {error}");
+                return Ok(ExitCode::from(1));
+            }
+        }
+    } else {
+        None
+    };
+    if let Some(runtime) = &ui_runtime {
+        ui_server::refresh(&exec, runtime);
+    }
     if let Err(error) = send_new_effects(&exec, &mut sinks, &mut sent_effects) {
         eprintln!("fugue run: effect sink: {error}");
         render_runtime_diagnostics(&exec);
@@ -1388,6 +1440,13 @@ fn run_graph(
             render_runtime_diagnostics(&exec);
             return Ok(ExitCode::from(1));
         }
+        if let Some(runtime) = &ui_runtime {
+            if let Err(error) = ui_server::drain(&mut exec, graph, runtime) {
+                eprintln!("fugue run: {error}");
+                return Ok(ExitCode::from(1));
+            }
+            ui_server::refresh(&exec, runtime);
+        }
         if let Err(error) = send_new_effects(&exec, &mut sinks, &mut sent_effects) {
             eprintln!("fugue run: effect sink: {error}");
             render_runtime_diagnostics(&exec);
@@ -1395,10 +1454,12 @@ fn run_graph(
         }
     } else if let Err(error) = run_realtime(
         &mut exec,
+        graph,
         end_ns,
         &output.schedules,
         &mut sinks,
         &mut sent_effects,
+        ui_runtime.as_ref(),
     ) {
         eprintln!("fugue run: real-time execution: {error}");
         render_runtime_diagnostics(&exec);
@@ -1592,12 +1653,15 @@ fn start_audio(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_realtime(
     exec: &mut Executor,
+    graph: &Graph,
     end_ns: i64,
     schedules: &[ScheduledAction],
     sinks: &mut EffectSinks,
     sent_effects: &mut usize,
+    ui: Option<&ui_server::UiRuntime>,
 ) -> Result<(), String> {
     let logical_start = exec.current_instant();
     // Apply any sequence action that is due at the current instant before the
@@ -1608,6 +1672,10 @@ fn run_realtime(
 
     let wall_start = Instant::now();
     loop {
+        if let Some(ui) = ui {
+            ui_server::drain(exec, graph, ui)?;
+            ui_server::refresh(exec, ui);
+        }
         let now = exec.current_instant();
         if now >= end_ns {
             break;
@@ -1629,11 +1697,25 @@ fn run_realtime(
         }
         let elapsed_ns = target.saturating_sub(logical_start).max(0) as u64;
         let deadline = wall_start + std::time::Duration::from_nanos(elapsed_ns);
-        if let Some(delay) = deadline.checked_duration_since(Instant::now()) {
+        if ui.is_some() {
+            while let Some(delay) = deadline.checked_duration_since(Instant::now()) {
+                if delay.is_zero() {
+                    break;
+                }
+                std::thread::sleep(delay.min(std::time::Duration::from_millis(20)));
+                if let Some(ui) = ui {
+                    ui_server::drain(exec, graph, ui)?;
+                    ui_server::refresh(exec, ui);
+                }
+            }
+        } else if let Some(delay) = deadline.checked_duration_since(Instant::now()) {
             std::thread::sleep(delay);
         }
         exec.advance_to(target).map_err(|error| error.to_string())?;
         send_new_effects(exec, sinks, sent_effects)?;
+        if let Some(ui) = ui {
+            ui_server::refresh(exec, ui);
+        }
     }
     Ok(())
 }
@@ -2192,6 +2274,7 @@ fn print_help() {
 --capability grants a host input capability declared by the source.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.
 preflight validates production roles, venue inventory, patches, routes and deployment bindings without opening devices.
 --venue/--deployment resolve logical bindings for run and sim.
+--serve-ui serves a read-only-plus-authorized-command HTML panel from a ui::Panel structure.
 sim runs a graph with virtual devices and virtual time.
 viz opens a read-only Bevy scene or exports SVG/HTML with --output.
 ui preview renders a read-only accessible HTML panel from a ui::Panel structure.

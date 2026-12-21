@@ -399,7 +399,9 @@ diagnostics, simulation and test harness.
 * Sandboxed native plugins/WASM isolation and decentralized progress work.
 * Video, spatial media, projection mapping and photometric/acoustic fidelity.
 * Live-control MCP tools and production credential stores.
-* Live WebSocket UI/command server and full browser interaction test suite;
-  the first UI slice is headless plus static accessible HTML preview.
+* Full browser interaction test suite and WebSocket delta transport; the
+  current `run --serve-ui` bridge serves the accessible panel, snapshots and
+  authorized commands over authenticated HTTP and is exercised by a headless
+  CLI integration test.
 * Script/score CLI commands and live-rehearsal orchestration beyond the library
   helpers; imported script formats beyond Fountain.

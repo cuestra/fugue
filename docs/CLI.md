@@ -39,7 +39,7 @@ fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PA
 fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]
 fugue run FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--virtual] \
              [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] \
-             [--audio-gain GAIN] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] \
+             [--audio-gain GAIN] [--venue FILE] [--deployment FILE] [--serve-ui] [--ui-bind HOST:PORT] [--asset-root DIR] [--package NAME=FILE|DIR] \
              [--package-root DIR] [--lockfile PATH] [--locked] [--json] [--registry demo]
 fugue sim FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--sacn HOST:PORT] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
 fugue viz FILE [--output PATH] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]
@@ -288,6 +288,12 @@ Behavior:
   instant;
 * all output ports are observed so a graph without explicit exports still
   shows useful values, including host inputs;
+* `--serve-ui` serves a live HTML panel from the graph's `ui::Panel` structure
+  over HTTP at `--ui-bind HOST:PORT` (default `127.0.0.1:8787`); the printed URL
+  contains a session token. `GET /api/snapshot` returns bound committed values
+  and `POST /api/command` accepts authorized UI commands. The server never
+  grants capabilities by itself; the process must be started with the matching
+  `--capability` grant. It runs for the requested `--advance`/schedule duration;
 * `--venue FILE` resolves `lighting::BoundFixture` roles against a configured
   venue; `--deployment FILE` selects explicit role-to-resource bindings and
   revision pins. Bound fixture effects require a resolved venue and use the

@@ -48,6 +48,61 @@ pub fn render_html(panel: &Panel) -> String {
     html
 }
 
+pub fn render_live_html(panel: &Panel, token: &str) -> String {
+    let static_html = render_html(panel);
+    let token = serde_json::to_string(token).unwrap_or_else(|_| "\"\"".to_owned());
+    let script = format!(
+        r#"<script>
+const token = {token};
+async function refresh() {{
+  const response = await fetch('/api/snapshot?token=' + encodeURIComponent(token));
+  if (!response.ok) return;
+  const snapshot = await response.json();
+  for (const [binding, value] of Object.entries(snapshot.values || {{}})) {{
+    for (const element of document.querySelectorAll('[data-fugue-binding="' + CSS.escape(binding) + '"]')) {{
+      if ('value' in element) element.value = value;
+      else element.textContent = String(value);
+    }}
+  }}
+}}
+function payloadFor(element) {{
+  if (element.type === 'range') return Number(element.value);
+  if (element.type === 'checkbox') return element.checked;
+  return null;
+}}
+document.addEventListener('input', async (event) => {{
+  const element = event.target;
+  if (!element.matches('[data-fugue-command]')) return;
+  await fetch('/api/command?token=' + encodeURIComponent(token), {{
+    method: 'POST', headers: {{'content-type':'application/json'}},
+    body: JSON.stringify({{
+      widget_id: element.closest('[data-fugue-widget]').dataset.fugueWidget,
+      command_id: crypto.randomUUID(),
+      capability: element.dataset.fugueCapability,
+      payload: payloadFor(element)
+    }})
+  }});
+}});
+document.addEventListener('click', async (event) => {{
+  const element = event.target;
+  if (!element.matches('[data-fugue-command]')) return;
+  await fetch('/api/command?token=' + encodeURIComponent(token), {{
+    method: 'POST', headers: {{'content-type':'application/json'}},
+    body: JSON.stringify({{
+      widget_id: element.closest('[data-fugue-widget]').dataset.fugueWidget,
+      command_id: crypto.randomUUID(),
+      capability: element.dataset.fugueCapability,
+      payload: payloadFor(element)
+    }})
+  }});
+}});
+setInterval(refresh, 250);
+refresh();
+</script>"#
+    );
+    static_html.replacen("</body>", &format!("{script}</body>"), 1)
+}
+
 fn render_row(html: &mut String, row: &Row) {
     html.push_str("<section class=\"row\" data-fugue-row=\"");
     html.push_str(&escape(&row.id));

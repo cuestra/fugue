@@ -1,0 +1,48 @@
+// A runnable UI panel with an authorized level input.
+// Serve with:
+//   fugue run examples/ui-control.fugue --serve-ui --capability lighting.control \
+//     --advance 10s --ui-bind 127.0.0.1:8787
+
+import ui;
+
+signal level: Signal<F64> = 0.5 capability "lighting.control";
+let clamped = demo.clamp(level);
+
+structure controls: ui::Panel = ui::Panel {
+    id: "foh-controls";
+    title: "FOH Controls";
+    rows: [
+        ui::Row {
+            id: "main";
+            columns: [
+                ui::Column {
+                    id: "level-control";
+                    widgets: [
+                        ui::Widget {
+                            id: "level";
+                            kind: "slider";
+                            label: "Level";
+                            text: "";
+                            min: 0.0;
+                            max: 1.0;
+                            value: "level.out";
+                            command: "level";
+                            capability: "lighting.control";
+                        },
+                        ui::Widget {
+                            id: "clamped";
+                            kind: "indicator";
+                            label: "Clamped";
+                            text: "";
+                            min: 0.0;
+                            max: 0.0;
+                            value: "clamped.out";
+                            command: "";
+                            capability: "";
+                        },
+                    ];
+                },
+            ];
+        },
+    ];
+};

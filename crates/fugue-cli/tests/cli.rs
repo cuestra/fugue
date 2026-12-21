@@ -1,9 +1,10 @@
 //! CLI smoke tests using the built-in demo registry.
 
-use std::net::UdpSocket;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -1470,4 +1471,91 @@ fn inspect_json_projects_venue_structure() {
             .unwrap()["value"]["devices"][0]["profile"]["locator"],
         "fixtures/spot.gdtf"
     );
+}
+
+fn http_exchange(addr: &str, request: &str) -> String {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.to_owned())
+        .unwrap_or(response)
+}
+
+#[test]
+fn run_serve_ui_serves_snapshots_and_authorized_commands() {
+    let path = example_path("ui-control.fugue");
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fugue"))
+        .args([
+            "run",
+            &path,
+            "--serve-ui",
+            "--capability",
+            "lighting.control",
+            "--advance",
+            "1s",
+            "--ui-bind",
+            "127.0.0.1:0",
+            "--package-root",
+            library.to_str().unwrap(),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let url = line.trim().strip_prefix("ui: ").expect("server URL line");
+    let addr = url
+        .trim_start_matches("http://")
+        .split("/?")
+        .next()
+        .unwrap()
+        .to_owned();
+    let token = url.split("token=").nth(1).unwrap();
+    let page = http_exchange(
+        &addr,
+        &format!("GET /?token={token} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(page.contains("data-fugue-panel=\"foh-controls\""), "{page}");
+
+    let snapshot = http_exchange(
+        &addr,
+        &format!(
+            "GET /api/snapshot?token={token} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    let snapshot: Value = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(snapshot["values"]["level.out"], 0.5);
+
+    let body =
+        r#"{"widget_id":"level","command_id":"c1","capability":"lighting.control","payload":0.8}"#;
+    let command = http_exchange(
+        &addr,
+        &format!(
+            "POST /api/command?token={token} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    let command: Value = serde_json::from_str(&command).unwrap();
+    assert_eq!(command["status"], "accepted");
+    std::thread::sleep(Duration::from_millis(80));
+    let snapshot = http_exchange(
+        &addr,
+        &format!(
+            "GET /api/snapshot?token={token} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    let snapshot: Value = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(snapshot["values"]["level.out"], 0.8);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "UI server child failed");
 }

@@ -30,6 +30,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `timeline.fugue` | A `timeline::Player` crossing two scheduled timeline events. |
 | `script-score.fugue` | A normalized script element and stable score anchor. |
 | `rehearsal.fugue` | An authored virtual rehearsal entry preset. |
+| `ui-control.fugue` | A runnable slider/indicator panel for `fugue run --serve-ui` and authorized UI commands. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
 | `stdlib.fugue` | Uses `std::{Constant, Identity}` from the `lib/fugue/std` source package through a `use` directive. |

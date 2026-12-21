@@ -334,6 +334,19 @@ impl HeadlessUi {
         self.values.get(binding)
     }
 
+    pub fn values(&self) -> &BTreeMap<String, Value> {
+        &self.values
+    }
+
+    pub fn widget(&self, widget_id: &str) -> Option<&Widget> {
+        self.panel
+            .rows
+            .iter()
+            .flat_map(|row| &row.columns)
+            .flat_map(|column| &column.widgets)
+            .find(|widget| widget.id == widget_id)
+    }
+
     pub fn widget_value(&self, widget_id: &str) -> Option<&Value> {
         let widget = self
             .panel

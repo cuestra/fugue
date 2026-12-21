@@ -2776,6 +2776,7 @@ name = "fugue-ui-web"
 version = "0.1.0"
 dependencies = [
  "fugue-ui",
+ "serde_json",
 ]
 
 [[package]]
