@@ -1,0 +1,13 @@
+[package]
+name = "fugue-mcp"
+description = "Read-only MCP adapter for Fugue tooling."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+fugue-ir = { workspace = true }
+fugue-sdk = { workspace = true }
+fugue-tooling = { path = "../fugue-tooling" }
+serde_json = "1"

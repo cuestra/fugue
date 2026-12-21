@@ -1,6 +1,6 @@
 # Milestone 10 — Browser UI, script anchors, rehearsal and agent tooling
 
-**Status:** implemented through 10.7; remaining steps planned. **Target:** DESIGN.md §18.10, §22–§24 and
+**Status:** implemented through 10.8; remaining steps planned. **Target:** DESIGN.md §18.10, §22–§24 and
 §26 — a browser UI driven by typed structural descriptors, headless interaction
 tests, imported script anchors, rehearsal entry presets, agent-facing tooling
 and a reproducible benchmark harness.
@@ -341,7 +341,7 @@ Native UI/agent crates must not be dependencies of `fugue-runtime` or
 | 10.5 | `lib/fugue/script` records and Fountain importer | source spans, stable IDs, speaker/text hierarchy and separate annotations | done |
 | 10.6 | Script revision reconciliation and score anchor checks | unchanged IDs survive; ambiguous/orphan anchors require review | done |
 | 10.7 | Rehearsal preset capture, virtual restore and live reconciliation | entry state restores virtually; physical effects are never replayed | done |
-| 10.8 | `fugue-tooling` API and read-only MCP server | tools inspect/check/simulate/test; no live device command by default | planned |
+| 10.8 | `fugue-tooling` API and read-only MCP server | tools inspect/check/simulate/test; no live device command by default | done |
 | 10.9 | `fugue-bench` corpus and metrics runner | version-pinned task runs twice with recorded metrics and hidden tests | planned |
 | 10.10 | Examples, docs, CI workflow and closeout | one command reproduces the UI/script/rehearsal demo; deferrals recorded | planned |
 

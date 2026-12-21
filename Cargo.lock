@@ -2676,6 +2676,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fugue-mcp"
+version = "0.1.0"
+dependencies = [
+ "fugue-ir",
+ "fugue-sdk",
+ "fugue-tooling",
+ "serde_json",
+]
+
+[[package]]
 name = "fugue-media"
 version = "0.1.0"
 dependencies = [
@@ -2736,6 +2746,15 @@ version = "0.1.0"
 dependencies = [
  "fugue-ir",
  "fugue-sdk",
+]
+
+[[package]]
+name = "fugue-tooling"
+version = "0.1.0"
+dependencies = [
+ "fugue-ir",
+ "fugue-sdk",
+ "serde_json",
 ]
 
 [[package]]
