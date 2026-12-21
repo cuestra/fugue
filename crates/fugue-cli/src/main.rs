@@ -80,6 +80,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut asset_root = None;
     let mut venue_path = None;
     let mut deployment_path = None;
+    let mut observed_path = None;
     let mut view_output = None;
     let mut package_specs = Vec::new();
     let mut package_roots = Vec::new();
@@ -181,6 +182,14 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 deployment_path = Some(
                     args.get(index)
                         .ok_or_else(|| "`--deployment` needs a source file".to_owned())?
+                        .clone(),
+                );
+            }
+            "--observed" => {
+                index += 1;
+                observed_path = Some(
+                    args.get(index)
+                        .ok_or_else(|| "`--observed` needs a source file".to_owned())?
                         .clone(),
                 );
             }
@@ -379,6 +388,22 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 None
             };
             if let Some(venue) = venue {
+                if let Some(path) = observed_path.as_deref() {
+                    let output = compile_reference(path, &registry, &package_options)?;
+                    if output.has_errors() {
+                        render_diagnostics(&output);
+                        return Ok(ExitCode::from(1));
+                    }
+                    let Some(observed_graph) = output.graph.as_ref() else {
+                        return Ok(ExitCode::from(1));
+                    };
+                    match fugue_venue::extract_observed(observed_graph) {
+                        Ok(observed) => {
+                            diagnostics.extend(fugue_venue::compare_observed(&venue, &observed));
+                        }
+                        Err(error) => diagnostics.push(error),
+                    }
+                }
                 diagnostics.extend(fugue_venue::preflight(
                     graph,
                     &venue,

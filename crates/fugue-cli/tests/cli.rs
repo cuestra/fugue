@@ -1114,6 +1114,46 @@ fn preflight_validates_venue_and_deployment_documents() {
 }
 
 #[test]
+fn preflight_reports_observed_inventory_mismatches() {
+    let production = example_path("lighting-bound.fugue");
+    let venue = example_path("venue-a.fugue");
+    let observed = example_path("observed-a.fugue");
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let source = std::fs::read_to_string(&observed)
+        .unwrap()
+        .replace("stage.dmx-1", "stage.dmx-9")
+        .replace(
+            "    devices: [\n",
+            "    devices: [\n        venue::ObservedDevice { id: \"unexpected\"; kind: \"fixture\"; endpoint: \"stage.dmx-99\"; capabilities: []; },\n",
+        );
+    let scratch = std::env::temp_dir().join(format!("fugue-cli-observed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let file = scratch.join("observed.fugue");
+    std::fs::write(&file, source).unwrap();
+    let (code, stdout, stderr) = run(
+        &[
+            "preflight",
+            &production,
+            "--venue",
+            &venue,
+            "--observed",
+            file.to_str().unwrap(),
+            "--asset-root",
+            assets.to_str().unwrap(),
+            "--package-root",
+            library.to_str().unwrap(),
+        ],
+        None,
+    );
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("E_VENUE_OBSERVED_MISMATCH"), "{stdout}");
+    assert!(stdout.contains("E_VENUE_OBSERVED_UNEXPECTED"), "{stdout}");
+}
+
+#[test]
 fn preflight_reports_capability_and_route_errors() {
     let production = example_path("lighting-bound.fugue");
     let venue = example_path("venue-a.fugue");

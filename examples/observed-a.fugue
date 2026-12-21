@@ -1,0 +1,15 @@
+// A matching observed snapshot for the house-a configured venue.
+
+import venue;
+
+structure observed_a: venue::Observed = venue::Observed {
+    venue: "house-a";
+    devices: [
+        venue::ObservedDevice {
+            id: "front_spot";
+            kind: "fixture";
+            endpoint: "stage.dmx-1";
+            capabilities: ["dmx.sacn", "lighting.pan-tilt"];
+        },
+    ];
+};

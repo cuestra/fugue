@@ -50,6 +50,20 @@ pub struct Device {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct ObservedDevice {
+    pub id: String,
+    pub kind: String,
+    pub endpoint: String,
+    pub capabilities: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Observed {
+    pub venue: String,
+    pub devices: Vec<ObservedDevice>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Route {
     pub from: String,
     pub to: String,
@@ -326,6 +340,92 @@ pub fn extract_venue(graph: &Graph) -> Result<Venue, VenueDiagnostic> {
         devices,
         routes,
     })
+}
+
+pub fn extract_observed(graph: &Graph) -> Result<Observed, VenueDiagnostic> {
+    let structure = find_structure(
+        graph,
+        &["venue::Observed", "venue.Observed", "venue.observed@1"],
+        "venue::Observed",
+    )?;
+    let fields = record(&structure.value, "observed inventory")?;
+    let mut devices = Vec::new();
+    for value in list(fields, "devices", "observed inventory")? {
+        let device = record(value, "observed device")?;
+        let id = string(device, "id", "observed device")?;
+        let what = format!("observed device `{id}`");
+        devices.push(ObservedDevice {
+            id,
+            kind: string(device, "kind", &what)?,
+            endpoint: string(device, "endpoint", &what)?,
+            capabilities: strings(device, "capabilities", &what)?,
+        });
+    }
+    Ok(Observed {
+        venue: string(fields, "venue", "observed inventory")?,
+        devices,
+    })
+}
+
+pub fn compare_observed(venue: &Venue, observed: &Observed) -> Vec<VenueDiagnostic> {
+    let mut diagnostics = Vec::new();
+    if observed.venue != venue.id {
+        diagnostics.push(error(
+            "E_VENUE_OBSERVED_VENUE",
+            format!(
+                "observed snapshot is for venue `{}`, not configured venue `{}`",
+                observed.venue, venue.id
+            ),
+        ));
+    }
+    let configured = venue
+        .devices
+        .iter()
+        .map(|device| (device.id.as_str(), device))
+        .collect::<BTreeMap<_, _>>();
+    let seen = observed
+        .devices
+        .iter()
+        .map(|device| (device.id.as_str(), device))
+        .collect::<BTreeMap<_, _>>();
+    for device in &venue.devices {
+        let Some(found) = seen.get(device.id.as_str()) else {
+            diagnostics.push(error(
+                "E_VENUE_OBSERVED_MISSING",
+                format!("configured device `{}` was not observed", device.id),
+            ));
+            continue;
+        };
+        if found.kind != device.kind || found.endpoint != device.endpoint {
+            diagnostics.push(error(
+                "E_VENUE_OBSERVED_MISMATCH",
+                format!(
+                    "observed device `{}` is `{}` at `{}`, configured as `{}` at `{}`",
+                    device.id, found.kind, found.endpoint, device.kind, device.endpoint
+                ),
+            ));
+        }
+        let configured_caps = device.capabilities.iter().cloned().collect::<BTreeSet<_>>();
+        let observed_caps = found.capabilities.iter().cloned().collect::<BTreeSet<_>>();
+        if configured_caps != observed_caps {
+            diagnostics.push(error(
+                "E_VENUE_OBSERVED_MISMATCH",
+                format!(
+                    "observed device `{}` capabilities differ from configured inventory",
+                    device.id
+                ),
+            ));
+        }
+    }
+    for device in &observed.devices {
+        if !configured.contains_key(device.id.as_str()) {
+            diagnostics.push(error(
+                "E_VENUE_OBSERVED_UNEXPECTED",
+                format!("unexpected observed device `{}`", device.id),
+            ));
+        }
+    }
+    diagnostics
 }
 
 pub fn extract_production(graph: &Graph) -> Result<Production, VenueDiagnostic> {

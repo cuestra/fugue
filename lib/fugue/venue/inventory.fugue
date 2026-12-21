@@ -38,3 +38,18 @@ record Venue {
     devices: List<Device>;
     routes: List<Route>;
 }
+
+// Observed discovery snapshots are separate from the configured venue. They
+// never rewrite inventory and never authorize control by themselves.
+
+record ObservedDevice {
+    id: String;
+    kind: String;
+    endpoint: String;
+    capabilities: List<String>;
+}
+
+record Observed {
+    venue: String;
+    devices: List<ObservedDevice>;
+}

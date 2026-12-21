@@ -1,6 +1,6 @@
 # Milestone 9 — Venue inventory, typed bindings, ownership and preflight
 
-**Status:** implemented through 9.3; remaining steps planned. **Target:** DESIGN.md §18.9 and §25 —
+**Status:** implemented through 9.4; remaining steps planned. **Target:** DESIGN.md §18.9 and §25 —
 one production bound to independently versioned venue configurations, with
 validated capabilities, resource ownership, a virtual venue, preflight and
 read-only projections. Add cue-list and timeline libraries without turning
@@ -355,7 +355,7 @@ graphs and native registries.
 | 9.1 | `lib/fugue/venue` inventory and production records | source venue/production records type-check and validate | done |
 | 9.2 | Logical binding references and deployment resolution | same production resolves against two venue documents | done |
 | 9.3 | `fugue preflight` structural validation and `--json` | duplicate patch, incompatible capability, route and limit failures are reported separately | done |
-| 9.4 | Observed inventory snapshot and mismatch diagnostics | observed mismatch is reported without modifying the venue | planned |
+| 9.4 | Observed inventory snapshot and mismatch diagnostics | observed mismatch is reported without modifying the venue | done |
 | 9.5 | Resource leases, fencing and release policy | conflicting owner is rejected; stale fence is rejected | planned |
 | 9.6 | Virtual venue and two-venue acceptance scenario | simulation uses the same documents and opens no physical I/O | planned |
 | 9.7 | `lib/fugue/cue` and `lib/fugue/timeline` | GO, auto-follow, cancellation, seek, loop and event crossing replay deterministically | planned |

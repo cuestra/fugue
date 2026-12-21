@@ -25,6 +25,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `lighting-bound.fugue` | A production fixture bound by logical role, resolved against a venue document. |
 | `venue-a.fugue`, `venue-b.fugue` | Two configured venue inventories with different fixture addresses for the same production. |
 | `deployment-a.fugue` | Explicit revision-pinned role bindings for the `house-a` venue. |
+| `observed-a.fugue` | A matching observed inventory snapshot used by preflight mismatch checks. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
 | `stdlib.fugue` | Uses `std::{Constant, Identity}` from the `lib/fugue/std` source package through a `use` directive. |

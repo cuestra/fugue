@@ -30,7 +30,7 @@ diagnostic is rendered.
 
 ```text
 fugue check FILE [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]
-fugue preflight FILE --venue FILE [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
+fugue preflight FILE --venue FILE [--deployment FILE] [--observed FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
 fugue fmt FILE [--check]
 fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]
 fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
@@ -132,9 +132,11 @@ fugue preflight examples/lighting-bound.fugue --venue examples/venue-a.fugue \
 
 The check covers unique IDs, production roles and bindings, venue routes and
 node references, capability compatibility, deployment revision pins, GDTF
-profiles/modes, DMX footprints, duplicate patch ranges and pan/tilt limits. The
-structural result is emitted as text diagnostics or JSON; `ok` is true only
-when there are no errors.
+profiles/modes, DMX footprints, duplicate patch ranges and pan/tilt limits.
+`--observed FILE` additionally compares a separate observed snapshot and
+reports missing, unexpected or mismatched devices without modifying the venue.
+The structural result is emitted as text diagnostics or JSON; `ok` is true
+only when there are no errors.
 
 ### `fmt`
 
