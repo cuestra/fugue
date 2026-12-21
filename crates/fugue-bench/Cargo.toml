@@ -1,0 +1,10 @@
+[package]
+name = "fugue-bench"
+description = "Version-pinned FugueBench corpus and deterministic metrics for Fugue agents."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+toml = "0.8"

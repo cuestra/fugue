@@ -105,6 +105,7 @@ lib/fugue/script/      source script, anchor, annotation and score records
 lib/fugue/rehearsal/   source rehearsal entry presets and reconciliation records
 crates/fugue-tooling/  shared read-only tool descriptors and projections
 crates/fugue-mcp/      read-only MCP adapter over the tooling surface
+crates/fugue-bench/    version-pinned FugueBench corpus and metrics
 fugue.lock              resolved source-package versions and paths for the repository examples
 docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
