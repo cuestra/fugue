@@ -271,6 +271,32 @@ pub struct UiCommand {
     pub expires_at_ns: i64,
 }
 
+impl UiCommand {
+    pub fn new(
+        panel_id: impl Into<String>,
+        widget_id: impl Into<String>,
+        command_id: impl Into<String>,
+        revision: u64,
+        capability: impl Into<String>,
+        payload: Value,
+        issued_at_ns: i64,
+        expires_at_ns: i64,
+    ) -> Self {
+        Self {
+            session_id: String::new(),
+            instance_id: String::new(),
+            panel_id: panel_id.into(),
+            widget_id: widget_id.into(),
+            command_id: command_id.into(),
+            revision,
+            capability: capability.into(),
+            payload,
+            issued_at_ns,
+            expires_at_ns,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommandOutcome {
     pub command_id: String,
@@ -392,6 +418,13 @@ impl HeadlessUi {
         };
         self.outcomes.push(outcome.clone());
         outcome
+    }
+
+    pub fn command_status(&self, command_id: &str) -> Option<&CommandStatus> {
+        self.outcomes
+            .iter()
+            .find(|outcome| outcome.command_id == command_id)
+            .map(|outcome| &outcome.status)
     }
 
     pub fn mark_executed(&mut self, command_id: &str) -> bool {
@@ -524,5 +557,27 @@ mod tests {
         assert_eq!(ui.outcomes().len(), 2);
         assert_eq!(ui.outcomes()[0].command_id, "go-1");
         assert_eq!(ui.outcomes()[1].command_id, "go-2");
+    }
+
+    #[test]
+    fn command_status_tracks_pending_to_confirmed_lifecycle() {
+        let mut ui = HeadlessUi::mount(panel(), 3);
+        let command = UiCommand::new("foh", "go", "go-status", 3, "cue.go", Value::Unit, 100, 200);
+        let outcome = ui.submit_command(&command, &["cue.go".to_owned()], 100);
+        assert_eq!(outcome.status, CommandStatus::Accepted);
+        assert_eq!(
+            ui.command_status("go-status"),
+            Some(&CommandStatus::Accepted)
+        );
+        assert!(ui.mark_executed("go-status"));
+        assert_eq!(
+            ui.command_status("go-status"),
+            Some(&CommandStatus::Executed)
+        );
+        assert!(ui.confirm_command("go-status"));
+        assert_eq!(
+            ui.command_status("go-status"),
+            Some(&CommandStatus::Confirmed)
+        );
     }
 }
