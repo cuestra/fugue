@@ -23,4 +23,3 @@ fugue-gdtf = { path = "crates/fugue-gdtf" }
 fugue-scene = { path = "crates/fugue-scene" }
 fugue-sim = { path = "crates/fugue-sim" }
 fugue-viz = { path = "crates/fugue-viz" }
-fugue-cli = { path = "crates/fugue-cli" }

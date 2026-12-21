@@ -17,6 +17,7 @@ use std::time::Duration as StdDuration;
 
 use fugue_ir::{Epoch, NodeName};
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
+use quinn::rustls::crypto::CryptoProvider;
 use quinn::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use quinn::rustls::server::WebPkiClientVerifier;
 use quinn::rustls::{ClientConfig, RootCertStore, ServerConfig};
@@ -110,12 +111,20 @@ fn private_key(tls: &TlsFiles) -> PrivateKeyDer<'static> {
     PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(tls.key.clone()))
 }
 
+#[allow(deprecated)] // quinn's default ring feature does not enable aws-lc-rs.
+fn crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(quinn::rustls::crypto::ring::default_provider())
+}
+
 fn server_config(tls: &TlsFiles) -> Result<quinn::ServerConfig, QuicError> {
-    let _ = quinn::rustls::crypto::ring::default_provider().install_default();
-    let verifier = WebPkiClientVerifier::builder(Arc::new(roots(tls)?))
-        .build()
-        .map_err(|error| QuicError::Tls(error.to_string()))?;
-    let mut crypto = ServerConfig::builder()
+    let provider = crypto_provider();
+    let verifier =
+        WebPkiClientVerifier::builder_with_provider(Arc::new(roots(tls)?), provider.clone())
+            .build()
+            .map_err(|error| QuicError::Tls(error.to_string()))?;
+    let mut crypto = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|error| QuicError::Tls(error.to_string()))?
         .with_client_cert_verifier(verifier)
         .with_single_cert(
             vec![CertificateDer::from(tls.cert.clone())],
@@ -129,8 +138,10 @@ fn server_config(tls: &TlsFiles) -> Result<quinn::ServerConfig, QuicError> {
 }
 
 fn client_config(tls: &TlsFiles) -> Result<quinn::ClientConfig, QuicError> {
-    let _ = quinn::rustls::crypto::ring::default_provider().install_default();
-    let mut crypto = ClientConfig::builder()
+    let provider = crypto_provider();
+    let mut crypto = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|error| QuicError::Tls(error.to_string()))?
         .with_root_certificates(roots(tls)?)
         .with_client_auth_cert(
             vec![CertificateDer::from(tls.cert.clone())],
