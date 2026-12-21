@@ -617,9 +617,11 @@ fn packages_command_reports_packages_and_lock_state() {
     let path = example_path("sequence-look.fugue");
     let (code, stdout, stderr) = run(&["packages", &path], None);
     assert_eq!(code, 0, "stderr: {stderr}");
-    assert!(stdout.contains("packages: 5"), "{stdout}");
+    assert!(stdout.contains("packages: 7"), "{stdout}");
     assert!(stdout.contains("fugue.lock (current)"), "{stdout}");
+    assert!(stdout.contains("cue 0.1.0"), "{stdout}");
     assert!(stdout.contains("lighting 0.1.0"), "{stdout}");
+    assert!(stdout.contains("timeline 0.1.0"), "{stdout}");
     assert!(stdout.contains("venue 0.1.0"), "{stdout}");
     assert!(stdout.contains("std 0.1.0"), "{stdout}");
     assert!(stdout.contains("time 0.1.0"), "{stdout}");
@@ -628,7 +630,7 @@ fn packages_command_reports_packages_and_lock_state() {
     assert_eq!(code, 0, "stderr: {stderr}");
     let value: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(value["lock"]["state"], "current");
-    assert_eq!(value["packages"].as_array().unwrap().len(), 5);
+    assert_eq!(value["packages"].as_array().unwrap().len(), 7);
 
     let (code, stdout, stderr) = run(&["packages", &path, "--locked"], None);
     assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
@@ -1041,6 +1043,31 @@ fn sim_can_drive_both_virtual_and_sacn_fixtures() {
     let packet = fugue_io::decode_sacn_packet(&bytes[..len]).unwrap();
     assert_eq!(packet.universe, 1);
     assert_eq!(packet.channel(105).unwrap(), 191);
+}
+
+#[test]
+fn cue_and_timeline_packages_schedule_actions() {
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    for (example, expected) in [
+        ("cue-list.fugue", "marker_x.out = 2"),
+        ("timeline.fugue", "marker_x.out = 0.75"),
+    ] {
+        let path = example_path(example);
+        let (code, stdout, stderr) = run(
+            &[
+                "run",
+                &path,
+                "--advance",
+                "2s",
+                "--virtual",
+                "--package-root",
+                library.to_str().unwrap(),
+            ],
+            None,
+        );
+        assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+        assert!(stdout.contains(expected), "{stdout}");
+    }
 }
 
 #[test]

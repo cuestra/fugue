@@ -2,6 +2,12 @@ lock_version = 1
 
 [[package]]
 dependencies = []
+name = "cue"
+source = "lib/fugue/cue"
+version = "0.1.0"
+
+[[package]]
+dependencies = []
 name = "lighting"
 source = "lib/fugue/lighting"
 version = "0.1.0"
@@ -22,6 +28,12 @@ version = "0.1.0"
 dependencies = []
 name = "time"
 source = "lib/fugue/std/time"
+version = "0.1.0"
+
+[[package]]
+dependencies = []
+name = "timeline"
+source = "lib/fugue/timeline"
 version = "0.1.0"
 
 [[package]]

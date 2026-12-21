@@ -1,0 +1,35 @@
+// Cue list vocabulary and a finite cue player.
+//
+// A GO cancels any pending invocation of this player and schedules every cue
+// at its offset. This is the initial auto-follow policy; explicit cancel
+// cancels uncommitted future actions without undoing completed effects.
+
+record Cue {
+    id: String;
+    at: Duration;
+    action: Action;
+}
+
+record CueList {
+    id: String;
+    cues: List<Cue>;
+}
+
+module Player(cues: List<Cue>) {
+    input go: Event<Unit>;
+    input cancel: Event<Unit>;
+
+    on go {
+        time::cancel_scope();
+    }
+
+    expand (index, cue) in cues {
+        on go {
+            time::schedule_after(delay: cue.at, action: cue.action);
+        }
+    }
+
+    on cancel {
+        time::cancel_scope();
+    }
+}

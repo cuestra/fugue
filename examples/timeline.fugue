@@ -1,0 +1,28 @@
+// A timeline player crossing two scheduled events.
+// Run with:
+//   fugue run examples/timeline.fugue --advance 2s --virtual
+
+import timeline;
+import time;
+
+node foh;
+
+@foh signal marker_x: Signal<F64> = 0.0;
+
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(10s);
+
+let player = timeline::Player {
+    start: start;
+    stop: stop;
+    events: [
+        timeline::TimelineEvent {
+            at: 0s;
+            action: => { marker_x.emit(0.25); };
+        },
+        timeline::TimelineEvent {
+            at: 1s;
+            action: => { marker_x.emit(0.75); };
+        },
+    ];
+};

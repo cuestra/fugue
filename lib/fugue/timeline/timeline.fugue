@@ -1,0 +1,35 @@
+// Timeline event vocabulary and a deterministic event-crossing player.
+//
+// Events are sorted by their authored offsets and scheduled relative to a
+// start occurrence. Re-starting cancels pending events; stop cancels
+// uncommitted future events without undoing completed actions.
+
+record TimelineEvent {
+    at: Duration;
+    action: Action;
+}
+
+record Timeline {
+    id: String;
+    duration: Duration;
+    events: List<TimelineEvent>;
+}
+
+module Player(events: List<TimelineEvent>) {
+    input start: Event<Unit>;
+    input stop: Event<Unit>;
+
+    on start {
+        time::cancel_scope();
+    }
+
+    expand (index, event) in events {
+        on start {
+            time::schedule_after(delay: event.at, action: event.action);
+        }
+    }
+
+    on stop {
+        time::cancel_scope();
+    }
+}

@@ -1,0 +1,8 @@
+[package]
+name = "timeline"
+version = "0.1.0"
+language = "0.4"
+description = "Fugue timeline records and event-crossing player"
+
+[exports]
+modules = ["timeline"]

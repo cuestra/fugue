@@ -26,6 +26,8 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `venue-a.fugue`, `venue-b.fugue` | Two configured venue inventories with different fixture addresses for the same production. |
 | `deployment-a.fugue` | Explicit revision-pinned role bindings for the `house-a` venue. |
 | `observed-a.fugue` | A matching observed inventory snapshot used by preflight mismatch checks. |
+| `cue-list.fugue` | A `cue::Player` GO/cancel cue list scheduling two auto-follow actions. |
+| `timeline.fugue` | A `timeline::Player` crossing two scheduled timeline events. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
 | `stdlib.fugue` | Uses `std::{Constant, Identity}` from the `lib/fugue/std` source package through a `use` directive. |

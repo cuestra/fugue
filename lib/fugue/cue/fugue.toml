@@ -1,0 +1,8 @@
+[package]
+name = "cue"
+version = "0.1.0"
+language = "0.4"
+description = "Fugue cue-list records and GO/retrigger state machine"
+
+[exports]
+modules = ["cue"]
