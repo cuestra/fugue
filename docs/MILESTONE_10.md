@@ -1,6 +1,6 @@
 # Milestone 10 — Browser UI, script anchors, rehearsal and agent tooling
 
-**Status:** implemented through 10.9; remaining closeout. **Target:** DESIGN.md §18.10, §22–§24 and
+**Status:** implemented 10.1–10.10 for the initial UI, script, rehearsal and tooling slice. **Target:** DESIGN.md §18.10, §22–§24 and
 §26 — a browser UI driven by typed structural descriptors, headless interaction
 tests, imported script anchors, rehearsal entry presets, agent-facing tooling
 and a reproducible benchmark harness.
@@ -11,6 +11,13 @@ rehearsal presets are Fugue packages and generic structural descriptors. Native
 Rust owns the browser bridge, HTML DOM/WASM or JavaScript runtime, Fountain
 parser, MCP server and benchmark harness. No UI, script, rehearsal or agent
 keyword enters the compiler core.
+
+**Implemented slice:** panel/script/rehearsal packages, the headless UI mount and
+authorized command model, static accessible HTML previews, Fountain import and
+reconciliation, virtual/live rehearsal helpers, the read-only tooling/MCP
+adapter and the version-pinned benchmark corpus are implemented. A live
+WebSocket UI server, full browser interaction tests, imported-script CLI
+commands and agent execution of check/simulate/test remain follow-up work.
 
 **Not in this milestone**
 
@@ -343,7 +350,7 @@ Native UI/agent crates must not be dependencies of `fugue-runtime` or
 | 10.7 | Rehearsal preset capture, virtual restore and live reconciliation | entry state restores virtually; physical effects are never replayed | done |
 | 10.8 | `fugue-tooling` API and read-only MCP server | tools inspect/check/simulate/test; no live device command by default | done |
 | 10.9 | `fugue-bench` corpus and metrics runner | version-pinned task runs twice with recorded metrics and hidden tests | done |
-| 10.10 | Examples, docs, CI workflow and closeout | one command reproduces the UI/script/rehearsal demo; deferrals recorded | planned |
+| 10.10 | Examples, docs, CI workflow and closeout | one command reproduces the UI/script/rehearsal demo; deferrals recorded | done |
 
 10.1–10.4 are the UI critical path. 10.5–10.7 can proceed independently once
 the structure projection API is stable. 10.8–10.9 depend on the existing CLI,
@@ -392,3 +399,7 @@ diagnostics, simulation and test harness.
 * Sandboxed native plugins/WASM isolation and decentralized progress work.
 * Video, spatial media, projection mapping and photometric/acoustic fidelity.
 * Live-control MCP tools and production credential stores.
+* Live WebSocket UI/command server and full browser interaction test suite;
+  the first UI slice is headless plus static accessible HTML preview.
+* Script/score CLI commands and live-rehearsal orchestration beyond the library
+  helpers; imported script formats beyond Fountain.
