@@ -23,3 +23,9 @@ dependencies = []
 name = "time"
 source = "lib/fugue/std/time"
 version = "0.1.0"
+
+[[package]]
+dependencies = []
+name = "venue"
+source = "lib/fugue/venue"
+version = "0.1.0"

@@ -1,0 +1,29 @@
+// A production declares logical roles and requirements. A deployment binds
+// those roles to resources in one venue configuration.
+
+record Role {
+    id: String;
+    kind: String;
+    requirements: List<String>;
+}
+
+record Production {
+    id: String;
+    version: String;
+    roles: List<Role>;
+}
+
+record Binding {
+    role: String;
+    resource: String;
+    capabilities: List<String>;
+}
+
+record Deployment {
+    production: String;
+    production_version: String;
+    venue: String;
+    venue_version: String;
+    bindings: List<Binding>;
+    release: String;
+}

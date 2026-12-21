@@ -167,6 +167,25 @@ structure rig: lighting::Patch = lighting::Patch {
 }
 
 #[test]
+fn venue_package_records_check() {
+    let path = example_path("venue-a.fugue");
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+    let (code, stdout, stderr) = run(
+        &[
+            "check",
+            &path,
+            "--package-root",
+            library.to_str().unwrap(),
+            "--asset-root",
+            assets.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+}
+
+#[test]
 fn audio_lighting_example_checks_and_plans() {
     let path = example_path("audio-lighting.fugue");
     let (code, stdout, stderr) = run(&["inspect", &path], None);
@@ -598,9 +617,10 @@ fn packages_command_reports_packages_and_lock_state() {
     let path = example_path("sequence-look.fugue");
     let (code, stdout, stderr) = run(&["packages", &path], None);
     assert_eq!(code, 0, "stderr: {stderr}");
-    assert!(stdout.contains("packages: 4"), "{stdout}");
+    assert!(stdout.contains("packages: 5"), "{stdout}");
     assert!(stdout.contains("fugue.lock (current)"), "{stdout}");
     assert!(stdout.contains("lighting 0.1.0"), "{stdout}");
+    assert!(stdout.contains("venue 0.1.0"), "{stdout}");
     assert!(stdout.contains("std 0.1.0"), "{stdout}");
     assert!(stdout.contains("time 0.1.0"), "{stdout}");
 
@@ -608,7 +628,7 @@ fn packages_command_reports_packages_and_lock_state() {
     assert_eq!(code, 0, "stderr: {stderr}");
     let value: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(value["lock"]["state"], "current");
-    assert_eq!(value["packages"].as_array().unwrap().len(), 4);
+    assert_eq!(value["packages"].as_array().unwrap().len(), 5);
 
     let (code, stdout, stderr) = run(&["packages", &path, "--locked"], None);
     assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");

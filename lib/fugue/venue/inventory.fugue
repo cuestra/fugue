@@ -1,0 +1,40 @@
+// Configured venue inventory. These are elaboration-time records and
+// structural descriptors; observed discovery data is kept separate.
+
+record Node {
+    id: String;
+    capabilities: List<String>;
+}
+
+record Limits {
+    min_pan: F64;
+    max_pan: F64;
+    min_tilt: F64;
+    max_tilt: F64;
+}
+
+record Device {
+    id: String;
+    kind: String;
+    endpoint: String;
+    profile: Asset<Gdtf>;
+    mode: String;
+    universe: F64;
+    address: F64;
+    limits: Limits;
+    capabilities: List<String>;
+}
+
+record Route {
+    from: String;
+    to: String;
+    protocol: String;
+}
+
+record Venue {
+    id: String;
+    version: String;
+    nodes: List<Node>;
+    devices: List<Device>;
+    routes: List<Route>;
+}

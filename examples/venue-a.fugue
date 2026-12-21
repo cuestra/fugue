@@ -1,0 +1,46 @@
+// A configured venue inventory used by venue binding and preflight examples.
+
+import lighting;
+import venue;
+
+asset spot: Gdtf = "fixtures/spot.gdtf";
+
+structure house_a: venue::Venue = venue::Venue {
+    id: "house-a";
+    version: "1";
+    nodes: [
+        venue::Node {
+            id: "control";
+            capabilities: ["control", "sacn"];
+        },
+        venue::Node {
+            id: "stage";
+            capabilities: ["dmx.sacn"];
+        },
+    ];
+    devices: [
+        venue::Device {
+            id: "front_spot";
+            kind: "fixture";
+            endpoint: "stage.dmx-1";
+            profile: spot;
+            mode: "Standard";
+            universe: 1.0;
+            address: 101.0;
+            limits: venue::Limits {
+                min_pan: 0.0;
+                max_pan: 9.42477796076938;
+                min_tilt: 0.0;
+                max_tilt: 4.71238898038469;
+            };
+            capabilities: ["dmx.sacn", "lighting.pan-tilt"];
+        },
+    ];
+    routes: [
+        venue::Route {
+            from: "control";
+            to: "stage";
+            protocol: "sacn";
+        },
+    ];
+};
