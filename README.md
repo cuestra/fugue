@@ -102,6 +102,7 @@ lib/fugue/cue/         source cue-list records and GO/cancel player
 lib/fugue/timeline/    source timeline records and event-crossing player
 lib/fugue/ui/          source panel, layout and widget descriptors
 lib/fugue/script/      source script, anchor, annotation and score records
+lib/fugue/rehearsal/   source rehearsal entry presets and reconciliation records
 fugue.lock              resolved source-package versions and paths for the repository examples
 docs/TIMING.md         implemented clock/lifecycle profile and timing limits
 docs/DISTRIBUTED.md    implemented distributed profile, transport and limits

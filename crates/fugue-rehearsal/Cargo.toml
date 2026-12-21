@@ -1,0 +1,7 @@
+[package]
+name = "fugue-rehearsal"
+description = "Rehearsal entry presets, compatibility checks and virtual state restoration for Fugue."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true

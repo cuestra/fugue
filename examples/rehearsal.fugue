@@ -1,0 +1,18 @@
+// An authored virtual rehearsal entry preset.
+
+import rehearsal;
+
+structure opening: rehearsal::EntryPreset = rehearsal::EntryPreset {
+    id: "opening";
+    production: "key-light-show";
+    production_version: "1";
+    venue: "house-a";
+    venue_version: "1";
+    cue: "cue-opening";
+    timeline_ns: 0.0;
+    signals: [
+        rehearsal::SignalValue { port: "level.out"; value: 0.5; },
+        rehearsal::SignalValue { port: "pan.out"; value: 0.25; },
+    ];
+    virtual_only: true;
+};

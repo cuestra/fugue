@@ -1,0 +1,25 @@
+// Rehearsal entry presets. A preset records authored state and revision pins;
+// restoration never replays historical physical effects.
+
+record SignalValue {
+    port: String;
+    value: F64;
+}
+
+record EntryPreset {
+    id: String;
+    production: String;
+    production_version: String;
+    venue: String;
+    venue_version: String;
+    cue: String;
+    timeline_ns: F64;
+    signals: List<SignalValue>;
+    virtual_only: Bool;
+}
+
+record Reconciliation {
+    preset: String;
+    compatible: Bool;
+    detail: String;
+}
