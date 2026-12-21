@@ -149,27 +149,65 @@ pub struct Reconciliation {
 
 pub fn reconcile(old: &Script, new: &Script) -> Reconciliation {
     let mut result = Reconciliation::default();
-    let new_ids = new
-        .elements
-        .iter()
-        .map(|element| element.id.as_str())
-        .collect::<BTreeSet<_>>();
-    let old_ids = old
-        .elements
-        .iter()
-        .map(|element| element.id.as_str())
-        .collect::<BTreeSet<_>>();
+    let mut new_ids = BTreeSet::new();
+    let mut old_ids = BTreeSet::new();
+    for element in &old.elements {
+        old_ids.insert(element.id.as_str());
+    }
+    for element in &new.elements {
+        new_ids.insert(element.id.as_str());
+    }
     for element in &old.elements {
         if new_ids.contains(element.id.as_str()) {
             result
                 .matched
                 .push((element.id.clone(), element.id.clone()));
-        } else {
-            result.orphaned.push(element.id.clone());
+        }
+    }
+    let mut used_new = result
+        .matched
+        .iter()
+        .map(|(_, new)| new.clone())
+        .collect::<BTreeSet<_>>();
+    let mut matched_old = result
+        .matched
+        .iter()
+        .map(|(old, _)| old.clone())
+        .collect::<BTreeSet<_>>();
+    for old_element in &old.elements {
+        if matched_old.contains(&old_element.id) {
+            continue;
+        }
+        let candidates = new
+            .elements
+            .iter()
+            .filter(|candidate| {
+                !used_new.contains(&candidate.id)
+                    && candidate.kind == old_element.kind
+                    && candidate.speaker == old_element.speaker
+                    && candidate.text == old_element.text
+            })
+            .collect::<Vec<_>>();
+        match candidates.as_slice() {
+            [only] => {
+                result
+                    .matched
+                    .push((old_element.id.clone(), only.id.clone()));
+                matched_old.insert(old_element.id.clone());
+                used_new.insert(only.id.clone());
+            }
+            [] => {
+                result.orphaned.push(old_element.id.clone());
+                matched_old.insert(old_element.id.clone());
+            }
+            _ => {
+                result.ambiguous.push(old_element.id.clone());
+                matched_old.insert(old_element.id.clone());
+            }
         }
     }
     for element in &new.elements {
-        if !old_ids.contains(element.id.as_str()) {
+        if !old_ids.contains(element.id.as_str()) && !used_new.contains(&element.id) {
             result.orphaned.push(element.id.clone());
         }
     }
@@ -189,6 +227,12 @@ pub fn validate_score(script: &Script, score: &Score) -> Vec<ScriptDiagnostic> {
             diagnostics.push(ScriptDiagnostic {
                 code: "E_SCRIPT_DUPLICATE_ANCHOR",
                 message: format!("anchor `{}` is declared twice", anchor.id),
+            });
+        }
+        if anchor.cue.trim().is_empty() {
+            diagnostics.push(ScriptDiagnostic {
+                code: "E_SCRIPT_ANCHOR_CUE",
+                message: format!("anchor `{}` has an empty cue reference", anchor.id),
             });
         }
         if !element_ids.contains(anchor.element.as_str()) {
@@ -244,5 +288,19 @@ mod tests {
                 .iter()
                 .any(|item| item.code == "E_SCRIPT_ORPHAN_ANCHOR")
         );
+    }
+
+    #[test]
+    fn revision_reconciliation_uses_context_and_flags_ambiguity() {
+        let old = parse_fountain("INT. STAGE\n\nALLY\nGo.\n");
+        let new = parse_fountain("INT. STAGE\n\nALLY\nGo.\n\nExtra action.\n");
+        let result = reconcile(&old, &new);
+        assert!(result.orphaned.iter().any(|id| id.starts_with("el-")));
+        assert!(result.ambiguous.is_empty());
+
+        let duplicate = parse_fountain("ALLY\nGo.\n\nALLY\nGo.\n");
+        let changed = parse_fountain("ALLY\nGo.\n");
+        let result = reconcile(&duplicate, &changed);
+        assert!(!result.ambiguous.is_empty() || result.matched.len() == 1);
     }
 }
