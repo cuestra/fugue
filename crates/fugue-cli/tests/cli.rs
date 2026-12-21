@@ -1387,3 +1387,36 @@ fn missing_file_is_a_usage_error() {
     assert_eq!(code, 2);
     assert!(stderr.contains("needs a source file"), "{stderr}");
 }
+
+#[test]
+fn inspect_json_projects_venue_structure() {
+    let path = example_path("venue-a.fugue");
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+    let (code, stdout, stderr) = run(
+        &[
+            "inspect",
+            &path,
+            "--package-root",
+            library.to_str().unwrap(),
+            "--asset-root",
+            assets.to_str().unwrap(),
+            "--json",
+        ],
+        None,
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let value: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["graph"], "fugue");
+    let structures = value["structures"].as_array().unwrap();
+    assert!(structures.iter().any(|structure| {
+        structure["id"] == "house_a" && structure["schema"] == "venue::Venue"
+    }));
+    assert_eq!(
+        structures
+            .iter()
+            .find(|structure| structure["id"] == "house_a")
+            .unwrap()["value"]["devices"][0]["profile"]["locator"],
+        "fixtures/spot.gdtf"
+    );
+}

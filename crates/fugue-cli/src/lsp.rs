@@ -508,6 +508,7 @@ impl LanguageServer for Backend {
                     (binding.name, kind, binding.span)
                 }
                 Item::Record(record) => (record.name, SymbolKind::STRUCT, record.span),
+                Item::Structure(structure) => (structure.name, SymbolKind::OBJECT, structure.span),
                 Item::Module(module) => (module.name, SymbolKind::MODULE, module.span),
                 _ => continue,
             };

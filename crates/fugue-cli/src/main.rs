@@ -448,7 +448,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             {
                 return Ok(ExitCode::from(1));
             }
-            print_inspect(&output);
+            print_inspect(&output, json);
             Ok(ExitCode::SUCCESS)
         }
         "build" => {
@@ -1086,10 +1086,72 @@ fn run_live_feed(
     Ok(())
 }
 
-fn print_inspect(output: &CompileOutput) {
+fn structure_value_json(value: &fugue_ir::StructureValue) -> JsonValue {
+    use fugue_ir::StructureValue;
+    match value {
+        StructureValue::Unit => JsonValue::Null,
+        StructureValue::Bool(value) => json!(value),
+        StructureValue::I64(value) => json!(value),
+        StructureValue::F64(value) => json!(value),
+        StructureValue::String(value) => json!(value),
+        StructureValue::Duration(value) => json!(value.as_nanos()),
+        StructureValue::Asset(asset) => json!({
+            "kind": asset.kind,
+            "locator": asset.locator
+        }),
+        StructureValue::Record(fields) => {
+            let mut map = serde_json::Map::new();
+            for (name, value) in fields {
+                map.insert(name.clone(), structure_value_json(value));
+            }
+            JsonValue::Object(map)
+        }
+        StructureValue::List(values) => {
+            JsonValue::Array(values.iter().map(structure_value_json).collect())
+        }
+    }
+}
+
+fn print_inspect(output: &CompileOutput, json_output: bool) {
     let Some(graph) = &output.graph else {
         return;
     };
+    if json_output {
+        let structures = graph
+            .structures
+            .iter()
+            .map(|structure| {
+                json!({
+                    "id": structure.id,
+                    "schema": structure.schema,
+                    "value": structure_value_json(&structure.value)
+                })
+            })
+            .collect::<Vec<_>>();
+        let operators = graph
+            .operators
+            .iter()
+            .map(|operator| {
+                json!({
+                    "id": operator.id.to_string(),
+                    "kind": operator.kind,
+                    "version": operator.version
+                })
+            })
+            .collect::<Vec<_>>();
+        println!(
+            "{}",
+            json!({
+                "graph": graph.name,
+                "revision": revision(output),
+                "nodes": graph.nodes.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                "operators": operators,
+                "inputs": graph.inputs.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                "structures": structures
+            })
+        );
+        return;
+    }
     println!("graph: {}", graph.name);
     println!(
         "nodes: {}",
