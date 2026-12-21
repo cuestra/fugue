@@ -665,3 +665,90 @@ pub fn bound_fixture_bindings(graph: &Graph) -> Vec<String> {
     }
     bindings
 }
+
+/// Build the synthetic lighting patch view of a venue's fixture devices and
+/// reuse the lighting validator for profile, mode, footprint, range and limit
+/// checks. Non-fixture devices are ignored by this lighting-specific view.
+fn validate_venue_patches(venue: &Venue, asset_root: &std::path::Path) -> Vec<VenueDiagnostic> {
+    let mut fixtures = Vec::new();
+    for device in &venue.devices {
+        if device.kind != "fixture" {
+            continue;
+        }
+        let limits = StructureValue::Record(BTreeMap::from([
+            (
+                "min_pan".to_owned(),
+                StructureValue::F64(device.limits.min_pan),
+            ),
+            (
+                "max_pan".to_owned(),
+                StructureValue::F64(device.limits.max_pan),
+            ),
+            (
+                "min_tilt".to_owned(),
+                StructureValue::F64(device.limits.min_tilt),
+            ),
+            (
+                "max_tilt".to_owned(),
+                StructureValue::F64(device.limits.max_tilt),
+            ),
+        ]));
+        fixtures.push(StructureValue::Record(BTreeMap::from([
+            ("id".to_owned(), StructureValue::String(device.id.clone())),
+            (
+                "profile".to_owned(),
+                StructureValue::Asset(device.profile.clone()),
+            ),
+            (
+                "universe".to_owned(),
+                StructureValue::F64(device.universe as f64),
+            ),
+            (
+                "address".to_owned(),
+                StructureValue::F64(device.address as f64),
+            ),
+            (
+                "mode".to_owned(),
+                StructureValue::String(device.mode.clone()),
+            ),
+            ("limits".to_owned(), limits),
+        ])));
+    }
+    let mut graph = Graph::new("venue");
+    graph.structures.push(Structure {
+        id: venue.id.clone(),
+        schema: "lighting::Patch".to_owned(),
+        value: StructureValue::Record(BTreeMap::from([(
+            "fixtures".to_owned(),
+            StructureValue::List(fixtures),
+        )])),
+    });
+    fugue_lighting::patch::validate_graph(&graph, asset_root)
+        .into_iter()
+        .map(|diagnostic| VenueDiagnostic {
+            code: diagnostic.code,
+            message: format!("venue `{}`: {}", venue.id, diagnostic.message),
+        })
+        .collect()
+}
+
+/// Run structural preflight for one production graph, venue and optional
+/// deployment. This never opens network connections or physical devices.
+pub fn preflight(
+    production_graph: &Graph,
+    venue: &Venue,
+    deployment: Option<&Deployment>,
+    asset_root: &std::path::Path,
+) -> Vec<VenueDiagnostic> {
+    let mut diagnostics = Vec::new();
+    match extract_production(production_graph) {
+        Ok(production) => {
+            diagnostics.extend(validate_venue_patches(venue, asset_root));
+            if let Err(errors) = resolve(&production, production_graph, venue, deployment) {
+                diagnostics.extend(errors);
+            }
+        }
+        Err(error) => diagnostics.push(error),
+    }
+    diagnostics
+}

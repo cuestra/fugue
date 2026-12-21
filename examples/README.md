@@ -24,6 +24,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `lighting-hybrid.fugue` | The same desired aim driving a virtual head and an sACN fixture, with desired/measured scene properties. |
 | `lighting-bound.fugue` | A production fixture bound by logical role, resolved against a venue document. |
 | `venue-a.fugue`, `venue-b.fugue` | Two configured venue inventories with different fixture addresses for the same production. |
+| `deployment-a.fugue` | Explicit revision-pinned role bindings for the `house-a` venue. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
 | `stdlib.fugue` | Uses `std::{Constant, Identity}` from the `lib/fugue/std` source package through a `use` directive. |
@@ -52,6 +53,7 @@ cargo run -q -p fugue-cli --bin fugue -- check examples/lighting-hybrid.fugue --
 cargo run -q -p fugue-cli --bin fugue -- sim examples/lighting-hybrid.fugue --package-root lib --asset-root examples/assets
 cargo run -q -p fugue-cli --bin fugue -- sim examples/lighting-hybrid.fugue --package-root lib --asset-root examples/assets --sacn 127.0.0.1:5568
 cargo run -q -p fugue-cli --bin fugue -- run examples/lighting-bound.fugue --venue examples/venue-a.fugue --asset-root examples/assets --virtual
+cargo run -q -p fugue-cli --bin fugue -- preflight examples/lighting-bound.fugue --venue examples/venue-a.fugue --deployment examples/deployment-a.fugue --asset-root examples/assets --package-root lib
 cargo run -q -p fugue-cli --bin fugue -- viz examples/spatial-scene.fugue --output /tmp/fugue-stage.svg
 # sequence examples require `import time;`
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue

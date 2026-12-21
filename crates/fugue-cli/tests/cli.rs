@@ -1044,6 +1044,110 @@ fn sim_can_drive_both_virtual_and_sacn_fixtures() {
 }
 
 #[test]
+fn preflight_validates_venue_and_deployment_documents() {
+    let production = example_path("lighting-bound.fugue");
+    let venue = example_path("venue-a.fugue");
+    let deployment = example_path("deployment-a.fugue");
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let (code, stdout, stderr) = run(
+        &[
+            "preflight",
+            &production,
+            "--venue",
+            &venue,
+            "--deployment",
+            &deployment,
+            "--asset-root",
+            assets.to_str().unwrap(),
+            "--package-root",
+            library.to_str().unwrap(),
+            "--json",
+        ],
+        None,
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("\"ok\":true"), "{stdout}");
+
+    let scratch = std::env::temp_dir().join(format!("fugue-cli-venue-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let conflict = scratch.join("venue-conflict.fugue");
+    let source = std::fs::read_to_string(&venue).unwrap();
+    let second_device = r#"
+        venue::Device {
+            id: "second_spot";
+            kind: "fixture";
+            endpoint: "stage.dmx-2";
+            profile: spot;
+            mode: "Standard";
+            universe: 1.0;
+            address: 104.0;
+            limits: venue::Limits {
+                min_pan: 0.0;
+                max_pan: 9.42;
+                min_tilt: 0.0;
+                max_tilt: 4.71;
+            };
+            capabilities: ["dmx.sacn", "lighting.pan-tilt"];
+        },
+    ];
+    routes: ["#;
+    let source = source.replace("    ];\n    routes: [", second_device);
+    std::fs::write(&conflict, source).unwrap();
+    let (code, stdout, stderr) = run(
+        &[
+            "preflight",
+            &production,
+            "--venue",
+            conflict.to_str().unwrap(),
+            "--asset-root",
+            assets.to_str().unwrap(),
+            "--package-root",
+            library.to_str().unwrap(),
+        ],
+        None,
+    );
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("E_LIGHTING_OVERLAP"), "{stdout}");
+}
+
+#[test]
+fn preflight_reports_capability_and_route_errors() {
+    let production = example_path("lighting-bound.fugue");
+    let venue = example_path("venue-a.fugue");
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let source = std::fs::read_to_string(&venue)
+        .unwrap()
+        .replace("\"dmx.sacn\", \"lighting.pan-tilt\"", "\"dmx.sacn\"")
+        .replace("to: \"stage\"", "to: \"missing\"");
+    let scratch = std::env::temp_dir().join(format!("fugue-cli-route-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let route = scratch.join("bad-route.fugue");
+    std::fs::write(&route, source).unwrap();
+    let (code, stdout, stderr) = run(
+        &[
+            "preflight",
+            &production,
+            "--venue",
+            route.to_str().unwrap(),
+            "--asset-root",
+            assets.to_str().unwrap(),
+            "--package-root",
+            library.to_str().unwrap(),
+        ],
+        None,
+    );
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("E_VENUE_CAPABILITY"), "{stdout}");
+    assert!(stdout.contains("E_VENUE_ROUTE"), "{stdout}");
+}
+
+#[test]
 fn bound_fixture_resolves_against_two_venue_documents() {
     let production = example_path("lighting-bound.fugue");
     let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");

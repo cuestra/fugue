@@ -327,6 +327,92 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 ExitCode::SUCCESS
             })
         }
+        "preflight" => {
+            render_diagnostics(&output);
+            render_scene_diagnostics(&scene_diagnostics);
+            render_lighting_diagnostics(&lighting_diagnostics);
+            if output.has_errors()
+                || !scene_diagnostics.is_empty()
+                || !lighting_diagnostics.is_empty()
+            {
+                return Ok(ExitCode::from(1));
+            }
+            let Some(graph) = output.graph.as_ref() else {
+                return Ok(ExitCode::from(1));
+            };
+            let Some(venue_path) = venue_path.as_deref() else {
+                return Err("`preflight` requires `--venue FILE`".to_owned());
+            };
+            let venue_output = compile_reference(venue_path, &registry, &package_options)?;
+            if venue_output.has_errors() {
+                render_diagnostics(&venue_output);
+                return Ok(ExitCode::from(1));
+            }
+            let Some(venue_graph) = venue_output.graph.as_ref() else {
+                return Ok(ExitCode::from(1));
+            };
+            let mut diagnostics = Vec::new();
+            let venue = match fugue_venue::extract_venue(venue_graph) {
+                Ok(venue) => Some(venue),
+                Err(error) => {
+                    diagnostics.push(error);
+                    None
+                }
+            };
+            let deployment = if let Some(path) = deployment_path.as_deref() {
+                let output = compile_reference(path, &registry, &package_options)?;
+                if output.has_errors() {
+                    render_diagnostics(&output);
+                    return Ok(ExitCode::from(1));
+                }
+                let Some(graph) = output.graph.as_ref() else {
+                    return Ok(ExitCode::from(1));
+                };
+                match fugue_venue::extract_deployment(graph) {
+                    Ok(deployment) => Some(deployment),
+                    Err(error) => {
+                        diagnostics.push(error);
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            if let Some(venue) = venue {
+                diagnostics.extend(fugue_venue::preflight(
+                    graph,
+                    &venue,
+                    deployment.as_ref(),
+                    &lighting_asset_root,
+                ));
+            }
+            if json {
+                let items = diagnostics
+                    .iter()
+                    .map(|diagnostic| {
+                        json!({
+                            "code": diagnostic.code,
+                            "message": diagnostic.message
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                println!(
+                    "{}",
+                    json!({"ok": diagnostics.is_empty(), "diagnostics": items})
+                );
+            } else if diagnostics.is_empty() {
+                println!("preflight: ok");
+            } else {
+                for diagnostic in &diagnostics {
+                    println!("{diagnostic}");
+                }
+            }
+            Ok(if diagnostics.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            })
+        }
         "inspect" => {
             render_diagnostics(&output);
             render_scene_diagnostics(&scene_diagnostics);
@@ -554,7 +640,7 @@ fn resolve_deployment(
     package_options: &PackageOptions,
     venue_path: Option<&str>,
     deployment_path: Option<&str>,
-    _asset_root: &Path,
+    asset_root: &Path,
 ) -> Result<Option<fugue_venue::ResolvedDeployment>, String> {
     let Some(venue_path) = venue_path else {
         if deployment_path.is_some() {
@@ -584,6 +670,14 @@ fn resolve_deployment(
     } else {
         None
     };
+    let diagnostics = fugue_venue::preflight(production, &venue, deployment.as_ref(), asset_root);
+    if !diagnostics.is_empty() {
+        return Err(diagnostics
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
     fugue_venue::resolve_graph(production, &venue, deployment.as_ref())
         .map(Some)
         .map_err(|diagnostics| {
@@ -1972,8 +2066,10 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue registry [--registry demo] [--json]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue sim FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--sacn HOST:PORT] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue viz FILE [--output PATH] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.
+        "fugue {}\n\nUsage:\n  fugue check FILE [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue registry [--registry demo] [--json]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue sim FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--sacn HOST:PORT] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue viz FILE [--output PATH] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.
 --capability grants a host input capability declared by the source.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.
+preflight validates production roles, venue inventory, patches, routes and deployment bindings without opening devices.
+--venue/--deployment resolve logical bindings for run and sim.
 sim runs a graph with virtual devices and virtual time.
 viz opens a read-only Bevy scene or exports SVG/HTML with --output.
 lsp serves diagnostics and formatting over Language Server Protocol stdio.",

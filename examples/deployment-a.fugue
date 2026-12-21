@@ -1,0 +1,18 @@
+// Explicit binding of the production roles to the house-a venue inventory.
+
+import venue;
+
+structure deployment_a: venue::Deployment = venue::Deployment {
+    production: "key-light-show";
+    production_version: "1";
+    venue: "house-a";
+    venue_version: "1";
+    bindings: [
+        venue::Binding {
+            role: "front_spot";
+            resource: "front_spot";
+            capabilities: ["dmx.sacn"];
+        },
+    ];
+    release: "stop";
+};

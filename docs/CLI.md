@@ -30,6 +30,7 @@ diagnostic is rendered.
 
 ```text
 fugue check FILE [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]
+fugue preflight FILE --venue FILE [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
 fugue fmt FILE [--check]
 fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]
 fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
@@ -40,7 +41,7 @@ fugue run FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATIO
              [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] \
              [--audio-gain GAIN] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] \
              [--package-root DIR] [--lockfile PATH] [--locked] [--json] [--registry demo]
-fugue sim FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--sacn HOST:PORT] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
+fugue sim FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--sacn HOST:PORT] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
 fugue viz FILE [--output PATH] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]
 fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]
 fugue --version
@@ -117,6 +118,23 @@ error[E_UNKNOWN_OPERATOR]: cannot resolve operator `missing.op`: no registered o
  2 | let y = missing.op(x);
    |         ^^^^^^^^^^
 ```
+
+### `preflight`
+
+Validates a production against a configured venue and optional deployment
+without opening physical devices:
+
+```sh
+fugue preflight examples/lighting-bound.fugue --venue examples/venue-a.fugue \
+  --deployment examples/deployment-a.fugue \
+  --asset-root examples/assets --package-root lib --json
+```
+
+The check covers unique IDs, production roles and bindings, venue routes and
+node references, capability compatibility, deployment revision pins, GDTF
+profiles/modes, DMX footprints, duplicate patch ranges and pan/tilt limits. The
+structural result is emitted as text diagnostics or JSON; `ok` is true only
+when there are no errors.
 
 ### `fmt`
 
