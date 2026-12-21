@@ -386,6 +386,17 @@ sequence, gap count and stale marker after a missed sequence. The Bevy ECS tests
 exercise synchronization without opening a window. Camera framing, full
 delta/resnapshot protocol and interactive controls remain follow-up work.
 
+### `ui preview`
+
+Renders a validated `ui::Panel` structure as a static, accessible HTML page:
+
+```sh
+fugue ui preview examples/ui-panel.fugue --package-root lib --output /tmp/panel.html
+```
+
+Widgets expose `data-fugue-widget`, binding and command/capability metadata;
+the static preview contains no command transport or write path.
+
 ### `lsp`
 
 Runs the Fugue language server over stdio. The server is built on

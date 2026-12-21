@@ -1,0 +1,10 @@
+[package]
+name = "fugue-ui-web"
+description = "Accessible browser DOM renderer for Fugue UI panel descriptors."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+fugue-ui = { workspace = true }

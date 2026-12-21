@@ -61,6 +61,9 @@ fn main() -> ExitCode {
 
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let command = &args[0];
+    if command == "ui" && args.get(1).map(String::as_str) != Some("preview") {
+        return Err("`ui` currently supports `fugue ui preview FILE [--output PATH]`".to_owned());
+    }
     if command == "lsp" {
         return lsp::run(&args[1..]);
     }
@@ -517,6 +520,38 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 });
                 let scene_asset_root = Some(lighting_asset_root.to_string_lossy().into_owned());
                 fugue_viz::run_live(snapshot, receiver, scene_asset_root);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "ui" => {
+            render_diagnostics(&output);
+            if output.has_errors() {
+                return Ok(ExitCode::from(1));
+            }
+            let Some(graph) = output.graph.as_ref() else {
+                return Ok(ExitCode::from(1));
+            };
+            let panel = match fugue_ui::extract_panel(graph) {
+                Ok(panel) => panel,
+                Err(diagnostic) => {
+                    eprintln!("{diagnostic}");
+                    return Ok(ExitCode::from(1));
+                }
+            };
+            let diagnostics = fugue_ui::validate_panel(&panel);
+            if !diagnostics.is_empty() {
+                for diagnostic in diagnostics {
+                    eprintln!("{diagnostic}");
+                }
+                return Ok(ExitCode::from(1));
+            }
+            let html = fugue_ui_web::render_html(&panel);
+            if let Some(path) = &view_output {
+                std::fs::write(path, html)
+                    .map_err(|error| format!("cannot write `{path}`: {error}"))?;
+                println!("ui: {path}");
+            } else {
+                println!("{html}");
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -2159,6 +2194,7 @@ preflight validates production roles, venue inventory, patches, routes and deplo
 --venue/--deployment resolve logical bindings for run and sim.
 sim runs a graph with virtual devices and virtual time.
 viz opens a read-only Bevy scene or exports SVG/HTML with --output.
+ui preview renders a read-only accessible HTML panel from a ui::Panel structure.
 lsp serves diagnostics and formatting over Language Server Protocol stdio.",
         env!("CARGO_PKG_VERSION")
     );

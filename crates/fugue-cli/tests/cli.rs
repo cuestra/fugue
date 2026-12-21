@@ -1153,6 +1153,32 @@ fn preflight_validates_venue_and_deployment_documents() {
 }
 
 #[test]
+fn ui_preview_renders_an_accessible_panel_html() {
+    let path = example_path("ui-panel.fugue");
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let (code, stdout, stderr) = run(
+        &[
+            "ui",
+            "preview",
+            &path,
+            "--package-root",
+            library.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        stdout.contains("data-fugue-panel=\"foh-controls\""),
+        "{stdout}"
+    );
+    assert!(stdout.contains("data-fugue-widget=\"go\""), "{stdout}");
+    assert!(
+        stdout.contains("data-fugue-capability=\"cue.go\""),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn sim_bound_fixture_uses_the_virtual_venue_without_physical_io() {
     let production = example_path("lighting-bound.fugue");
     let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");

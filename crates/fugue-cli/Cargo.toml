@@ -27,6 +27,7 @@ fugue-sim = { workspace = true }
 fugue-lighting = { workspace = true }
 fugue-venue = { workspace = true }
 fugue-ui = { workspace = true }
+fugue-ui-web = { workspace = true }
 fugue-viz = { workspace = true }
 fugue-spatial = { workspace = true }
 fugue-sdk = { workspace = true }

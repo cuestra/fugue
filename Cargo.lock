@@ -2596,6 +2596,7 @@ dependencies = [
  "fugue-sim",
  "fugue-spatial",
  "fugue-ui",
+ "fugue-ui-web",
  "fugue-venue",
  "fugue-viz",
  "semver",
@@ -2734,6 +2735,13 @@ name = "fugue-ui"
 version = "0.1.0"
 dependencies = [
  "fugue-ir",
+]
+
+[[package]]
+name = "fugue-ui-web"
+version = "0.1.0"
+dependencies = [
+ "fugue-ui",
 ]
 
 [[package]]
