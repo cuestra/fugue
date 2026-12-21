@@ -52,10 +52,8 @@ pub fn start(
     };
     let server_token = token.clone();
     std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            if let Ok(mut stream) = stream {
-                let _ = handle_connection(&mut stream, &panel, &bridge, &server_token);
-            }
+        for mut stream in listener.incoming().flatten() {
+            let _ = handle_connection(&mut stream, &panel, &bridge, &server_token);
         }
     });
     Ok((runtime, addr, token))
@@ -153,9 +151,9 @@ fn handle_connection(
             write_response(stream, 200, "text/html; charset=utf-8", html.as_bytes())
         }
         ("GET", "/api/snapshot") => {
-            let bridge = bridge.lock().map_err(|_| {
-                std::io::Error::new(std::io::ErrorKind::Other, "UI state lock poisoned")
-            })?;
+            let bridge = bridge
+                .lock()
+                .map_err(|_| std::io::Error::other("UI state lock poisoned"))?;
             let mut values = Map::new();
             for (binding, value) in bridge.ui.values() {
                 values.insert(binding.clone(), value_json(value));
@@ -225,7 +223,7 @@ fn handle_command(
         .unwrap_or(0);
     let mut locked = bridge
         .lock()
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "UI state lock poisoned"))?;
+        .map_err(|_| std::io::Error::other("UI state lock poisoned"))?;
     let command = UiCommand::new(
         panel.id.clone(),
         widget_id,
