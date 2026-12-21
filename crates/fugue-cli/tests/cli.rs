@@ -178,7 +178,7 @@ fn audio_lighting_example_checks_and_plans() {
 #[test]
 fn audio_player_graph_emits_asset_gain_and_play_effect() {
     let source = r#"
-asset track: Audio = "/tmp/tone.wav";
+asset track: Audio = "tone.wav";
 
 node foh;
 
@@ -189,7 +189,17 @@ node foh;
 @foh music.gain <- level;
 @foh music.play <- playing;
 "#;
-    let (code, stdout, stderr) = run(&["run", "-", "--virtual"], Some(source));
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+    let (code, stdout, stderr) = run(
+        &[
+            "run",
+            "-",
+            "--virtual",
+            "--asset-root",
+            assets.to_str().unwrap(),
+        ],
+        Some(source),
+    );
     assert_eq!(code, 0, "stderr: {stderr}");
     assert!(stdout.contains("music [audio.player]"), "{stdout}");
     assert!(stdout.contains("asset=\"track\""), "{stdout}");
