@@ -124,6 +124,16 @@ pub fn validate(
     assets: &[CompiledAsset],
     asset_root: &Path,
 ) -> Vec<ValidationDiagnostic> {
+    validate_with_limits(packages, graph, assets, asset_root, &EvalLimits::default())
+}
+
+pub fn validate_with_limits(
+    packages: &PackageRegistry,
+    graph: &Graph,
+    assets: &[CompiledAsset],
+    asset_root: &Path,
+    limits: &EvalLimits,
+) -> Vec<ValidationDiagnostic> {
     let mut validators = packages.validators().iter().collect::<Vec<_>>();
     validators.sort_by(|left, right| {
         (left.order, left.package.as_str(), left.name.as_str()).cmp(&(
@@ -216,14 +226,14 @@ pub fn validate(
                 if let Some(asset_value) = &asset_value {
                     args.push(asset_value.clone());
                 }
-                run_validator(&mut env, declaration, args, &mut diagnostics);
+                run_validator(&mut env, declaration, args, limits, &mut diagnostics);
             }
         } else {
             let mut args = vec![summary.clone()];
             if let Some(asset_value) = &asset_value {
                 args.push(asset_value.clone());
             }
-            run_validator(&mut env, declaration, args, &mut diagnostics);
+            run_validator(&mut env, declaration, args, limits, &mut diagnostics);
         }
     }
     diagnostics
@@ -233,14 +243,10 @@ fn run_validator(
     env: &mut FunctionEnv,
     declaration: &ValidatorDeclaration,
     args: Vec<PureValue>,
+    limits: &EvalLimits,
     diagnostics: &mut Vec<ValidationDiagnostic>,
 ) {
-    let result = env.call(
-        &declaration.package,
-        &declaration.function,
-        args,
-        &EvalLimits::default(),
-    );
+    let result = env.call(&declaration.package, &declaration.function, args, limits);
     match result {
         Ok(value) => match parse_diagnostics(value) {
             Ok(mut produced) => diagnostics.append(&mut produced),
@@ -579,5 +585,88 @@ fn structure_value(value: &StructureValue) -> PureValue {
         StructureValue::List(values) => {
             PureValue::List(values.iter().map(structure_value).collect())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fugue_compiler::ValidatorDeclaration;
+
+    const CHECK_SOURCE: &str = include_str!("../../../lib/fugue/check/context.fugue");
+
+    fn registry(source: &str, validator: ValidatorDeclaration) -> PackageRegistry {
+        let mut registry = PackageRegistry::stdlib();
+        registry
+            .register_source_package("check", CHECK_SOURCE)
+            .unwrap();
+        registry.register_source_package("testpkg", source).unwrap();
+        registry.set_validators("testpkg", vec![validator]);
+        registry
+    }
+
+    fn validator() -> ValidatorDeclaration {
+        ValidatorDeclaration {
+            package: "testpkg".to_owned(),
+            name: "testpkg.graph".to_owned(),
+            function: "validate_graph".to_owned(),
+            schema: None,
+            asset: None,
+            order: 100,
+        }
+    }
+
+    #[test]
+    fn declared_validator_runs_and_budget_failure_is_diagnostic() {
+        let registry = registry(
+            r#"
+fn validate_graph(graph: check::GraphSummary) -> List<check::Diagnostic> {
+    [
+        check::Diagnostic {
+            code: "E_TEST_RULE";
+            message: graph.name;
+        },
+    ]
+}
+"#,
+            validator(),
+        );
+        let graph = Graph::new("show");
+        let diagnostics = validate(&registry, &graph, &[], Path::new("."));
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, "E_TEST_RULE");
+        assert_eq!(diagnostics[0].message, "show");
+
+        let limited = EvalLimits {
+            max_steps: 1,
+            ..Default::default()
+        };
+        let diagnostics = validate_with_limits(&registry, &graph, &[], Path::new("."), &limited);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, "E_VALIDATOR_POLICY");
+        assert!(diagnostics[0].message.contains("E_PURE_BUDGET"));
+    }
+
+    #[test]
+    fn signature_and_result_failures_are_diagnostic() {
+        let bad_signature = registry(
+            "fn validate_graph() -> List<check::Diagnostic> { [] }\n",
+            validator(),
+        );
+        let diagnostics = validate(&bad_signature, &Graph::new("show"), &[], Path::new("."));
+        assert_eq!(diagnostics[0].code, "E_VALIDATOR_SIGNATURE");
+
+        let bad_result = registry(
+            r#"
+fn validate_graph(_graph: check::GraphSummary) -> List<check::Diagnostic> {
+    [
+        check::Diagnostic { code: "bad"; message: "nope"; },
+    ]
+}
+"#,
+            validator(),
+        );
+        let diagnostics = validate(&bad_result, &Graph::new("show"), &[], Path::new("."));
+        assert_eq!(diagnostics[0].code, "E_VALIDATOR_RESULT");
     }
 }

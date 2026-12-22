@@ -280,3 +280,49 @@ fn lighting_validator_fixture_is_frozen() {
         ]
     );
 }
+
+#[test]
+#[ignore = "manual release timing; wall-clock thresholds stay out of CI"]
+fn validator_timings() {
+    let library = repo("lib");
+    let assets = repo("examples/assets");
+    let cases = [
+        (
+            "scene",
+            fixture("scene.fugue"),
+            vec!["check", "", "--package-root", ""],
+        ),
+        (
+            "ui",
+            fixture("ui.fugue"),
+            vec!["ui", "preview", "", "--package-root", ""],
+        ),
+        (
+            "lighting",
+            fixture("lighting.fugue"),
+            vec!["check", "", "--package-root", "", "--asset-root", ""],
+        ),
+    ];
+    for (name, path, template) in cases {
+        let path_text = path.to_string_lossy().into_owned();
+        let mut args = Vec::new();
+        for item in template {
+            if item.is_empty() {
+                args.push(path_text.clone());
+            } else {
+                args.push(item.to_owned());
+            }
+        }
+        args.push(library.clone());
+        if name == "lighting" {
+            args.push(assets.clone());
+        }
+        let args_ref = args.iter().map(String::as_str).collect::<Vec<_>>();
+        let start = std::time::Instant::now();
+        for _ in 0..5 {
+            let _ = run(&args_ref);
+        }
+        let elapsed = start.elapsed();
+        println!("{name} validator: {:?} per run", elapsed / 5);
+    }
+}

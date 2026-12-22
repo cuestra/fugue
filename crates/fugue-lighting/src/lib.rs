@@ -288,6 +288,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
 pub mod patch {
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::{Path, PathBuf};

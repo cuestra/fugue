@@ -1,19 +1,27 @@
-//! Validation and snapshot helpers for Fugue scene descriptors.
+//! Snapshot helpers for Fugue scene descriptors.
 //!
-//! The compiler emits generic `Graph.structures`; this library applies the
-//! spatial schema rules. The runtime does not depend on this crate.
+//! Scene policy validation lives in the `spatial` source package and is run by
+//! the shared package validator runner. The compiler emits generic
+//! `Graph.structures`; this library builds read-only snapshots. The legacy Rust
+//! validator remains test-only as a migration oracle.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::collections::BTreeSet;
 
-use fugue_ir::{Endpoint, Graph, Structure, StructureValue, Tag, Value};
+#[cfg(test)]
+use fugue_ir::Structure;
+use fugue_ir::{Endpoint, Graph, StructureValue, Tag, Value};
 use fugue_runtime::Executor;
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneDiagnostic {
     pub code: &'static str,
     pub message: String,
 }
 
+#[cfg(test)]
 impl std::fmt::Display for SceneDiagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "error[{}]: {}", self.code, self.message)
@@ -21,6 +29,7 @@ impl std::fmt::Display for SceneDiagnostic {
 }
 
 /// Validate every spatial scene descriptor in a graph.
+#[cfg(test)]
 pub fn validate_graph(graph: &Graph) -> Vec<SceneDiagnostic> {
     let mut diagnostics = Vec::new();
     for structure in &graph.structures {
@@ -146,6 +155,7 @@ pub fn is_spatial_scene(schema: &str) -> bool {
     )
 }
 
+#[cfg(test)]
 fn validate_scene(structure: &Structure, graph: &Graph, diagnostics: &mut Vec<SceneDiagnostic>) {
     let StructureValue::Record(fields) = &structure.value else {
         diagnostics.push(error(
@@ -235,6 +245,7 @@ fn validate_scene(structure: &Structure, graph: &Graph, diagnostics: &mut Vec<Sc
     }
 }
 
+#[cfg(test)]
 fn validate_position(
     object: &BTreeMap<String, StructureValue>,
     id: &str,
@@ -258,6 +269,7 @@ fn validate_position(
     }
 }
 
+#[cfg(test)]
 fn validate_properties(
     object: &BTreeMap<String, StructureValue>,
     id: &str,
@@ -338,6 +350,7 @@ fn as_string(value: &StructureValue) -> Option<String> {
     }
 }
 
+#[cfg(test)]
 fn error(code: &'static str, message: String) -> SceneDiagnostic {
     SceneDiagnostic { code, message }
 }
