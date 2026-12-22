@@ -34,6 +34,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `script-score.fugue` | A normalized script element and stable score anchor. |
 | `rehearsal.fugue` | An authored virtual rehearsal entry preset. |
 | `ui-control.fugue` | A runnable slider/indicator panel for `fugue run --serve-ui` and authorized UI commands. |
+| `house-rule.fugue` | A panel checked by the example `house` package validator under `examples/house-rules`. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
 | `stdlib.fugue` | Uses `std::{Constant, Identity}` from the `lib/fugue/std` source package through a `use` directive. |
@@ -91,6 +92,22 @@ trace. `stateful-counter.fugue`
 shows a one-shot timer updating a module state cell. Clocked cross-node edges
 are not part of the current distributed profile, so the clock example stays on
 one node.
+
+## Package validators and house rules
+
+`examples/house-rules` is a source package that adds a validator to the built-in
+`ui::Panel` schema without rebuilding the host:
+
+```sh
+cargo run -q -p fugue-cli --bin fugue -- check examples/house-rule.fugue --package-root lib
+cargo run -q -p fugue-cli --bin fugue -- check examples/house-rule.fugue --package-root lib --package house=examples/house-rules
+```
+
+The first command succeeds with the stock `ui` package. The second adds
+`E_HOUSE_PANEL_TITLE`. To replace a built-in rule set, copy its package (for
+example `lib/fugue/ui`) into a project directory, edit its `validation.fugue`,
+and select it with `--package ui=house/ui`; no host rebuild is needed. Core
+`fugue_ir::validate` checks always run independently of package validators.
 
 ## Cargo-backed native host example
 
