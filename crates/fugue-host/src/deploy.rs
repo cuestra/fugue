@@ -497,7 +497,8 @@ fn control(command: &str, args: &[String]) -> Result<ExitCode, String> {
         _ => Action::Status,
     };
 
-    let outcome = runtime()?.block_on(async {
+    let runtime = runtime()?;
+    let outcome = runtime.block_on(async {
         let (connection, endpoint) = match listen {
             Some(addr) => {
                 let endpoint = delivery::listen(&tls, addr).map_err(|error| {
@@ -523,6 +524,9 @@ fn control(command: &str, args: &[String]) -> Result<ExitCode, String> {
         drop(endpoint);
         result
     });
+    // Let the connection acknowledge and close cleanly, so the node can free
+    // it at once.
+    runtime.shutdown_timeout(Duration::from_millis(200));
     match outcome {
         Ok(status) => {
             print_outcome(command, &status, json_output);
