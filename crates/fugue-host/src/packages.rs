@@ -27,6 +27,72 @@ pub struct PackageOptions {
     pub locked: bool,
 }
 
+/// One source package held entirely in memory.
+///
+/// A directory package supplies `fugue.toml` separately from its source
+/// files, which are keyed by path relative to `root`. A single-file package
+/// sets `name` and one entry in `files` without a manifest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryPackage {
+    /// Logical package root used in diagnostics and error messages.
+    pub root: String,
+    /// `fugue.toml` contents for a directory package.
+    pub manifest: Option<String>,
+    /// Explicit package name for a single-file package without a manifest.
+    pub name: Option<String>,
+    /// Source files keyed by path relative to `root`.
+    pub files: BTreeMap<String, String>,
+}
+
+impl MemoryPackage {
+    /// A directory package with a `fugue.toml` manifest and `.fugue` files.
+    pub fn directory<K, V, I>(
+        root: impl Into<String>,
+        manifest: impl Into<String>,
+        files: I,
+    ) -> Self
+    where
+        K: Into<String>,
+        V: Into<String>,
+        I: IntoIterator<Item = (K, V)>,
+    {
+        Self {
+            root: root.into(),
+            manifest: Some(manifest.into()),
+            name: None,
+            files: files
+                .into_iter()
+                .map(|(path, source)| (path.into(), source.into()))
+                .collect(),
+        }
+    }
+
+    /// A single-file package without a manifest, like `--package NAME=FILE`.
+    pub fn file(
+        name: impl Into<String>,
+        path: impl Into<String>,
+        source: impl Into<String>,
+    ) -> Self {
+        let path = path.into();
+        let mut files = BTreeMap::new();
+        files.insert(path.clone(), source.into());
+        Self {
+            root: path,
+            manifest: None,
+            name: Some(name.into()),
+            files,
+        }
+    }
+}
+
+trait PackageDeclaration {
+    fn declared_name(&self) -> &str;
+    fn declared_version(&self) -> &Version;
+    fn source_label(&self) -> String;
+    fn dependency_reqs(&self) -> &BTreeMap<String, VersionReq>;
+    fn native_reqs(&self) -> &BTreeMap<String, VersionReq>;
+}
+
 #[derive(Clone, Debug)]
 struct Candidate {
     name: String,
@@ -38,6 +104,61 @@ struct Candidate {
     dependencies: BTreeMap<String, VersionReq>,
     native: BTreeMap<String, VersionReq>,
     validators: Vec<ValidatorDeclaration>,
+}
+
+impl PackageDeclaration for Candidate {
+    fn declared_name(&self) -> &str {
+        &self.name
+    }
+
+    fn declared_version(&self) -> &Version {
+        &self.version
+    }
+
+    fn source_label(&self) -> String {
+        self.source.display().to_string()
+    }
+
+    fn dependency_reqs(&self) -> &BTreeMap<String, VersionReq> {
+        &self.dependencies
+    }
+
+    fn native_reqs(&self) -> &BTreeMap<String, VersionReq> {
+        &self.native
+    }
+}
+
+#[derive(Clone, Debug)]
+struct MemoryCandidate {
+    name: String,
+    version: Version,
+    source: String,
+    dependencies: BTreeMap<String, VersionReq>,
+    native: BTreeMap<String, VersionReq>,
+    validators: Vec<ValidatorDeclaration>,
+    source_text: String,
+}
+
+impl PackageDeclaration for MemoryCandidate {
+    fn declared_name(&self) -> &str {
+        &self.name
+    }
+
+    fn declared_version(&self) -> &Version {
+        &self.version
+    }
+
+    fn source_label(&self) -> String {
+        self.source.clone()
+    }
+
+    fn dependency_reqs(&self) -> &BTreeMap<String, VersionReq> {
+        &self.dependencies
+    }
+
+    fn native_reqs(&self) -> &BTreeMap<String, VersionReq> {
+        &self.native
+    }
 }
 
 struct Resolution {
@@ -87,6 +208,150 @@ pub fn load_with_modules(
         registry.set_validators(&candidate.name, candidate.validators.clone());
     }
     Ok(registry)
+}
+
+/// Build a package registry from in-memory sources without touching the
+/// filesystem.
+///
+/// Manifests, module files, dependency requirements and native-module
+/// requirements are all resolved from the supplied [`MemoryPackage`] values.
+pub fn load_memory(
+    packages: &[MemoryPackage],
+    modules: &[NativeModuleDescriptor],
+) -> Result<PackageRegistry, String> {
+    let mut candidates: BTreeMap<String, MemoryCandidate> = BTreeMap::new();
+    for package in packages {
+        let candidate = memory_candidate(package)?;
+        if let Some(existing) = candidates.get(&candidate.name) {
+            return Err(format!(
+                "package `{}` is defined twice in memory (`{}` and `{}`)",
+                candidate.name, existing.source, candidate.source
+            ));
+        }
+        candidates.insert(candidate.name.clone(), candidate);
+    }
+    validate_dependencies(&candidates)?;
+    validate_native(&candidates, modules)?;
+    let mut registry = PackageRegistry::stdlib();
+    for candidate in candidates.values() {
+        registry
+            .register_source_package(&candidate.name, &candidate.source_text)
+            .map_err(|error| format!("package `{}`: {error}", candidate.name))?;
+        registry.set_validators(&candidate.name, candidate.validators.clone());
+    }
+    Ok(registry)
+}
+
+fn memory_candidate(package: &MemoryPackage) -> Result<MemoryCandidate, String> {
+    if let Some(manifest_text) = &package.manifest {
+        let manifest_path = package_manifest_display(&package.root);
+        let manifest = parse_manifest(manifest_text, &manifest_path)?;
+        let name = match &package.name {
+            Some(expected) if expected != &manifest.name => {
+                return Err(format!(
+                    "package manifest `{manifest_path}` is named `{}`, not `{expected}`",
+                    manifest.name
+                ));
+            }
+            Some(expected) => expected.clone(),
+            None => manifest.name.clone(),
+        };
+        let mut selected = Vec::new();
+        if manifest.modules.is_empty() {
+            for (path, source) in &package.files {
+                if Path::new(path)
+                    .extension()
+                    .is_some_and(|extension| extension == "fugue")
+                {
+                    selected.push((path.clone(), source.clone()));
+                }
+            }
+        } else {
+            for module in &manifest.modules {
+                let relative = if module.ends_with(".fugue") {
+                    module.clone()
+                } else {
+                    format!("{module}.fugue")
+                };
+                let source = package.files.get(&relative).ok_or_else(|| {
+                    format!(
+                        "cannot read `{}`: no such file in memory",
+                        package_source_display(&package.root, &relative)
+                    )
+                })?;
+                selected.push((relative, source.clone()));
+            }
+        }
+        selected.sort_by(|left, right| left.0.cmp(&right.0));
+        if selected.is_empty() {
+            return Err(format!(
+                "package `{name}` in `{}` exports no `.fugue` files",
+                package.root
+            ));
+        }
+        let mut source_text = String::new();
+        for (_, source) in &selected {
+            source_text.push_str(source);
+            source_text.push('\n');
+        }
+        Ok(MemoryCandidate {
+            name,
+            version: manifest.version,
+            source: package.root.clone(),
+            dependencies: manifest.dependencies,
+            native: manifest.native,
+            validators: manifest.validators,
+            source_text,
+        })
+    } else {
+        let name = package
+            .name
+            .clone()
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| "in-memory package without `fugue.toml` needs a name".to_owned())?;
+        let mut entries = package.files.iter();
+        let Some((path, source)) = entries.next() else {
+            return Err(format!(
+                "package `{name}` in `{}` exports no `.fugue` files",
+                package.root
+            ));
+        };
+        if entries.next().is_some() {
+            return Err(format!(
+                "package `{name}` without `fugue.toml` must contain exactly one source file"
+            ));
+        }
+        let source_label = if package.root.is_empty() {
+            path.clone()
+        } else {
+            package.root.clone()
+        };
+        Ok(MemoryCandidate {
+            name,
+            version: Version::new(0, 0, 0),
+            source: source_label,
+            dependencies: BTreeMap::new(),
+            native: BTreeMap::new(),
+            validators: Vec::new(),
+            source_text: source.clone(),
+        })
+    }
+}
+
+fn package_manifest_display(root: &str) -> String {
+    if root.is_empty() {
+        MANIFEST.to_owned()
+    } else {
+        format!("{}/{MANIFEST}", root.trim_end_matches('/'))
+    }
+}
+
+fn package_source_display(root: &str, relative: &str) -> String {
+    if root.is_empty() {
+        relative.to_owned()
+    } else {
+        format!("{}/{}", root.trim_end_matches('/'), relative)
+    }
 }
 
 /// A read-only package report for `fugue packages`.
@@ -434,29 +699,30 @@ fn load_manifest(directory: &Path) -> Result<Manifest, String> {
     let path = directory.join(MANIFEST);
     let text = std::fs::read_to_string(&path)
         .map_err(|error| format!("cannot read `{}`: {error}", path.display()))?;
+    parse_manifest(&text, &path.to_string_lossy())
+}
+
+fn parse_manifest(text: &str, path: &str) -> Result<Manifest, String> {
     let value: Value =
-        toml::from_str(&text).map_err(|error| format!("invalid `{}`: {error}", path.display()))?;
+        toml::from_str(text).map_err(|error| format!("invalid `{path}`: {error}"))?;
     let package = value
         .get("package")
         .and_then(Value::as_table)
-        .ok_or_else(|| format!("`{}` has no [package] table", path.display()))?;
+        .ok_or_else(|| format!("`{path}` has no [package] table"))?;
     let name = package
         .get("name")
         .and_then(Value::as_str)
-        .ok_or_else(|| format!("`{}` [package] has no name", path.display()))?
+        .ok_or_else(|| format!("`{path}` [package] has no name"))?
         .to_owned();
     if name.trim().is_empty() {
-        return Err(format!(
-            "`{}` [package].name must not be empty",
-            path.display()
-        ));
+        return Err(format!("`{path}` [package].name must not be empty"));
     }
     let version = package
         .get("version")
         .and_then(Value::as_str)
-        .ok_or_else(|| format!("`{}` [package] has no version", path.display()))?;
-    let version = Version::parse(version)
-        .map_err(|error| format!("`{}` [package].version: {error}", path.display()))?;
+        .ok_or_else(|| format!("`{path}` [package] has no version"))?;
+    let version =
+        Version::parse(version).map_err(|error| format!("`{path}` [package].version: {error}"))?;
     let modules = value
         .get("exports")
         .and_then(Value::as_table)
@@ -464,20 +730,14 @@ fn load_manifest(directory: &Path) -> Result<Manifest, String> {
             let Some(modules) = exports.get("modules") else {
                 return Ok(Vec::new());
             };
-            let modules = modules.as_array().ok_or_else(|| {
-                format!(
-                    "`{}` [exports].modules must be an array of strings",
-                    path.display()
-                )
-            })?;
+            let modules = modules
+                .as_array()
+                .ok_or_else(|| format!("`{path}` [exports].modules must be an array of strings"))?;
             modules
                 .iter()
                 .map(|module| {
                     module.as_str().map(str::to_owned).ok_or_else(|| {
-                        format!(
-                            "`{}` [exports].modules must be an array of strings",
-                            path.display()
-                        )
+                        format!("`{path}` [exports].modules must be an array of strings")
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()
@@ -493,13 +753,11 @@ fn load_manifest(directory: &Path) -> Result<Manifest, String> {
                 .map(|(name, requirement)| {
                     let requirement = requirement.as_str().ok_or_else(|| {
                         format!(
-                            "`{}` [dependencies].{name} must be a version requirement string",
-                            path.display()
+                            "`{path}` [dependencies].{name} must be a version requirement string"
                         )
                     })?;
-                    let requirement = VersionReq::parse(requirement).map_err(|error| {
-                        format!("`{}` [dependencies].{name}: {error}", path.display())
-                    })?;
+                    let requirement = VersionReq::parse(requirement)
+                        .map_err(|error| format!("`{path}` [dependencies].{name}: {error}"))?;
                     Ok((name.clone(), requirement))
                 })
                 .collect::<Result<BTreeMap<_, _>, String>>()
@@ -521,21 +779,17 @@ fn load_manifest(directory: &Path) -> Result<Manifest, String> {
                                 .and_then(Value::as_str)
                         })
                         .ok_or_else(|| {
-                            format!(
-                                "`{}` [native].{name} needs a version requirement string",
-                                path.display()
-                            )
+                            format!("`{path}` [native].{name} needs a version requirement string")
                         })?;
-                    let requirement = VersionReq::parse(requirement).map_err(|error| {
-                        format!("`{}` [native].{name}: {error}", path.display())
-                    })?;
+                    let requirement = VersionReq::parse(requirement)
+                        .map_err(|error| format!("`{path}` [native].{name}: {error}"))?;
                     Ok((name.clone(), requirement))
                 })
                 .collect::<Result<BTreeMap<_, _>, String>>()
         })
         .transpose()?
         .unwrap_or_default();
-    let validators = parse_validators(&value, &path, &name)?;
+    let validators = parse_validators(&value, path, &name)?;
     Ok(Manifest {
         name,
         version,
@@ -548,34 +802,28 @@ fn load_manifest(directory: &Path) -> Result<Manifest, String> {
 
 fn parse_validators(
     manifest: &Value,
-    path: &Path,
+    path: &str,
     package: &str,
 ) -> Result<Vec<ValidatorDeclaration>, String> {
     let Some(entries) = manifest.get("validators") else {
         return Ok(Vec::new());
     };
-    let entries = entries.as_array().ok_or_else(|| {
-        format!(
-            "`{}` [[validators]] must be an array of tables",
-            path.display()
-        )
-    })?;
+    let entries = entries
+        .as_array()
+        .ok_or_else(|| format!("`{path}` [[validators]] must be an array of tables"))?;
     let mut validators = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
         let table = entry
             .as_table()
-            .ok_or_else(|| format!("`{}` validators[{index}] must be a table", path.display()))?;
+            .ok_or_else(|| format!("`{path}` validators[{index}] must be a table"))?;
         let required = |field: &str| -> Result<String, String> {
-            let value = table.get(field).and_then(Value::as_str).ok_or_else(|| {
-                format!(
-                    "`{}` validators[{index}] needs a string `{field}`",
-                    path.display()
-                )
-            })?;
+            let value = table
+                .get(field)
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("`{path}` validators[{index}] needs a string `{field}`"))?;
             if value.trim().is_empty() {
                 return Err(format!(
-                    "`{}` validators[{index}].{field} must not be empty",
-                    path.display()
+                    "`{path}` validators[{index}].{field} must not be empty"
                 ));
             }
             Ok(value.to_owned())
@@ -585,15 +833,11 @@ fn parse_validators(
                 None => Ok(None),
                 Some(value) => {
                     let value = value.as_str().ok_or_else(|| {
-                        format!(
-                            "`{}` validators[{index}].{field} must be a string",
-                            path.display()
-                        )
+                        format!("`{path}` validators[{index}].{field} must be a string")
                     })?;
                     if value.trim().is_empty() {
                         return Err(format!(
-                            "`{}` validators[{index}].{field} must not be empty",
-                            path.display()
+                            "`{path}` validators[{index}].{field} must not be empty"
                         ));
                     }
                     Ok(Some(value.to_owned()))
@@ -602,12 +846,9 @@ fn parse_validators(
         };
         let order = match table.get("order") {
             None => 100,
-            Some(value) => value.as_integer().ok_or_else(|| {
-                format!(
-                    "`{}` validators[{index}].order must be an integer",
-                    path.display()
-                )
-            })?,
+            Some(value) => value
+                .as_integer()
+                .ok_or_else(|| format!("`{path}` validators[{index}].order must be an integer"))?,
         };
         validators.push(ValidatorDeclaration {
             package: package.to_owned(),
@@ -668,21 +909,23 @@ fn module_names(files: &[PathBuf]) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-fn validate_dependencies(candidates: &BTreeMap<String, Candidate>) -> Result<(), String> {
+fn validate_dependencies<C: PackageDeclaration>(
+    candidates: &BTreeMap<String, C>,
+) -> Result<(), String> {
     for package in candidates.values() {
-        for (name, requirement) in &package.dependencies {
+        for (name, requirement) in package.dependency_reqs() {
             let Some(candidate) = candidates.get(name) else {
                 return Err(format!(
                     "package `{}` depends on `{name}`, but no source package named `{name}` was found",
-                    package.name
+                    package.declared_name()
                 ));
             };
-            if !requirement.matches(&candidate.version) {
+            if !requirement.matches(candidate.declared_version()) {
                 return Err(format!(
                     "package `{}` requires `{name} {requirement}`, but found `{name} {}` at `{}`",
-                    package.name,
-                    candidate.version,
-                    candidate.source.display()
+                    package.declared_name(),
+                    candidate.declared_version(),
+                    candidate.source_label()
                 ));
             }
         }
@@ -690,16 +933,16 @@ fn validate_dependencies(candidates: &BTreeMap<String, Candidate>) -> Result<(),
     Ok(())
 }
 
-fn validate_native(
-    candidates: &BTreeMap<String, Candidate>,
+fn validate_native<C: PackageDeclaration>(
+    candidates: &BTreeMap<String, C>,
     modules: &[NativeModuleDescriptor],
 ) -> Result<(), String> {
     for candidate in candidates.values() {
-        for (name, requirement) in &candidate.native {
+        for (name, requirement) in candidate.native_reqs() {
             let Some(module) = modules.iter().find(|module| &module.name == name) else {
                 return Err(format!(
                     "E_NATIVE_MODULE_MISSING: package `{}` requires native module `{name}`",
-                    candidate.name
+                    candidate.declared_name()
                 ));
             };
             let version = Version::parse(&module.version)
@@ -707,7 +950,7 @@ fn validate_native(
             if !requirement.matches(&version) {
                 return Err(format!(
                     "E_NATIVE_MODULE_VERSION: package `{}` requires native module `{name}` {requirement}, linked {version}",
-                    candidate.name
+                    candidate.declared_name()
                 ));
             }
         }

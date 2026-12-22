@@ -3,8 +3,10 @@
 pub mod lsp;
 pub mod packages;
 pub mod semver_native;
+pub mod session;
 pub mod ui_server;
 pub use fugue_validators as validators;
+pub use session::{CompiledProject, MemoryProject, SessionError, SimulationSession};
 
 // `fugue` command-line frontend.
 //
@@ -24,9 +26,9 @@ use fugue_compiler::{
     format_source,
 };
 use fugue_io::{OscArg, OscMessage, OscSender, SacnLevel, SacnSender};
-use fugue_ir::{Duration, Endpoint, Graph, Severity, TypeSchema, Value, element_schema};
+use fugue_ir::{Duration, Endpoint, Graph, Severity, Value};
 use fugue_media::{AUDIO_PLAYER_LABEL, AudioEngine, AudioSummary};
-use fugue_runtime::{EffectRecord, ExecError, Executor, RuntimeDiagnostic};
+use fugue_runtime::{EffectRecord, Executor, RuntimeDiagnostic};
 use fugue_sdk::Registry;
 use serde_json::{Value as JsonValue, json};
 
@@ -855,7 +857,12 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
     }
 }
 
-fn builtin_registry(name: Option<&str>) -> Registry {
+/// The built-in `demo` registry used by the standard CLI commands and hosts.
+pub fn builtin_registry() -> Registry {
+    registry_for(Some("demo"))
+}
+
+fn registry_for(name: Option<&str>) -> Registry {
     match name {
         None | Some("demo") => {
             let mut registry = fugue_demo::fixture::registry();
@@ -1490,31 +1497,35 @@ fn run_graph(
         run_asset_root,
         options.deployment.clone(),
     )?;
-    let mut sent_effects = 0usize;
+    let mut all_effects: Vec<EffectRecord> = Vec::new();
 
-    let mut exec = match Executor::new(graph.clone(), registry) {
-        Ok(exec) => exec,
+    let mut session = match SimulationSession::from_output(output, registry, &options.capabilities)
+    {
+        Ok(session) => session,
+        Err(SessionError::Observe { endpoint, source }) => {
+            eprintln!("fugue run: cannot observe {endpoint}: {source}");
+            return Ok(ExitCode::from(1));
+        }
         Err(error) => {
             eprintln!("fugue run: cannot prepare graph: {error}");
             return Ok(ExitCode::from(1));
         }
     };
 
-    // The text v1 frontend does not infer exports. Observe every output so a
-    // local run has useful values to print without changing execution.
-    for operator in &graph.operators {
-        for port in operator.outputs() {
-            let endpoint = Endpoint::new(operator.id.clone(), &port.name);
-            if let Err(error) = exec.observe(&endpoint) {
-                eprintln!("fugue run: cannot observe {endpoint}: {error}");
-                return Ok(ExitCode::from(1));
+    if let Err(error) = session.start() {
+        match error {
+            SessionError::Schedule {
+                sequence,
+                at,
+                source,
+            } => {
+                eprintln!("fugue run: cannot schedule sequence `{sequence}` at {at}: {source}");
+            }
+            error => {
+                eprintln!("fugue run: cannot start graph: {error}");
             }
         }
-    }
-
-    if let Err(error) = exec.start() {
-        eprintln!("fugue run: cannot start graph: {error}");
-        render_runtime_diagnostics(&exec);
+        render_runtime_diagnostics(&session);
         return Ok(ExitCode::from(1));
     }
     let ui_runtime = if options.serve_ui {
@@ -1560,11 +1571,11 @@ fn run_graph(
         None
     };
     if let Some(runtime) = &ui_runtime {
-        ui_server::refresh(&exec, runtime);
+        ui_server::refresh(&session, runtime);
     }
-    if let Err(error) = send_new_effects(&exec, &mut sinks, &mut sent_effects) {
+    if let Err(error) = send_new_effects(&mut session, &mut sinks, &mut all_effects) {
         eprintln!("fugue run: effect sink: {error}");
-        render_runtime_diagnostics(&exec);
+        render_runtime_diagnostics(&session);
         return Ok(ExitCode::from(1));
     }
 
@@ -1572,36 +1583,19 @@ fn run_graph(
         let (name, raw) = specification
             .split_once('=')
             .expect("input syntax was checked before compilation");
-        let endpoint = find_input(graph, name)?;
-        let schema = graph
-            .port(endpoint)
-            .map(|port| port.schema.clone())
-            .ok_or_else(|| format!("input `{name}` has no declared port schema"))?;
-        let value =
-            parse_input_value(&schema, raw).map_err(|error| format!("input `{name}`: {error}"))?;
-        if let Err(error) = authorize_input(graph, endpoint, &options.capabilities) {
+        let (endpoint, value) = session
+            .parse_input(name, raw)
+            .map_err(|error| error.to_string())?;
+        if let Err(error) = session.inject_input_endpoint(&endpoint, value) {
             eprintln!("fugue run: cannot emit `{name}`: {error}");
-            return Ok(ExitCode::from(1));
-        }
-        if let Err(error) = emit_value(&mut exec, endpoint, value) {
-            eprintln!("fugue run: cannot emit `{name}`: {error}");
-            render_runtime_diagnostics(&exec);
+            if matches!(&error, SessionError::Exec(_)) {
+                render_runtime_diagnostics(&session);
+            }
             return Ok(ExitCode::from(1));
         }
     }
 
-    for schedule in &output.schedules {
-        if let Err(error) = exec.schedule_action(schedule.action.clone(), schedule.at) {
-            eprintln!(
-                "fugue run: cannot schedule sequence `{}` at {}: {error}",
-                schedule.sequence, schedule.at
-            );
-            render_runtime_diagnostics(&exec);
-            return Ok(ExitCode::from(1));
-        }
-    }
-
-    let current = exec.current_instant();
+    let current = session.current_instant();
     let sequence_end = output
         .schedules
         .iter()
@@ -1630,34 +1624,34 @@ fn run_graph(
 
     if options.virtual_time {
         let end_ns = end_ns.unwrap_or(current);
-        if let Err(error) = exec.advance_to(end_ns) {
+        if let Err(error) = session.advance_to(Duration::from_nanos(end_ns)) {
             eprintln!("fugue run: cannot advance virtual time: {error}");
-            render_runtime_diagnostics(&exec);
+            render_runtime_diagnostics(&session);
             return Ok(ExitCode::from(1));
         }
         if let Some(runtime) = &ui_runtime {
-            if let Err(error) = ui_server::drain(&mut exec, graph, runtime) {
+            if let Err(error) = ui_server::drain(&mut session, graph, runtime) {
                 eprintln!("fugue run: {error}");
                 return Ok(ExitCode::from(1));
             }
-            ui_server::refresh(&exec, runtime);
+            ui_server::refresh(&session, runtime);
         }
-        if let Err(error) = send_new_effects(&exec, &mut sinks, &mut sent_effects) {
+        if let Err(error) = send_new_effects(&mut session, &mut sinks, &mut all_effects) {
             eprintln!("fugue run: effect sink: {error}");
-            render_runtime_diagnostics(&exec);
+            render_runtime_diagnostics(&session);
             return Ok(ExitCode::from(1));
         }
     } else if let Err(error) = run_realtime(
-        &mut exec,
+        &mut session,
         graph,
         end_ns,
         &output.schedules,
         &mut sinks,
-        &mut sent_effects,
+        &mut all_effects,
         ui_runtime.as_ref(),
     ) {
         eprintln!("fugue run: real-time execution: {error}");
-        render_runtime_diagnostics(&exec);
+        render_runtime_diagnostics(&session);
         return Ok(ExitCode::from(1));
     }
 
@@ -1680,15 +1674,19 @@ fn run_graph(
         }
     }
 
-    let failed = exec
+    // Include any effects queued after the last sink flush (for example by a
+    // final UI command) in the report, matching the executor's effect log.
+    all_effects.extend(session.drain_effects());
+
+    let failed = session
         .diagnostics()
         .iter()
         .any(|diagnostic| diagnostic.severity == Severity::Error);
     if options.json && !failed {
-        print_run_json(graph, &exec, output.schedules.len());
+        print_run_json(graph, &session, output.schedules.len(), &all_effects);
     } else {
-        print_run(graph, &exec, output.schedules.len());
-        render_runtime_diagnostics(&exec);
+        print_run(graph, &session, output.schedules.len(), &all_effects);
+        render_runtime_diagnostics(&session);
     }
     Ok(if failed {
         ExitCode::from(1)
@@ -1850,20 +1848,21 @@ fn start_audio(
 
 #[allow(clippy::too_many_arguments)]
 fn run_realtime(
-    exec: &mut Executor,
+    session: &mut SimulationSession,
     graph: &Graph,
     end_ns: Option<i64>,
     schedules: &[ScheduledAction],
     sinks: &mut EffectSinks,
-    sent_effects: &mut usize,
+    effects: &mut Vec<EffectRecord>,
     ui: Option<&ui_server::UiRuntime>,
 ) -> Result<(), String> {
-    let logical_start = exec.current_instant();
+    let logical_start = session.current_instant();
     // Apply any sequence action that is due at the current instant before the
     // wall-clock wait starts.
-    exec.advance_to(logical_start)
+    session
+        .advance_to(Duration::from_nanos(logical_start))
         .map_err(|error| error.to_string())?;
-    send_new_effects(exec, sinks, sent_effects)?;
+    send_new_effects(session, sinks, effects)?;
 
     let wall_start = Instant::now();
     loop {
@@ -1873,17 +1872,18 @@ fn run_realtime(
             if let Some(end) = end_ns {
                 target_now = target_now.min(end);
             }
-            if target_now > exec.current_instant() {
-                exec.advance_to(target_now)
+            if target_now > session.current_instant() {
+                session
+                    .advance_to(Duration::from_nanos(target_now))
                     .map_err(|error| error.to_string())?;
-                send_new_effects(exec, sinks, sent_effects)?;
+                send_new_effects(session, sinks, effects)?;
             }
         }
         if let Some(ui) = ui {
-            ui_server::drain(exec, graph, ui)?;
-            ui_server::refresh(exec, ui);
+            ui_server::drain(session, graph, ui)?;
+            ui_server::refresh(session, ui);
         }
-        let now = exec.current_instant();
+        let now = session.current_instant();
         if end_ns.is_some_and(|end| now >= end) {
             break;
         }
@@ -1892,7 +1892,7 @@ fn run_realtime(
             .map(|schedule| schedule.at.as_nanos())
             .filter(|at| *at > now)
             .min();
-        let next_clock = exec.next_clock_deadline_ns();
+        let next_clock = session.next_clock_deadline_ns();
         let next_event = next_sequence.into_iter().chain(next_clock).min();
         let target = match (next_event, end_ns) {
             (Some(event), Some(end)) => Some(event.min(end)),
@@ -1916,8 +1916,10 @@ fn run_realtime(
                 if let Some(delay) = deadline.checked_duration_since(Instant::now()) {
                     std::thread::sleep(delay);
                 }
-                exec.advance_to(target).map_err(|error| error.to_string())?;
-                send_new_effects(exec, sinks, sent_effects)?;
+                session
+                    .advance_to(Duration::from_nanos(target))
+                    .map_err(|error| error.to_string())?;
+                send_new_effects(session, sinks, effects)?;
             }
         } else if ui.is_some() {
             // Unbounded interactive session with no pending event: wake often
@@ -1931,15 +1933,15 @@ fn run_realtime(
 }
 
 fn send_new_effects(
-    exec: &Executor,
+    session: &mut SimulationSession,
     sinks: &mut EffectSinks,
-    sent: &mut usize,
+    effects: &mut Vec<EffectRecord>,
 ) -> Result<(), String> {
-    let effects = exec.effects();
-    for effect in effects.iter().skip(*sent) {
+    let new_effects = session.drain_effects();
+    for effect in &new_effects {
         sinks.send(effect)?;
     }
-    *sent = effects.len();
+    effects.extend(new_effects);
     Ok(())
 }
 
@@ -2224,73 +2226,6 @@ fn value_to_osc(value: &Value) -> OscArg {
     }
 }
 
-fn authorize_input(graph: &Graph, endpoint: &Endpoint, granted: &[String]) -> Result<(), String> {
-    let Some(operator) = graph.operator(&endpoint.operator) else {
-        return Err(format!("input `{endpoint}` has no source operator"));
-    };
-    for capability in &operator.capabilities {
-        if !granted.iter().any(|item| item == capability) {
-            return Err(format!(
-                "input `{endpoint}` requires capability `{capability}`; pass `--capability {capability}`"
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn find_input<'a>(graph: &'a Graph, name: &str) -> Result<&'a Endpoint, String> {
-    let mut matches = graph
-        .inputs
-        .iter()
-        .filter(|endpoint| endpoint.to_string() == name || endpoint.operator.as_str() == name);
-    let Some(first) = matches.next() else {
-        return Err(format!(
-            "unknown input `{name}`; declared inputs are {}",
-            graph
-                .inputs
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    };
-    if matches.next().is_some() {
-        return Err(format!(
-            "input name `{name}` is ambiguous; use a full endpoint"
-        ));
-    }
-    Ok(first)
-}
-
-fn parse_input_value(schema: &TypeSchema, raw: &str) -> Result<Value, String> {
-    match element_schema(schema) {
-        TypeSchema::Unit => {
-            if raw == "()" || raw == "unit" {
-                Ok(Value::Unit)
-            } else {
-                Err("expected `()` or `unit`".to_owned())
-            }
-        }
-        TypeSchema::Bool => raw
-            .parse::<bool>()
-            .map(Value::Bool)
-            .map_err(|_| "expected `true` or `false`".to_owned()),
-        TypeSchema::I64 => raw
-            .parse::<i64>()
-            .map(Value::I64)
-            .map_err(|_| "expected an integer".to_owned()),
-        TypeSchema::F64 => raw
-            .parse::<f64>()
-            .map(Value::F64)
-            .map_err(|_| "expected a floating-point number".to_owned()),
-        TypeSchema::String => Ok(Value::String(raw.to_owned())),
-        TypeSchema::Duration => parse_duration(raw)
-            .map(Value::Duration)
-            .ok_or_else(|| "expected a duration such as `100ms` or `1s`".to_owned()),
-        other => Err(format!("input type `{other}` is not runnable")),
-    }
-}
-
 fn parse_duration(raw: &str) -> Option<Duration> {
     let raw = raw.trim();
     let (number, factor) = if let Some(number) = raw.strip_suffix("ns") {
@@ -2313,19 +2248,8 @@ fn parse_duration(raw: &str) -> Option<Duration> {
     Some(Duration::from_nanos(nanos.round() as i64))
 }
 
-fn emit_value(exec: &mut Executor, endpoint: &Endpoint, value: Value) -> Result<(), ExecError> {
-    match value {
-        Value::Unit => exec.emit(endpoint, ()),
-        Value::Bool(value) => exec.emit(endpoint, value),
-        Value::I64(value) => exec.emit(endpoint, value),
-        Value::F64(value) => exec.emit(endpoint, value),
-        Value::String(value) => exec.emit(endpoint, value),
-        Value::Duration(value) => exec.emit(endpoint, value),
-    }
-}
-
-fn render_runtime_diagnostics(exec: &Executor) {
-    for diagnostic in exec.diagnostics() {
+fn render_runtime_diagnostics(session: &SimulationSession) {
+    for diagnostic in session.diagnostics() {
         println!("{}", format_runtime_diagnostic(diagnostic));
     }
 }
@@ -2334,29 +2258,34 @@ fn format_runtime_diagnostic(diagnostic: &RuntimeDiagnostic) -> String {
     diagnostic.to_string()
 }
 
-fn print_run(graph: &Graph, exec: &Executor, schedules: usize) {
+fn print_run(
+    graph: &Graph,
+    session: &SimulationSession,
+    schedules: usize,
+    effects: &[EffectRecord],
+) {
     println!("graph: {}", graph.name);
-    println!("commits: {}", exec.commits().len());
+    println!("commits: {}", session.commits().len());
     println!("schedules: {schedules}");
-    if let Some(tag) = exec.commits().last() {
+    if let Some(tag) = session.commits().last() {
         println!("last tag: {tag}");
     }
     println!("outputs:");
     for operator in &graph.operators {
         for port in operator.outputs() {
             let endpoint = Endpoint::new(operator.id.clone(), &port.name);
-            let value = exec
-                .latest(&endpoint)
+            let value = session
+                .committed(&endpoint)
                 .map(ToString::to_string)
                 .unwrap_or_else(|| "<absent>".to_owned());
             println!("  {endpoint} = {value}");
         }
     }
-    if exec.effects().is_empty() {
+    if effects.is_empty() {
         println!("effects: none");
     } else {
         println!("effects:");
-        for effect in exec.effects() {
+        for effect in effects {
             println!("  {}", format_effect(effect));
         }
     }
@@ -2375,7 +2304,12 @@ fn format_effect(effect: &EffectRecord) -> String {
     )
 }
 
-fn print_run_json(graph: &Graph, exec: &Executor, schedules: usize) {
+fn print_run_json(
+    graph: &Graph,
+    session: &SimulationSession,
+    schedules: usize,
+    effects: &[EffectRecord],
+) {
     let outputs = graph
         .operators
         .iter()
@@ -2385,25 +2319,24 @@ fn print_run_json(graph: &Graph, exec: &Executor, schedules: usize) {
                 format!(
                     "{{\"endpoint\":{},\"value\":{}}}",
                     json_string(&endpoint.to_string()),
-                    json_value(exec.latest(&endpoint))
+                    json_value(session.committed(&endpoint))
                 )
             })
         })
         .collect::<Vec<_>>()
         .join(",");
-    let effects = exec
-        .effects()
+    let effects = effects
         .iter()
         .map(json_effect)
         .collect::<Vec<_>>()
         .join(",");
-    let diagnostics = exec
+    let diagnostics = session
         .diagnostics()
         .iter()
         .map(json_diagnostic)
         .collect::<Vec<_>>()
         .join(",");
-    let last_tag = exec
+    let last_tag = session
         .commits()
         .last()
         .map(|tag| json_string(&tag.to_string()))
@@ -2411,7 +2344,7 @@ fn print_run_json(graph: &Graph, exec: &Executor, schedules: usize) {
     println!(
         "{{\"graph\":{},\"commits\":{},\"schedules\":{},\"last_tag\":{},\"outputs\":[{}],\"effects\":[{}],\"diagnostics\":[{}]}}",
         json_string(&graph.name),
-        exec.commits().len(),
+        session.commits().len(),
         schedules,
         last_tag,
         outputs,
@@ -2517,7 +2450,7 @@ impl Host {
         self
     }
     pub fn run(self, args: impl IntoIterator<Item = String>) -> ExitCode {
-        let mut registry = builtin_registry(Some("demo"));
+        let mut registry = registry_for(Some("demo"));
         for module in self.modules {
             if let Err(error) = register_module(&mut registry, module) {
                 eprintln!("fugue: {error}");
@@ -2530,7 +2463,7 @@ impl Host {
 
 pub fn run_builtin() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    run_entry(&args, builtin_registry(Some("demo")))
+    run_entry(&args, registry_for(Some("demo")))
 }
 
 pub fn run_entry(args: &[String], registry: Registry) -> ExitCode {

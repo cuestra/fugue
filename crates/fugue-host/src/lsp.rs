@@ -28,7 +28,7 @@ use tower_lsp_server::ls_types::{
 };
 use tower_lsp_server::{Client, LanguageServer, LspService, Server};
 
-use super::builtin_registry;
+use super::registry_for;
 use crate::packages::{self, PackageOptions, PackageReport};
 
 #[derive(Clone, Debug)]
@@ -101,7 +101,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         index += 1;
     }
 
-    let registry = builtin_registry(registry_name.as_deref());
+    let registry = registry_for(registry_name.as_deref());
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

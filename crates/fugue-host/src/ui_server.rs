@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fugue_ir::{Endpoint, Graph, Value};
-use fugue_runtime::Executor;
 use fugue_ui::{HeadlessUi, Panel, UiCommand};
 use serde_json::{Map, Value as JsonValue, json};
+
+use crate::session::SimulationSession;
 
 pub struct UiBridge {
     pub ui: HeadlessUi,
@@ -59,7 +60,7 @@ pub fn start(
     Ok((runtime, addr, token))
 }
 
-pub fn refresh(exec: &Executor, runtime: &UiRuntime) {
+pub fn refresh(session: &SimulationSession, runtime: &UiRuntime) {
     let mut values = BTreeMap::new();
     for row in &runtime.panel.rows {
         for column in &row.columns {
@@ -70,7 +71,7 @@ pub fn refresh(exec: &Executor, runtime: &UiRuntime) {
                 let Some((operator, port)) = widget.value.rsplit_once('.') else {
                     continue;
                 };
-                if let Some(value) = exec.latest(&Endpoint::new(operator, port)) {
+                if let Some(value) = session.committed(&Endpoint::new(operator, port)) {
                     values.insert(widget.value.clone(), value.clone());
                 }
             }
@@ -79,11 +80,15 @@ pub fn refresh(exec: &Executor, runtime: &UiRuntime) {
     if let Ok(mut bridge) = runtime.bridge.lock() {
         bridge
             .ui
-            .apply_snapshot(exec.commits().len() as u64, values);
+            .apply_snapshot(session.commits().len() as u64, values);
     }
 }
 
-pub fn drain(exec: &mut Executor, graph: &Graph, runtime: &UiRuntime) -> Result<(), String> {
+pub fn drain(
+    session: &mut SimulationSession,
+    graph: &Graph,
+    runtime: &UiRuntime,
+) -> Result<(), String> {
     let commands = runtime
         .bridge
         .lock()
@@ -112,7 +117,7 @@ pub fn drain(exec: &mut Executor, graph: &Graph, runtime: &UiRuntime) -> Result<
             );
             continue;
         };
-        if let Err(error) = crate::emit_value(exec, endpoint, command.payload.clone()) {
+        if let Err(error) = session.inject_input_endpoint(endpoint, command.payload.clone()) {
             eprintln!(
                 "fugue ui: command `{}` rejected by runtime: {error}",
                 command.command_id

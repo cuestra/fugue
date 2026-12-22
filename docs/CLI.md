@@ -381,6 +381,20 @@ result in memory without opening an sACN socket or any other physical adapter.
 Passing `--sacn HOST:PORT` is the explicit opt-in that transmits the resulting
 frames.
 
+### Embedding `run` and `sim`
+
+`fugue run` and `fugue sim` orchestrate execution through
+`fugue_host::session::SimulationSession`. The same library API is available to
+browsers, agent tools and nodes:
+
+* `MemoryProject` compiles an entry source and its `MemoryPackage` values
+  entirely in memory, without filesystem access;
+* `SimulationSession` starts the compiled graph, injects capability-authorized
+  inputs, advances logical time, resets, reads committed values, and drains
+  effects, diagnostics and trace entries;
+* the session returns structured data only: wall-clock pacing, devices and
+  printing remain with the caller (the CLI supplies those around the session).
+
 ### `viz`
 
 Opens the first validated `spatial::Scene` in a read-only Bevy viewport. In live
