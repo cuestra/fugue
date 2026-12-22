@@ -537,3 +537,83 @@ Pure tests use `test "name" { let ...; BoolExpression }`. They run on a fresh
 bounded evaluator with no graph or effects. `fugue test FILE...` reports test
 name and source span on failure and exits non-zero unless all selected tests
 pass.
+
+### 14.5 Package validators
+
+Packages declare domain validators in `fugue.toml`:
+
+```toml
+[[validators]]
+name = "scene.hierarchy"
+schema = "spatial::Scene"
+function = "validate_scene"
+order = 10
+# optional:
+# asset = "Gdtf"
+```
+
+Each entry has a unique `name`, a package-local pure `function`, an optional
+`order` (default 100, ascending, tie-broken by package name and declaration
+order), and either a `schema` or no schema for a graph-wide validator. A
+schema validator runs once for every structure whose schema is the declared
+record schema (canonical package-qualified names match existing descriptor
+aliases). A graph-wide validator runs once per graph. The optional `asset`
+names an asset kind whose prepared records are passed as an extra argument.
+
+Validation context records live in the `check` standard package:
+
+```text
+record Diagnostic { code: String; message: String; }
+record Descriptor { id: String; schema: String; }
+record Structure { id: String; schema: String; }
+record Operator { id: String; kind: String; version: String; execution: String; }
+record Port { operator: String; port: String; direction: String; ty: String; }
+record Asset { name: String; kind: String; locator: String; }
+record GraphSummary {
+    name: String;
+    structures: List<Structure>;
+    operators: List<Operator>;
+    ports: List<Port>;
+    inputs: List<String>;
+    exports: List<String>;
+    assets: List<Asset>;
+}
+```
+
+Descriptor payloads use the record type declared by the package for that schema
+(for example `spatial::Scene`, `ui::Panel` or `lighting::Patch`). The host
+converts `StructureValue` to the typed record through the strict value
+conversion boundary; descriptor decoding/shape failures are reported before the
+validator is called. The descriptor id and schema are passed separately as
+`check::Descriptor`, and `GraphSummary` is an immutable projection built once
+from the compiled graph. Pure functions cannot mutate the graph, device state
+or validation context.
+
+The supported validator signatures are:
+
+```text
+// schema validator
+fn validate_scene(
+    descriptor: check::Descriptor,
+    payload: spatial::Scene,
+    graph: check::GraphSummary,
+) -> List<check::Diagnostic>
+
+// graph-wide validator
+fn validate_graph(graph: check::GraphSummary) -> List<check::Diagnostic>
+```
+
+When `asset = "Kind"` is declared, the prepared typed asset map is the final
+parameter. Asset preparation (file access, GDTF parsing and channel data) stays
+in trusted Rust code; pure validators receive only immutable records through
+the milestone 14 typed boundary.
+
+The host resolves every declared validator when packages load, checks the
+signature against its contract, and runs validators in deterministic order before
+execution. Missing functions, signature mismatches, malformed results, unknown
+diagnostic codes or exhausted budgets fail closed with stable diagnostics; no
+Rust fallback implementation runs. Validators return diagnostics only: they
+cannot suppress core graph validation, grant capabilities, mutate graph state or
+authorize effects. Users replace rules by overriding the package through normal
+package selection or add house rules by declaring additional validators in
+another package.

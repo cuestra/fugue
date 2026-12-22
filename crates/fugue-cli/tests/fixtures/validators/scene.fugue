@@ -1,0 +1,17 @@
+import spatial;
+
+structure venue: spatial::Scene = spatial::Scene {
+    objects: [
+        spatial::Object {
+            id: "a";
+            schema: "";
+            parent: "missing";
+            geometry: "";
+            position: spatial::Vec3 { x: 0.0; y: 0.0; z: 0.0; };
+            properties: [
+                spatial::Property { name: "level"; port: "missing.out"; },
+                spatial::Property { name: "level"; port: "bad"; },
+            ];
+        },
+    ];
+};

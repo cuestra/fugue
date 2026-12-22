@@ -133,6 +133,29 @@ absent, sorted `.fugue` files are used. Manifests carry semver versions and
 optional `[dependencies]`; `fugue lock` pins the resolved package versions and
 relative sources in `fugue.lock`. Package digests remain deferred.
 
+Manifests may also declare domain validators:
+
+```toml
+[[validators]]
+name = "scene.hierarchy"
+schema = "spatial::Scene"
+function = "validate_scene"
+order = 10
+```
+
+A validator names a package pure function and optionally a structural schema
+and asset kind. The host loads declarations in the manifest, checks their
+signatures against the `check` package context records (`Descriptor`,
+`GraphSummary`, `Diagnostic`), and runs them in deterministic order. Schema
+validators receive the typed descriptor payload plus the descriptor identity and
+read-only graph summary; graph-wide validators receive the summary alone. Asset
+preparation remains in Rust and enters pure code only as typed immutable
+records. Declared validators fail closed on missing functions, signature or
+result mismatches and exhausted budgets. Core `fugue_ir::validate` still runs
+whatever validators report, and validators cannot mutate the graph or grant
+capabilities. Users override a built-in rule set with package selection or add
+house rules in another package.
+
 ### Events and handlers
 
 An `event` binding instantiates an operator whose output is `Event<T>`:
@@ -288,8 +311,11 @@ structure stage: Scene = Scene {
 
 The value is type-checked through the existing record/list elaboration path and
 lowered to `Graph.structures` as a `StructureValue` tree. Structure ids and
-schemas are validated by the core graph; domain validators such as scene
-hierarchy checks belong to library crates. Structures participate in the
+schemas are validated by the core graph. Domain validators for scene, UI panel
+and lighting patch descriptors are declared by source packages and invoked by
+the shared host validator runner; their descriptor payloads are converted to the
+schema's typed package record, while descriptor shape/decoding failures are
+reported by the host before policy evaluation. Structures participate in the
 deployment revision and are excluded from executable scheduling.
 
 ### Scalar expressions
