@@ -1,0 +1,40 @@
+import ui;
+
+structure controls: ui::Panel = ui::Panel {
+    id: "";
+    title: "Bad";
+    rows: [
+        ui::Row {
+            id: "r";
+            columns: [
+                ui::Column {
+                    id: "r";
+                    widgets: [
+                        ui::Widget {
+                            id: "level";
+                            kind: "slider";
+                            label: "Level";
+                            text: "";
+                            min: 1.0;
+                            max: 0.0;
+                            value: "";
+                            command: "";
+                            capability: "";
+                        },
+                        ui::Widget {
+                            id: "mystery";
+                            kind: "knob";
+                            label: "";
+                            text: "";
+                            min: 0.0;
+                            max: 0.0;
+                            value: "";
+                            command: "";
+                            capability: "";
+                        },
+                    ];
+                },
+            ];
+        },
+    ];
+};

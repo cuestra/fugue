@@ -91,13 +91,25 @@ reported even when no patch references them.
 ### `check`
 
 Parses, resolves, lowers and validates the source, then prints diagnostics.
-Spatial scene structures are additionally checked for unique IDs, parent
-existence/cycles and resolvable property ports. Lighting patches are checked
-against GDTF profiles under the source directory's `assets/` root or
-`--asset-root DIR`: duplicate IDs, missing profiles/modes, universe/address
-ranges, channel footprints, overlapping patches and pan/tilt limits, including
-compatibility with the selected GDTF mode's physical travel. Warnings do not fail
-the command unless `--deny-warnings` is given.
+After core `fugue_ir::validate`, declared package validators run in deterministic
+order. Spatial scene structures are checked for unique IDs, parent
+existence/cycles and resolvable property ports. UI panels are checked for unique
+IDs, known widget kinds, slider ranges and interactive widget command/capability
+metadata. Lighting patches are checked against GDTF profiles under the source
+directory's `assets/` root or `--asset-root DIR`: duplicate IDs, missing
+profiles/modes, universe/address ranges, channel footprints, overlapping patches
+and pan/tilt limits, including compatibility with the selected GDTF mode's
+physical travel. Warnings do not fail the command unless `--deny-warnings` is
+given.
+
+Validators are declared by source packages in `fugue.toml` (`[[validators]]`)
+and receive typed descriptor payloads plus the read-only `check::GraphSummary`
+context. A missing validator function, signature mismatch, malformed result or
+exhausted evaluation budget is an error; there is never a Rust fallback
+implementation. Replacing a package with `--package` (or adding a package with
+additional `[[validators]]` entries) replaces or extends the reported rules
+without rebuilding the host. Core Rust graph validation always runs and
+validators cannot suppress it.
 
 ```sh
 cat > /tmp/level.fugue <<'EOF'
@@ -416,8 +428,9 @@ Runs the Fugue language server over stdio. The server is built on
 `tower-lsp-server`; it provides compiler diagnostics, whole-document formatting,
 completion for keywords/operators/package modules, hover for registry operators
 and packages, local declaration definitions and document symbols. It uses
-full-document text synchronization and shares the `fugue fmt` formatter with the
-CLI. It accepts the same package discovery options as `check`:
+full-document text synchronization and shares the `fugue fmt` formatter and the
+package validator runner with the CLI. It accepts the same package discovery
+options as `check`:
 
 ```sh
 fugue lsp
