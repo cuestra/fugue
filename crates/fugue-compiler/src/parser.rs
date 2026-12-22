@@ -207,7 +207,19 @@ impl Parser {
         }
         self.expect_punct(TokenKind::RArrow)?;
         let return_type = self.parse_type()?;
+        let body = self.parse_function_block()?;
+        Ok(FunctionDecl {
+            name,
+            params,
+            return_type,
+            body,
+            span: start.join(self.previous_span()),
+        })
+    }
+
+    fn parse_function_block(&mut self) -> Result<Expr, ParseError> {
         self.expect_punct(TokenKind::LBrace)?;
+        let start = self.previous_span();
         let mut bindings = Vec::new();
         while self.eat_ident("let") {
             let binding_start = self.previous_span();
@@ -229,24 +241,16 @@ impl Parser {
         }
         let result = self.parse_expr()?;
         self.expect_punct(TokenKind::RBrace)?;
-        Ok(FunctionDecl {
-            name,
-            params,
-            return_type,
-            body: Expr::Block {
-                bindings,
-                result: Box::new(result),
-                span: start.join(self.previous_span()),
-            },
+        Ok(Expr::Block {
+            bindings,
+            result: Box::new(result),
             span: start.join(self.previous_span()),
         })
     }
 
     fn parse_if(&mut self, start: Span) -> Result<Expr, ParseError> {
         let condition = self.parse_expr()?;
-        self.expect_punct(TokenKind::LBrace)?;
-        let then_branch = self.parse_expr()?;
-        self.expect_punct(TokenKind::RBrace)?;
+        let then_branch = self.parse_function_block()?;
         if !self.eat_ident("else") {
             return Err(self.error_here("`if` expressions need an `else` branch"));
         }
@@ -254,10 +258,7 @@ impl Parser {
             let else_start = self.previous_span();
             self.parse_if(else_start)?
         } else {
-            self.expect_punct(TokenKind::LBrace)?;
-            let branch = self.parse_expr()?;
-            self.expect_punct(TokenKind::RBrace)?;
-            branch
+            self.parse_function_block()?
         };
         Ok(Expr::If {
             condition: Box::new(condition),

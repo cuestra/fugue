@@ -118,7 +118,7 @@ fn restore_virtual(preset: EntryPreset, production: String, production_version: 
             preset: preset.id;
             cue: preset.cue;
             timeline_ns: preset.timeline_ns;
-            signals: map.values(list.index_by(preset.signals, "signal_port"));
+            signals: map.values(list.index_by(preset.signals, signal_port));
         })
     }
 }
@@ -161,10 +161,11 @@ fn reconcile_live(preset: EntryPreset, production: String, production_version: S
         }
     }
     else {
+        let changed = list.filter_map_with(preset.signals, live_signal, current);
         LiveReport {
             preset: preset.id;
             compatible: true;
-            differences: map.values(list.index_by(list.filter_map_with(preset.signals, "live_signal", current), "difference_port"));
+            differences: map.values(list.index_by(changed, difference_port));
         }
     }
 }

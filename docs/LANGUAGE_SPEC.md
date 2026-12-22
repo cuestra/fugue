@@ -268,7 +268,7 @@ fn name(a: Type, b: Type) -> Type {
 }
 ```
 
-A function body is a sequence of immutable `let` bindings followed by one
+Each function body and each conditional branch is a sequence of immutable `let` bindings followed by one
 result expression. Bindings are lexically scoped and may shadow earlier local
 names in the same function. `if` is an expression and MUST have an `else`
 branch; only the selected branch is evaluated. Parameters are typed and
@@ -292,9 +292,9 @@ constructors:
 list.length(List<T>) -> I64
 list.is_empty(List<T>) -> Bool
 list.append(List<T>, T) -> List<T>
-list.filter_with(List<T>, String, U) -> List<T>          // helper (T, U) -> Bool
-list.find_with(List<T>, String, U) -> Option<T>          // helper (T, U) -> Bool
-list.fold_with(List<T>, A, String, U) -> A               // helper (A, T, U) -> A
+list.filter_with(List<T>, helper, U) -> List<T>          // helper (T, U) -> Bool
+list.find_with(List<T>, helper, U) -> Option<T>          // helper (T, U) -> Bool
+list.fold_with(List<T>, A, helper, U) -> A               // helper (A, T, U) -> A
 map.get(Map<T>, String) -> Option<T>
 list.index_by(List<T>, key) -> Map<T>                    // last value per String key wins
 list.filter_map_with(List<T>, helper, A) -> List<U>      // keep Some(U) in input order
@@ -310,8 +310,8 @@ result.value(Result<T, E>) -> T                          // E_PURE_RESULT on Err
 result.error(Result<T, E>) -> E                          // E_PURE_RESULT on Ok
 ```
 
-The string argument to `list.filter_with`, `list.find_with` and
-`list.fold_with` names a package function; it is resolved and type-checked
+Collection callbacks accept a bare or package-qualified function path.
+Legacy literal names are also accepted. Each callback is resolved and type-checked
 before any evaluation. Collection operations are immutable and cannot
 instantiate graph operators or schedule actions. A function MUST NOT access
 graph state, logical or wall clocks, randomness, device handles or effects;

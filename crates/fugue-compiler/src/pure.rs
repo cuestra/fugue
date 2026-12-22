@@ -1583,6 +1583,11 @@ impl<'a> Checker<'a> {
                 let function_index = if is_fold { 2 } else { 1 };
                 let extra_index = if is_fold { 3 } else { 2 };
                 let function_name = match &args[function_index].value {
+                    Expr::Path {
+                        segments,
+                        qualified,
+                        ..
+                    } if segments.len() == 1 || *qualified => segments.join("::"),
                     Expr::Literal {
                         value: Literal::String(name),
                         ..
@@ -1590,7 +1595,7 @@ impl<'a> Checker<'a> {
                     _ => {
                         return Err(self.error(
                             "E_PURE_CALL",
-                            "collection function argument must be a string literal name",
+                            "collection function argument must name a function",
                             args[function_index].span,
                         ));
                     }
@@ -1642,7 +1647,7 @@ impl<'a> Checker<'a> {
                         CallTarget::Builtin(builtin),
                         vec![list],
                         ty,
-                        Some(function_index),
+                        Some((function_index, key)),
                     )
                 } else {
                     let extra = self.check_expr(
@@ -1675,7 +1680,7 @@ impl<'a> Checker<'a> {
                             CallTarget::Builtin(builtin),
                             vec![list, extra],
                             PureType::List(inner.clone()),
-                            Some(function_index),
+                            Some((function_index, key)),
                         )
                     } else if is_fold {
                         let initial = self.check_expr(&args[1].value, Some(&helper_param(0)))?;
@@ -1712,7 +1717,7 @@ impl<'a> Checker<'a> {
                             CallTarget::Builtin("list.fold_with"),
                             vec![list, initial, extra],
                             target_fn.return_type.clone(),
-                            Some(function_index),
+                            Some((function_index, key)),
                         )
                     } else {
                         let expected_element = helper_param(0);
@@ -1746,7 +1751,7 @@ impl<'a> Checker<'a> {
                             CallTarget::Builtin(builtin),
                             vec![list, extra],
                             ty,
-                            Some(function_index),
+                            Some((function_index, key)),
                         )
                     }
                 }
@@ -1762,22 +1767,7 @@ impl<'a> Checker<'a> {
         // Collection calls carry the resolved helper key as a final synthetic
         // string argument for evaluation.
         let (target_kind, mut typed_args, ty, helper_index) = target;
-        if let Some(function_index) = helper_index {
-            let function_name = match &args[function_index].value {
-                Expr::Literal {
-                    value: Literal::String(name),
-                    ..
-                } => name.clone(),
-                _ => unreachable!("checked above"),
-            };
-            let key = self
-                .env
-                .lookup_function(&self.package, &function_name)
-                .map_err(|mut e| {
-                    e.span = Some(args[function_index].span);
-                    e.function = Some(self.function.clone());
-                    e
-                })?;
+        if let Some((function_index, key)) = helper_index {
             typed_args.insert(
                 function_index,
                 TypedExpr {
@@ -3229,6 +3219,23 @@ fn count(values: List<F64>) -> I64 { list.length(values) }
                 PureValue::F64(2.0),
                 PureValue::F64(1.0)
             ])
+        );
+    }
+
+    #[test]
+    fn branch_locals_and_typed_callbacks_round_trip() {
+        let source=crate::format_source("fn yes(v: F64, min: F64) -> Bool { v > min }
+ fn run() -> List<F64> { let n=1.0; if true { let values=[n,2.0]; list.filter_with(values, yes, n) } else { [] } }").unwrap();
+        assert_eq!(
+            call(&package(&source), "testpkg", "run", vec![]).unwrap(),
+            PureValue::List(vec![PureValue::F64(2.0)])
+        );
+        assert!(!check_all(&package(&source.replace("yes, n", "missing, n"))).is_empty());
+        assert!(
+            !check_all(&package(
+                "fn leak() -> F64 { if true { let n=1.0; n } else { n } }"
+            ))
+            .is_empty()
         );
     }
 }
