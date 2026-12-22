@@ -360,6 +360,9 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - `examples/sequence-cancel.fugue` stops before later steps and leaves no trace
   of the cancelled actions;
 - `examples/stateful-counter.fugue` runs a one-shot timer through module state;
+- `examples/native-semver.fugue` calls a registered native pure function wrapping
+  the crates.io `semver` crate; typed `FugueValue` conversions and export handles
+  replace the venue/rehearsal handwritten adapters;
 - `examples/cue-console.fugue` drives the interactive `cue::Player` through
   authorized UI commands and host events;
 - `tests/handlers.rs` checks atomic budget boundaries and records timings;
@@ -374,4 +377,6 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - record defaults and optional fields, runtime records as graph ports,
   auto-follow state updates, and runtime action values;
 - `Stream`/UI/spatial package libraries;
-- native package manifests and registry-backed package artifacts.
+- native package manifests and registry-backed package artifacts; native pure
+  functions are statically registered and `fugue-cli` still provides the demo
+  registry (Cargo-backed host packages are milestone 16).

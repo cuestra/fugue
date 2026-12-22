@@ -35,7 +35,7 @@ fn derived_records_round_trip_and_report_paths() {
         && let Some(PureValue::List(values)) = child.get_mut("values")
         && let Some(PureValue::Option(Some(item))) = values.get_mut(0)
     {
-        *item = Box::new(PureValue::String("wrong".to_owned()));
+        **item = PureValue::String("wrong".to_owned());
     }
     let error = Parent::from_pure(&broken).unwrap_err();
     assert!(error.path.contains("child.values[0]"), "{}", error.path);

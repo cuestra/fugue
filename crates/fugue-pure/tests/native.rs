@@ -75,3 +75,29 @@ fn native_errors_panics_bounds_and_costs_are_faults() {
     let value = env.eval_expression(&expr, &locals, &limits).unwrap();
     assert_eq!(value, PureValue::String("ok".to_owned()));
 }
+
+#[test]
+#[ignore]
+fn native_timings() {
+    use std::time::Instant;
+    let limits = EvalLimits::default();
+    let locals = std::collections::BTreeMap::new();
+    let (mut env, expr) = native_expr(10, 64, |args| match &args[0] {
+        PureValue::String(value) => Ok(PureValue::String(value.clone())),
+        _ => Err("expected String".to_owned()),
+    });
+    for _ in 0..100 {
+        let _ = env.eval_expression(&expr, &locals, &limits).unwrap();
+    }
+    let iterations = 10_000;
+    let start = Instant::now();
+    for _ in 0..iterations {
+        let _ = env.eval_expression(&expr, &locals, &limits).unwrap();
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "native_timings: {iterations} calls in {:.3} ms, average {:.2} us/call",
+        elapsed.as_secs_f64() * 1000.0,
+        elapsed.as_secs_f64() * 1_000_000.0 / iterations as f64
+    );
+}

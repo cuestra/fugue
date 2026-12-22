@@ -256,6 +256,7 @@ fugue run examples/sequence-look.fugue             # real-time, 12 seconds
 fugue run examples/sequence-look.fugue --virtual   # instant replay
 fugue run examples/audio-lighting.fugue --virtual --sacn 127.0.0.1:5568
 fugue run examples/audio-lighting.fugue --virtual --osc 127.0.0.1:9000
+fugue run examples/native-semver.fugue --input 'go.out=1.2.3' --virtual
 fugue run examples/audio-player.fugue --virtual
 # Requires a build with --features cpal-backend:
 cargo run -p fugue-cli --features cpal-backend --bin fugue -- \
@@ -466,6 +467,7 @@ faithfully.
 | `record Name { field: Type; ... }` | elaboration-time record type; usable in `List<T>` and record constructors |
 | `structure name: Type = constructor;` | elaboration-time structural descriptor lowered to `Graph.structures`; included in the revision |
 | `let a = => { ... };` | elaboration-time action value; use `do a;` in a handler |
+| native pure calls such as `semver::parse(text)` | resolved against host-registered `NativeDescriptor` signatures; host-only by default, reactive-safe opt-in, graph requirements checked before run/replay |
 | `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period, priority?)` is periodic, `time::after(delay, priority?)` is one-shot and `host::event(priority?)` is a capability-gated host event input; `T` must be a supported scalar |
 | `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; private scalar/record `state`, `on` handlers and `expand` blocks are expanded |
 | `expand (index, item) in list` | elaboration-time unroll of a finite `List<Step>`; items and fields are type-checked |

@@ -1,6 +1,6 @@
 # Milestone 14 — A typed boundary between Rust and Fugue
 
-**Status — proposed.** This is the second milestone of the
+**Status — implemented.** This is the second milestone of the
 [roadmap](ROADMAP.md). It makes calls in both directions typed and checked
 before execution, so Rust hosts need generated conversions instead of
 handwritten encoders and Fugue packages can call bounded pure Rust functions.
@@ -279,3 +279,66 @@ a new runtime extension mechanism.
    one venue call path before touching rehearsal.
 3. Add native pure signature resolution and a host-only `semver` wrapper, then
    decide from measurements whether any example needs reactive-safe status.
+
+## 9. Implementation record
+
+| Step | Delivered |
+|---|---|
+| 14.1 | Boundary specification in LANGUAGE_SPEC.md §14.3 and SEMANTICS.md §16; baseline adapter sizes and frozen venue/rehearsal parity fixtures |
+| 14.2 | `FugueValue` trait, scalar/collection/result conversions, strict path errors and `#[derive(FugueValue)]` in `fugue-derive` |
+| 14.3 | Typed `ExportHandle` resolution and calls with load-time signature checks, result conversion and stale-handle rejection |
+| 14.4 | Venue and rehearsal policies migrated to typed handles; handwritten `Encode`/`record!` encoders and deep decoders removed; rehearsal oracle gated behind test/oracle feature |
+| 14.5 | Native pure descriptors, registry registration, interface digests, graph native requirements and executor requirement checks |
+| 14.6 | Native call resolution/type-checking, graph requirement collection, source spans and host-only reactive rejection |
+| 14.7 | Cost charging, input/result bounds, error/panic faults, and the crates.io `semver` native example through `fugue run` |
+| 14.8 | Native timing harness, release measurements, verification and documentation |
+
+### Boundary notes
+
+Strict conversions reject missing/extra record fields, wrong variants and
+out-of-range `u16` host values; record names compare by package-qualified or
+short name. The venue Rust `u16` universe/address fields convert through an
+explicit range-checked `FugueValue` implementation because the package schema is
+`F64`. Native registration currently keeps one active version per function name;
+duplicate names are rejected. Native calls default to host-only; the `semver`
+example is explicitly registered reactive-safe because it is bounded and pure.
+
+`Graph.native_requirements` are included in deployment revision hashing.
+`Executor::new` and replay compare them by name, version, signature, digest,
+cost, bounds and reaction profile before execution. Native errors map to
+`E_NATIVE`, panics to `E_NATIVE_PANIC`, type mismatches to `E_NATIVE_TYPE` and
+cost/size overflow to `E_NATIVE_BUDGET` or `E_PURE_BUDGET`; all discard the
+handler/operator tag without partial output.
+
+### Verification and measured costs
+
+`cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`
+and `cargo fmt --all --check` pass. New coverage includes derived conversion
+paths, typed export signature/stale/value failures, native registry duplicate
+and graph requirement checks, compiler native arity/reactive-policy tests,
+native error/panic/type/budget boundaries, and the `native-semver.fugue` CLI
+example.
+
+Code size after migration:
+
+* `crates/fugue-venue/src/policy.rs`: 374 → 399 lines; all handwritten `Encode`
+  impls, `record!` macros and nested decode helpers were removed, replaced by
+  typed record structs and export handles (more declarations, less manual value
+  manipulation).
+* `crates/fugue-rehearsal/src/lib.rs`: 1,237 → 1,109 lines, including removal of
+  `preset_value`, record decoders and manual signature checks.
+
+Release timings on one Linux host:
+
+* Native pure call dispatch (simple String echo, including `catch_unwind`,
+  bounds, budget charge and value checks): 10,000 calls in 2.43 ms, **0.24 µs
+  per call**.
+* Rehearsal cold package load 347 µs; 1,000-signal restore 1.70 ms and live
+  reconciliation 4.27 ms.
+* Venue cold load 1.63 ms; 1,000-role validation 12.8 ms, resolution 67.9 ms,
+  comparison 27.9 ms. These remain bounded-evaluator costs with typed boundary
+  conversion included on the host side; wall-clock numbers vary by machine.
+
+Deferred from the plan: generic Rust structs in the derive, enum mapping (waits
+for milestone 15), multiple active native versions per name, dynamic/WASM native
+loading, and Cargo-provided native module manifests (milestone 16).

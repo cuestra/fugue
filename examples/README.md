@@ -15,6 +15,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `sequence-action.fugue` | A `time::Sequence` that schedules typed effect actions. |
 | `sequence-cancel.fugue` | A `time::Sequence` stopped at 1s: later steps never run or enter the trace. |
 | `stateful-counter.fugue` | A `time::after` one-shot driving a module state cell. |
+| `native-semver.fugue` | A pure function calling the registered crates.io `semver::parse` native function. |
 | `scalar-math.fugue` | Scalar arithmetic expressions and native `math.atan2` lowering to pure operators. |
 | `scene-structure.fugue` | A generic structural descriptor with nested records and a list. |
 | `spatial-transform.fugue` | Nested 2D transforms and `Aim2D` written in `lib/fugue/spatial`. |
