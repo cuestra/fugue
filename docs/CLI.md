@@ -45,6 +45,7 @@ fugue run FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATIO
 fugue sim FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--sacn HOST:PORT] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
 fugue viz FILE [--output PATH] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]
 fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]
+fugue bundle | node | deploy | stop | rollback | status   (see §9)
 fugue --version
 fugue help
 ```
@@ -646,9 +647,8 @@ trip, plus registry and package introspection output.
   timing. The implemented subset is documented in `docs/LIGHTING.md`.
 * Explicit output/capture bindings, export inference and textual delayed edges.
 * `fugue deploy` and a live REPL plus richer editor features beyond
-  diagnostics and whole-document formatting. The milestone-18 deployment
-  command and bundle contract is specified in §9 and
-  [`docs/DISTRIBUTED.md`](DISTRIBUTED.md) §§11–16, but is not implemented yet.
+  diagnostics and whole-document formatting. Deployment commands are in
+  §9, with a step-by-step guide in [`docs/DEPLOYMENT.md`](DEPLOYMENT.md).
 * Canonical graph artifact serialization; `build --json` is a summary.
 * Complete parser error recovery.
 * `OperatorInstance::source` metadata population; diagnostic spans are already
@@ -665,10 +665,9 @@ records exact native entries. Cargo remains the resolver and builder for Rust
 dependencies. `fugue host new DIR` generates a project binary using the
 standard host command surface.
 
-## 9. Deployment commands and bundles (milestone 18 contract)
+## 9. Deployment commands and bundles
 
-**Status:** specified by FUG-41; implementation is FUG-42–46. These commands
-and the bundle format are **not implemented yet**. The normative bundle,
+**Status:** implemented. The normative bundle,
 node-state, trust, release-policy, protocol and error-code contract is in
 [`docs/DISTRIBUTED.md`](DISTRIBUTED.md) §§11–16; this section records the
 command surface, observable results and exit behavior for the CLI.
@@ -676,7 +675,7 @@ command surface, observable results and exit behavior for the CLI.
 ### 9.1 Commands
 
 ```text
-fugue bundle build FILE --out PATH [--node NAME] [--venue FILE] [--deployment FILE] \
+fugue bundle build FILE --out PATH [--version VERSION] [--node NAME] [--venue FILE] [--deployment FILE] \
   [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] \
   [--lockfile PATH] [--locked] [--json]
 fugue bundle verify BUNDLE [--json]
@@ -688,12 +687,20 @@ fugue rollback ADDR --node NAME --ca FILE --cert FILE --key FILE --expect-spki H
 fugue status ADDR --node NAME --ca FILE --cert FILE --key FILE --expect-spki HEX [--json]
 ```
 
+`ADDR` is `HOST:PORT`, where `HOST` is a DNS name or an IP address. The last
+four commands also accept `--listen`: `ADDR` is then a local `IP:PORT` on which
+the command waits up to a minute for the node to connect, for nodes configured
+with `connect`.
+
 `fugue bundle build` packages the source, discovered source packages, assets,
 venue/deployment/binding documents, `fugue.lock`, native requirements and
 validator declarations into a deterministic manifest (`fugue-bundle.json`,
 `manifest_version = 1`) with per-entry BLAKE3 digests and a `content_hash`
-(bundle identity `blake3:<content_hash>`). `--node` defaults to `default` and
-must name the single target node. It includes no compiled graph, certificates
+(bundle identity `blake3:<content_hash>`). `--node` defaults to
+the node the show declares, or `default` if it declares none, and must match a
+declared node. `--version` is a semantic version for display, `0.0.0` by
+default. The build runs every check a node will run, on the packed copy, and
+writes nothing if one fails. It includes no compiled graph, certificates
 or private keys; see DISTRIBUTED §11 for required fields, path rules, limits,
 hash scope and signature reservation.
 
@@ -723,6 +730,11 @@ its initial state; it fails with `E_DEPLOY_NO_ROLLBACK` when there is no
 previous bundle. `status` is read-only and returns the node's runtime state,
 transaction stage, `current`/`previous`/`last_good` identities, release policy,
 health, restart count and last error (DISTRIBUTED §12.4).
+
+`deploy` reports each stage on stderr as it begins (`receiving`, `verifying`,
+`preparing`, `switching`), as a word or, with `--json`, as `{"stage": ...}`.
+stdout holds only the result. After a failed switch the result's `details` say
+whether the previous show was `restored` and what `runtime` the node is in.
 
 All controller commands accept `--json` with `{ok, ...}` on success and
 `{ok:false, code, stage, message}` on failure. Text errors use the existing

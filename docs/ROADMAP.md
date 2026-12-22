@@ -204,6 +204,25 @@ as test-only migration oracles.
 can add a house rule without rebuilding the host, and core Rust validation
 still runs whatever a package reports.
 
+### 18 — Deploy a show to one node
+
+**Contract:** [DISTRIBUTED.md](DISTRIBUTED.md) §§11–16. **Guide:**
+[DEPLOYMENT.md](DEPLOYMENT.md). **Status — implemented.**
+
+**Goal:** send a checked show to a node, which keeps running it on its own.
+
+* Make every graph that can run also plan, and cover all of it in the revision.
+* Pack a show with its packages and assets into a verified bundle.
+* Run it on a long-lived node that survives crashes and lost connections.
+* Switch shows from one command, and restore the old one if the new one fails.
+
+**Done when:** a show using `state`, packages and assets deploys to a separate
+node process and keeps running after the sender disconnects, and a failed
+deployment leaves or restores the previous show.
+
+Shows across several nodes, clock synchronisation, device leases and live edits
+are not included.
+
 ## 5. Deliberately not scheduled
 
 | Feature | Reconsider when |
@@ -221,15 +240,15 @@ still runs whatever a package reports.
 
 14 typed boundary --> 15 library language --> 17 domain rules
         |
-        +-----------> 16 Cargo-backed packages
+        +-----------> 16 Cargo-backed packages --> 18 deployment
 ```
 
 Milestone 13 is first for its user value; 14 does not depend on it. Milestones
 15 and 16 can proceed in either order. If adding third-party crates is more
 urgent than interactive cues, start with 14 and 16.
 
-`fugue deploy` and hardware testing can run alongside. Deployment benefits from
-16, because nodes must agree on native module versions.
+Hardware testing can run alongside. Deployment builds on 16, because nodes must
+agree on native module versions.
 
 ## 7. Risks
 
