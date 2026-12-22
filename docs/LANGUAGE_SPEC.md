@@ -480,3 +480,37 @@ The binding is a draft capability reference until deployment validation and auth
 ## 19. Machine introspection and AI tooling contract
 
 Compiler, SDK and package registry expose machine-readable versioned types, signatures, units, effects, execution constraints, examples and diagnostics with stable codes and source/graph locations. The formatter produces canonical source; partial inspection is supported where possible. Documentation examples should be compiled and tested in CI. Agents may generate source or transactional semantic edits against a pinned draft revision; both paths undergo identical validation. The runtime has no LLM dependency. Tooling distinguishes syntactic, semantic, deployment, behavioral and measured operational validity from human intent alignment. Generated acceptance tests do not independently prove intent; review the behavioral contract and use independent regression tests. Agent access defaults to draft editing and simulation, not arming or live commands. No generated program is declared safe solely because it compiles or passes tests.
+
+### 14.3 Typed Rust boundary and native pure functions
+
+Rust hosts exchange typed values with source package exports through generated
+value conversions. Scalar Rust types map directly to `Unit`, `Bool`, `I64`,
+`F64`, `String` and `Duration`; `Vec<T>`, `Option<T>`, `BTreeMap<String, T>`
+and `Result<T, E>` map to the corresponding pure types; `AssetRef` maps to an
+asset and named-field structs map to package records. Conversions are strict:
+no numeric coercion, missing-field default, extra-field drop or host-handle
+leakage. Conversion errors carry a field/index path.
+
+A host resolves an export handle once against a package snapshot. Resolution
+checks export existence and exact parameter/return types (record names may be
+package-qualified); calls convert arguments, run the bounded evaluator,
+validate the complete result and convert back. Any failure returns an error
+naming the export and source span and never falls back to another
+implementation.
+
+Native pure Rust functions are registered by trusted host modules with a
+qualified name, version, exact signature, interface digest, declared worst-case
+cost, argument/result byte and collection bounds and a reaction profile.
+They must be deterministic, side-effect free, bounded and free of external I/O
+or clocks. The wrapper owns those guarantees; the runtime enforces declared
+bounds and charges cost before invocation. A native error or panic maps to a
+pure-expression fault naming the native function and call span; no partial
+output or state survives. `catch_unwind` containment requires a build that
+unwinds; abort builds cannot contain native panics.
+
+Native functions are host-only by default. A function may be opted into
+reactive use only when it is bounded within the reactive profile; otherwise its
+call in handler expressions or lifted operators is rejected at compile time.
+Graphs record each native requirement with name, version, signature, digest and
+profile. Execution, replay and distributed preparation fail closed when a
+required implementation is absent or incompatible.

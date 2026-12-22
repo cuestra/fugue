@@ -514,3 +514,25 @@ bytes per handler; exhaustion returns `E_PURE_BUDGET` with the handler and span
 and commits nothing. Lifted pure calls over scalar signals run as pointwise
 operators; failures fault and discard the tag, and the graph carries the
 checked functions and sources needed to replay them.
+
+## 16. Native pure functions and typed host exports
+
+A graph records native pure requirements separately from checked Fugue source
+functions. Before execution, `Executor::new` compares every requirement with
+the host `Registry` native functions by name, version, signature and interface
+digest; a missing or incompatible function is a contract mismatch and nothing
+runs. Replay performs the same check through graph construction.
+
+Native evaluation charges the declared cost to the evaluator step budget,
+checks argument and result byte/collection bounds, invokes the trusted wrapper
+inside `catch_unwind` where unwinding is available, validates the returned pure
+shape and converts failures to `E_NATIVE`/`E_NATIVE_PANIC` faults attached to
+the call span. A fault discards its handler or operator tag exactly like a
+Fugue pure error. Host-only native functions are rejected in reactive handlers
+and lifted operators at compilation; reactive-safe registration is explicit.
+
+Typed host export calls resolve and check signatures once, convert strict Rust
+values to pure values, invoke `FunctionEnv::call`, verify the complete result,
+and convert it back. Conversion failures include the nested field or index
+path. No host fallback runs after a missing package, signature mismatch or
+evaluation failure.

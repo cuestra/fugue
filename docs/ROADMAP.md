@@ -87,6 +87,8 @@ worst case. Pure Fugue calls stay out of audio callbacks.
 
 ### 14 — A typed boundary between Rust and Fugue
 
+**Plan:** [MILESTONE_14.md](MILESTONE_14.md).
+
 **Goal:** calls in either direction are typed, checked early and need no
 handwritten conversion.
 
