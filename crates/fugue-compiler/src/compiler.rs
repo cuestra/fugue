@@ -2009,7 +2009,7 @@ impl<'r> Lowerer<'r> {
                 let (value, _) = self.constant_value(value)?;
                 let value = match value {
                     Value::F64(value) => Value::F64(-value),
-                    Value::I64(value) => Value::I64(-value),
+                    Value::I64(value) => Value::I64(value.checked_neg()?),
                     _ => return None,
                 };
                 Some((value, *span))

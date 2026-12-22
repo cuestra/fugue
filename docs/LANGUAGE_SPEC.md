@@ -318,7 +318,7 @@ Direct and mutual recursion are rejected in the initial profile with
 Type and resolution diagnostics include a stable code, the declaring function
 and a source span: `E_PURE_UNKNOWN`, `E_PURE_TYPE`, `E_PURE_BRANCH`,
 `E_PURE_FIELD`, `E_PURE_CALL`, `E_PURE_EFFECT`, `E_PURE_LITERAL`,
-`E_PURE_RECURSION`, `E_PURE_OPTION` and `E_PURE_RESULT`. Budget failures use
+`E_PURE_RECURSION`, `E_PURE_OPTION` and `E_PURE_RESULT`. Integer overflow and division by zero return `E_PURE_ARITHMETIC`. Budget failures use
 `E_PURE_BUDGET`. Package registration replaces the package's records,
 modules and functions as a unit and advances `PackageRegistry::revision()`;
 `FunctionEnv::sync` rebuilds its checked snapshot when that revision changes,

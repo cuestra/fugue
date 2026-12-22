@@ -2083,7 +2083,11 @@ impl FunctionEnv {
                 match (op, value) {
                     (UnaryOp::Not, PureValue::Bool(value)) => PureValue::Bool(!value),
                     (UnaryOp::Neg, PureValue::F64(value)) => PureValue::F64(-value),
-                    (UnaryOp::Neg, PureValue::I64(value)) => PureValue::I64(-value),
+                    (UnaryOp::Neg, PureValue::I64(value)) => {
+                        PureValue::I64(value.checked_neg().ok_or_else(|| {
+                            state.error("E_PURE_ARITHMETIC", "I64 negation overflow", expr.span)
+                        })?)
+                    }
                     _ => {
                         return Err(state.error(
                             "E_PURE_TYPE",
@@ -2186,16 +2190,24 @@ fn eval_binary(
             Ok(PureValue::F64(left / right))
         }
         (BinaryOp::Add, PureValue::I64(left), PureValue::I64(right)) => {
-            Ok(PureValue::I64(left + right))
+            Ok(PureValue::I64(left.checked_add(right).ok_or_else(
+                || state.error("E_PURE_ARITHMETIC", "invalid or overflowing I64 +", span),
+            )?))
         }
         (BinaryOp::Sub, PureValue::I64(left), PureValue::I64(right)) => {
-            Ok(PureValue::I64(left - right))
+            Ok(PureValue::I64(left.checked_sub(right).ok_or_else(
+                || state.error("E_PURE_ARITHMETIC", "invalid or overflowing I64 -", span),
+            )?))
         }
         (BinaryOp::Mul, PureValue::I64(left), PureValue::I64(right)) => {
-            Ok(PureValue::I64(left * right))
+            Ok(PureValue::I64(left.checked_mul(right).ok_or_else(
+                || state.error("E_PURE_ARITHMETIC", "invalid or overflowing I64 *", span),
+            )?))
         }
         (BinaryOp::Div, PureValue::I64(left), PureValue::I64(right)) => {
-            Ok(PureValue::I64(left / right))
+            Ok(PureValue::I64(left.checked_div(right).ok_or_else(
+                || state.error("E_PURE_ARITHMETIC", "invalid or overflowing I64 /", span),
+            )?))
         }
         (BinaryOp::Lt, PureValue::F64(left), PureValue::F64(right)) => {
             Ok(PureValue::Bool(left < right))
@@ -2964,5 +2976,29 @@ fn count(values: List<F64>) -> I64 { list.length(values) }
         .unwrap_err();
         assert_eq!(error.code, "E_PURE_BUDGET");
         assert_eq!(error.function.as_deref(), Some("testpkg::echo_text"));
+    }
+
+    #[test]
+    fn integer_errors_are_diagnostics() {
+        for (expr, a, b) in [
+            ("a+b", i64::MAX, 1),
+            ("a-b", i64::MIN, 1),
+            ("a*b", i64::MAX, 2),
+            ("a/b", 1, 0),
+            ("a/b", i64::MIN, -1),
+            ("-a", i64::MIN, 0),
+        ] {
+            let r = package(&format!("fn calc(a: I64, b: I64) -> I64 {{ {expr} }}"));
+            let err = FunctionEnv::new(&r)
+                .call(
+                    "testpkg",
+                    "calc",
+                    vec![PureValue::I64(a), PureValue::I64(b)],
+                    &EvalLimits::default(),
+                )
+                .unwrap_err();
+            assert_eq!(err.code, "E_PURE_ARITHMETIC");
+            assert!(err.span.is_some() && err.function.is_some());
+        }
     }
 }
