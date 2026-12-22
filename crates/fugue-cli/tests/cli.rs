@@ -1100,6 +1100,20 @@ let y = bad(x);
 }
 
 #[test]
+fn stateful_counter_example_plans_and_reports_a_revision() {
+    let path = example_path("stateful-counter.fugue");
+    let (code, stdout, stderr) = run(&["inspect", &path], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("revision: "), "{stdout}");
+    assert!(!stdout.contains("unavailable"), "{stdout}");
+
+    let (code, stdout, stderr) = run(&["build", &path, "--json"], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("\"revision\":"), "{stdout}");
+    assert!(!stdout.contains("\"revision\":null"), "{stdout}");
+}
+
+#[test]
 fn one_shot_timer_updates_stateful_module_and_output() {
     let path = example_path("stateful-counter.fugue");
     let (code, stdout, stderr) = run(&["run", &path, "--virtual"], None);
