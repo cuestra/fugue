@@ -212,6 +212,8 @@ pub struct SimulationSession {
     executor: Executor,
     diagnostics_seen: usize,
     trace_seen: usize,
+    /// Whether to observe every output and record a trace.
+    recording: bool,
 }
 
 impl SimulationSession {
@@ -255,13 +257,35 @@ impl SimulationSession {
         Self::from_output(&compiled.output, registry, capabilities)
     }
 
+    /// Build a session for a run with no end. It observes no outputs and
+    /// records no trace, and [`SimulationSession::discard_records`] drops what
+    /// the executor still keeps, so memory use does not grow with time.
+    pub fn unrecorded(
+        graph: Graph,
+        registry: &Registry,
+        schedules: Vec<ScheduledAction>,
+        capabilities: &[String],
+    ) -> Result<Self, SessionError> {
+        Self::build(graph, registry, schedules, capabilities.to_vec(), false)
+    }
+
     fn with_schedules(
         graph: Graph,
         registry: &Registry,
         schedules: Vec<ScheduledAction>,
         capabilities: Vec<String>,
     ) -> Result<Self, SessionError> {
-        let executor = build_executor(&graph, registry)?;
+        Self::build(graph, registry, schedules, capabilities, true)
+    }
+
+    fn build(
+        graph: Graph,
+        registry: &Registry,
+        schedules: Vec<ScheduledAction>,
+        capabilities: Vec<String>,
+        recording: bool,
+    ) -> Result<Self, SessionError> {
+        let executor = build_executor(&graph, registry, recording)?;
         Ok(Self {
             graph,
             registry: registry.clone(),
@@ -270,11 +294,12 @@ impl SimulationSession {
             executor,
             diagnostics_seen: 0,
             trace_seen: 0,
+            recording,
         })
     }
 
     fn rebuild_executor(&self) -> Result<Executor, SessionError> {
-        build_executor(&self.graph, &self.registry)
+        build_executor(&self.graph, &self.registry, self.recording)
     }
 
     /// Start the session at logical zero and schedule compiled actions.
@@ -282,7 +307,9 @@ impl SimulationSession {
     /// Trace recording starts here. The initial commit is reconstructible by
     /// replaying `start`, so it is not itself a trace entry.
     pub fn start(&mut self) -> Result<(), SessionError> {
-        self.executor.start_recording();
+        if self.recording {
+            self.executor.start_recording();
+        }
         self.executor.start().map_err(SessionError::exec)?;
         for schedule in &self.schedules {
             if let Err(source) = self
@@ -327,6 +354,20 @@ impl SimulationSession {
 
     pub fn next_clock_deadline_ns(&self) -> Option<i64> {
         self.executor.next_clock_deadline_ns()
+    }
+
+    /// When anything is next due without new input: a clock tick or a
+    /// scheduled input or action.
+    pub fn next_deadline_ns(&self) -> Option<i64> {
+        self.executor.next_deadline_ns()
+    }
+
+    /// Forget the commits, observed changes and diagnostics recorded so far.
+    pub fn discard_records(&mut self) {
+        self.executor.take_commits();
+        self.executor.take_history();
+        self.executor.take_diagnostics();
+        self.diagnostics_seen = 0;
     }
 
     pub fn tag(&self) -> Tag {
@@ -492,8 +533,15 @@ impl SimulationSession {
     }
 }
 
-fn build_executor(graph: &Graph, registry: &Registry) -> Result<Executor, SessionError> {
+fn build_executor(
+    graph: &Graph,
+    registry: &Registry,
+    observe: bool,
+) -> Result<Executor, SessionError> {
     let mut executor = Executor::new(graph.clone(), registry).map_err(SessionError::exec)?;
+    if !observe {
+        return Ok(executor);
+    }
     // The text frontend does not infer exports, so observe every output to
     // expose committed values without changing execution.
     for operator in &graph.operators {

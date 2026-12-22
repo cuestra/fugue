@@ -219,6 +219,106 @@ pub fn load_memory(
     packages: &[MemoryPackage],
     modules: &[NativeModuleDescriptor],
 ) -> Result<PackageRegistry, String> {
+    register_memory(&resolve_memory(packages, modules)?)
+}
+
+/// [`load_memory`], failing unless `lock` is exactly the lock these packages
+/// and native modules produce.
+pub fn load_memory_locked(
+    packages: &[MemoryPackage],
+    lock: &str,
+    modules: &[NativeModuleDescriptor],
+) -> Result<PackageRegistry, String> {
+    let candidates = resolve_memory(packages, modules)?;
+    let expected = memory_lock(&candidates, modules)?;
+    let actual = LockFile::parse(lock, Path::new(LOCKFILE))?;
+    if expected != actual {
+        return Err(format!(
+            "`{LOCKFILE}` does not match the packages: {}",
+            lock_difference(&expected, &actual)
+        ));
+    }
+    register_memory(&candidates)
+}
+
+/// The `fugue.lock` text for in-memory packages. Sources are their `root`s.
+pub fn lock_memory(
+    packages: &[MemoryPackage],
+    modules: &[NativeModuleDescriptor],
+) -> Result<String, String> {
+    Ok(memory_lock(&resolve_memory(packages, modules)?, modules)?.to_toml())
+}
+
+/// Resolve packages like [`load_with_modules`] and read them into memory,
+/// each with `ROOT/NAME` as its root. A single-file package gets an equivalent
+/// manifest, so every result is a directory package.
+pub fn read_with_modules(
+    file: &str,
+    options: &PackageOptions,
+    modules: &[NativeModuleDescriptor],
+    root: &str,
+) -> Result<Vec<MemoryPackage>, String> {
+    let read = |path: &Path| {
+        std::fs::read_to_string(path)
+            .map_err(|error| format!("cannot read `{}`: {error}", path.display()))
+    };
+    resolve(file, options, true, modules)?
+        .candidates
+        .into_values()
+        .map(|candidate| {
+            let (base, manifest) = if candidate.source.is_dir() {
+                let manifest = read(&candidate.source.join(MANIFEST))?;
+                (candidate.source.as_path(), manifest)
+            } else {
+                let mut package = toml::value::Table::new();
+                package.insert("name".to_owned(), Value::String(candidate.name.clone()));
+                package.insert(
+                    "version".to_owned(),
+                    Value::String(candidate.version.to_string()),
+                );
+                let manifest =
+                    toml::value::Table::from_iter([("package".to_owned(), Value::Table(package))]);
+                (
+                    candidate.source.parent().unwrap_or(Path::new("")),
+                    toml::to_string(&manifest).expect("a manifest is TOML serializable"),
+                )
+            };
+            let files = candidate
+                .files
+                .iter()
+                .map(|file| {
+                    let relative = file
+                        .strip_prefix(base)
+                        .unwrap_or(file)
+                        .components()
+                        .map(|part| part.as_os_str().to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    Ok((relative, read(file)?))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok(MemoryPackage::directory(
+                format!("{root}/{}", candidate.name),
+                manifest,
+                files,
+            ))
+        })
+        .collect()
+}
+
+/// The name and version in a directory package's manifest.
+pub fn identity(package: &MemoryPackage) -> Result<(String, String), String> {
+    let manifest = parse_manifest(
+        package.manifest.as_deref().unwrap_or_default(),
+        &package_manifest_display(&package.root),
+    )?;
+    Ok((manifest.name, manifest.version.to_string()))
+}
+
+fn resolve_memory(
+    packages: &[MemoryPackage],
+    modules: &[NativeModuleDescriptor],
+) -> Result<BTreeMap<String, MemoryCandidate>, String> {
     let mut candidates: BTreeMap<String, MemoryCandidate> = BTreeMap::new();
     for package in packages {
         let candidate = memory_candidate(package)?;
@@ -232,6 +332,12 @@ pub fn load_memory(
     }
     validate_dependencies(&candidates)?;
     validate_native(&candidates, modules)?;
+    Ok(candidates)
+}
+
+fn register_memory(
+    candidates: &BTreeMap<String, MemoryCandidate>,
+) -> Result<PackageRegistry, String> {
     let mut registry = PackageRegistry::stdlib();
     for candidate in candidates.values() {
         registry
@@ -999,21 +1105,38 @@ fn lock_for(
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
+    lock_from(candidates, modules, |candidate| {
+        relative_source(&candidate.source, lock_directory)
+    })
+}
+
+fn memory_lock(
+    candidates: &BTreeMap<String, MemoryCandidate>,
+    modules: &[NativeModuleDescriptor],
+) -> Result<LockFile, String> {
+    lock_from(candidates, modules, |candidate| candidate.source.clone())
+}
+
+fn lock_from<C: PackageDeclaration>(
+    candidates: &BTreeMap<String, C>,
+    modules: &[NativeModuleDescriptor],
+    source: impl Fn(&C) -> String,
+) -> Result<LockFile, String> {
     let mut packages = BTreeMap::new();
     for candidate in candidates.values() {
         packages.insert(
-            candidate.name.clone(),
+            candidate.declared_name().to_owned(),
             LockPackage {
-                name: candidate.name.clone(),
-                version: candidate.version.clone(),
-                source: relative_source(&candidate.source, lock_directory),
-                dependencies: candidate.dependencies.keys().cloned().collect(),
+                name: candidate.declared_name().to_owned(),
+                version: candidate.declared_version().clone(),
+                source: source(candidate),
+                dependencies: candidate.dependency_reqs().keys().cloned().collect(),
             },
         );
     }
     let mut native = BTreeMap::new();
     for candidate in candidates.values() {
-        for name in candidate.native.keys() {
+        for name in candidate.native_reqs().keys() {
             if let Some(module) = modules.iter().find(|module| &module.name == name) {
                 native.insert(
                     name.clone(),
@@ -1123,7 +1246,11 @@ impl LockFile {
     fn read(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|error| format!("cannot read `{}`: {error}", path.display()))?;
-        let value: Value = toml::from_str(&text)
+        Self::parse(&text, path)
+    }
+
+    fn parse(text: &str, path: &Path) -> Result<Self, String> {
+        let value: Value = toml::from_str(text)
             .map_err(|error| format!("invalid `{}`: {error}", path.display()))?;
         let version = value
             .get("lock_version")

@@ -7,6 +7,7 @@
 //! resend/resume is deferred; a drop faults the epoch.
 
 pub mod coordinator;
+pub mod delivery;
 pub mod error;
 pub mod fixture;
 pub mod host;

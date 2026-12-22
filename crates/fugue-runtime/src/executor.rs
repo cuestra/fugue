@@ -1872,6 +1872,18 @@ impl Executor {
             .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
     }
 
+    /// The next instant at which anything is due: a clock tick, a scheduled
+    /// input or a scheduled action. `None` means nothing will happen until the
+    /// host writes an input.
+    pub fn next_deadline_ns(&self) -> Option<i64> {
+        self.pending_inputs
+            .iter()
+            .map(|(at_ns, ..)| *at_ns)
+            .chain(self.pending_actions.iter().map(|(at_ns, ..)| *at_ns))
+            .chain(self.next_clock_deadline_ns())
+            .min()
+    }
+
     /// Run every cause landing on one logical instant, one microstep each, in
     /// the order §5 prescribes: priority, then stable origin, then sequence.
     fn run_causes(&mut self, logical_ns: i64, mut causes: Vec<Cause>) -> Result<(), ExecError> {
@@ -2844,6 +2856,22 @@ impl Executor {
 
     pub fn diagnostics(&self) -> &[RuntimeDiagnostic] {
         &self.diagnostics
+    }
+
+    /// Remove and return the recorded diagnostics. A long-running host calls
+    /// this and its siblings so that records do not accumulate.
+    pub fn take_diagnostics(&mut self) -> Vec<RuntimeDiagnostic> {
+        std::mem::take(&mut self.diagnostics)
+    }
+
+    /// Remove and return the committed tags recorded so far.
+    pub fn take_commits(&mut self) -> Vec<Tag> {
+        std::mem::take(&mut self.commits)
+    }
+
+    /// Remove and return the observed changes recorded so far.
+    pub fn take_history(&mut self) -> Vec<CommitRecord> {
+        std::mem::take(&mut self.history)
     }
 
     /// Record a fault for the host without changing execution. Called

@@ -40,4 +40,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "io-std"] }
 tower-lsp-server = "0.23"
 
 [dev-dependencies]
+fugue-bundle = { workspace = true }
 fugue-rehearsal = { path = "../fugue-rehearsal", features = ["oracle"] }
+rcgen = "0.14"

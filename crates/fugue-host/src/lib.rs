@@ -1,9 +1,14 @@
 // Reusable Fugue command host and built-in module composition.
 
+pub mod bundle;
+mod deploy;
 pub mod lsp;
+pub mod node;
 pub mod packages;
 pub mod semver_native;
 pub mod session;
+pub mod show;
+mod sinks;
 mod source_tests;
 pub mod ui_server;
 pub use fugue_validators as validators;
@@ -13,9 +18,8 @@ pub use session::{CompiledProject, MemoryProject, SessionError, SimulationSessio
 //
 // The CLI is intentionally a thin wrapper around `fugue-compiler`: it parses,
 // resolves, lowers and validates source, then renders diagnostics or a stable
-// graph summary. It does not implement a live editor or deployment control.
+// graph summary. Deployment commands are in `deploy`.
 
-use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -26,12 +30,13 @@ use fugue_compiler::{
     CompileDiagnostic, CompileOutput, ScheduledAction, SourceMap, compile_file_with_packages,
     format_source,
 };
-use fugue_io::{OscArg, OscMessage, OscSender, SacnLevel, SacnSender};
 use fugue_ir::{Duration, Endpoint, Graph, Severity, Value};
-use fugue_media::{AUDIO_PLAYER_LABEL, AudioEngine, AudioSummary};
+use fugue_media::AudioSummary;
 use fugue_runtime::{EffectRecord, Executor, RuntimeDiagnostic};
 use fugue_sdk::Registry;
 use serde_json::{Value as JsonValue, json};
+
+use crate::sinks::EffectSinks;
 
 #[derive(Default)]
 struct RunOptions {
@@ -123,6 +128,9 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
     }
     if command == "host" {
         return host_command(&args[1..]);
+    }
+    if let Some(result) = deploy::run(args, &registry) {
+        return result;
     }
     let mut deny_warnings = false;
     let mut check = false;
@@ -1315,7 +1323,27 @@ fn run_graph(
     let Some(graph) = output.graph.as_ref() else {
         return Ok(ExitCode::from(1));
     };
-    let graph_audio = prepare_graph_audio(output, options)?;
+    let audio_base = options
+        .asset_root
+        .as_deref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let file = &output.source_map.file;
+            if file.starts_with('<') {
+                std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+            } else {
+                Path::new(file)
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .to_path_buf()
+            }
+        });
+    let graph_audio = sinks::open_audio(
+        graph,
+        &output.assets,
+        &audio_base,
+        &std::env::temp_dir().join("fugue-asset-store"),
+    )?;
     if graph_audio.is_some() && options.audio.is_some() {
         return Err("`--audio` cannot be combined with graph audio.player nodes".to_owned());
     }
@@ -1330,7 +1358,7 @@ fn run_graph(
     )?;
     let run_asset_root = asset_root_for(&output.source_map.file, options.asset_root.as_deref());
     let mut sinks = EffectSinks::new(
-        options.sacn.as_deref(),
+        options.sacn.as_deref().map(sinks::open_sacn).transpose()?,
         options.osc.as_deref(),
         graph_audio,
         run_asset_root,
@@ -1534,72 +1562,6 @@ fn run_graph(
     })
 }
 
-fn prepare_graph_audio(
-    output: &CompileOutput,
-    options: &RunOptions,
-) -> Result<Option<AudioEngine>, String> {
-    let Some(graph) = output.graph.as_ref() else {
-        return Ok(None);
-    };
-    let players: Vec<_> = graph
-        .operators
-        .iter()
-        .filter(|operator| operator.kind == "audio.player")
-        .collect();
-    if players.is_empty() {
-        return Ok(None);
-    }
-
-    let base = options
-        .asset_root
-        .as_deref()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let file = &output.source_map.file;
-            if file.starts_with('<') {
-                std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-            } else {
-                Path::new(file)
-                    .parent()
-                    .unwrap_or_else(|| Path::new("."))
-                    .to_path_buf()
-            }
-        });
-    let store_root = std::env::temp_dir().join("fugue-asset-store");
-    let mut engine = AudioEngine::open(&store_root)
-        .map_err(|error| format!("cannot open audio asset store: {error}"))?;
-    for player in players {
-        let asset_name = player
-            .params
-            .string("asset")
-            .ok_or_else(|| format!("audio.player `{}` has no asset parameter", player.id))?;
-        let asset = output
-            .assets
-            .iter()
-            .find(|asset| asset.name == asset_name)
-            .ok_or_else(|| {
-                format!(
-                    "audio.player `{}` references unknown asset `{asset_name}`",
-                    player.id
-                )
-            })?;
-        let path = if Path::new(&asset.path).is_absolute() {
-            PathBuf::from(&asset.path)
-        } else {
-            base.join(&asset.path)
-        };
-        engine
-            .prepare_player(player.id.as_str(), asset_name, path, 0.0, false)
-            .map_err(|error| {
-                format!(
-                    "cannot prepare audio.player `{}` from `{}`: {error}",
-                    player.id, asset.path
-                )
-            })?;
-    }
-    Ok(Some(engine))
-}
-
 fn print_audio_summary(summary: &AudioSummary) {
     println!(
         "audio: players={} source_frames={} callbacks={} underruns={} stream_errors={}",
@@ -1782,360 +1744,6 @@ fn send_new_effects(
     }
     effects.extend(new_effects);
     Ok(())
-}
-
-struct BoundDevice {
-    profile_path: String,
-    mode: String,
-    universe: u16,
-    address: u16,
-}
-
-struct EffectSinks {
-    sacn: Option<SacnSender>,
-    osc: Option<OscSender>,
-    audio: Option<AudioEngine>,
-    asset_root: PathBuf,
-    profiles: BTreeMap<PathBuf, fugue_lighting::GdtfProfile>,
-    deployment: Option<fugue_venue::ResolvedDeployment>,
-}
-
-impl EffectSinks {
-    fn new(
-        sacn: Option<&str>,
-        osc: Option<&str>,
-        audio: Option<AudioEngine>,
-        asset_root: PathBuf,
-        deployment: Option<fugue_venue::ResolvedDeployment>,
-    ) -> Result<Self, String> {
-        let sacn = sacn
-            .map(|target| {
-                SacnSender::new(target, [0x46; 16], "fugue-cli")
-                    .map_err(|error| format!("cannot open sACN sink `{target}`: {error}"))
-            })
-            .transpose()?;
-        let osc = osc
-            .map(|target| {
-                OscSender::new(target)
-                    .map_err(|error| format!("cannot open OSC sink `{target}`: {error}"))
-            })
-            .transpose()?;
-        Ok(Self {
-            sacn,
-            osc,
-            audio,
-            asset_root,
-            profiles: BTreeMap::new(),
-            deployment,
-        })
-    }
-
-    fn send(&mut self, effect: &EffectRecord) -> Result<(), String> {
-        if effect.label == AUDIO_PLAYER_LABEL {
-            if let Some(audio) = &mut self.audio {
-                let gain = effect_f64(effect, "gain")? as f32;
-                let play = effect_bool(effect, "play")?;
-                let restart = effect
-                    .payload
-                    .iter()
-                    .find(|(key, _)| key == "restart")
-                    .and_then(|(_, value)| value.as_bool())
-                    .unwrap_or(false);
-                audio
-                    .apply_effect(effect.operator.as_str(), gain, play, restart)
-                    .map_err(|error| format!("audio player `{}`: {error}", effect.operator))?;
-            } else {
-                return Err(format!(
-                    "audio.player effect from `{}` has no prepared audio engine",
-                    effect.operator
-                ));
-            }
-        }
-        if effect.label == fugue_lighting::FIXTURE_EFFECT_LABEL {
-            let profile_path = effect_string(effect, "profile")?;
-            let mode = effect_string(effect, "mode")?;
-            let universe = effect_f64_int(effect, "universe", 1.0, 63_999.0)? as u16;
-            let address = effect_f64_int(effect, "address", 1.0, 512.0)? as u16;
-            let pan = effect_f64(effect, "pan")?;
-            let tilt = effect_f64(effect, "tilt")?;
-            let intensity = effect_f64(effect, "intensity")?;
-            self.send_fixture(
-                &profile_path,
-                &mode,
-                universe,
-                address,
-                pan,
-                tilt,
-                intensity,
-                effect.operator.as_str(),
-            )?;
-        }
-        if effect.label == fugue_lighting::BOUND_FIXTURE_EFFECT_LABEL {
-            let binding = effect_string(effect, "binding")?;
-            let target = self.bound_device(&binding, "bound fixture", effect)?;
-            let pan = effect_f64(effect, "pan")?;
-            let tilt = effect_f64(effect, "tilt")?;
-            let intensity = effect_f64(effect, "intensity")?;
-            self.send_fixture(
-                &target.profile_path,
-                &target.mode,
-                target.universe,
-                target.address,
-                pan,
-                tilt,
-                intensity,
-                effect.operator.as_str(),
-            )?;
-        }
-        if effect.label == fugue_lighting::DIMMABLE_LIGHT_EFFECT_LABEL {
-            let binding = effect_string(effect, "binding")?;
-            let target = self.bound_device(&binding, "dimmable light", effect)?;
-            let level = effect_f64(effect, "level")?;
-            let profile = self.fixture_profile(&target.profile_path)?.clone();
-            let channels = fugue_lighting::encode::encode_dimmer(
-                &profile,
-                &target.mode,
-                target.address,
-                level,
-            )
-            .map_err(|error| {
-                format!(
-                    "dimmable light `{binding}` from `{}` cannot encode profile `{}`: {error}",
-                    effect.operator, target.profile_path
-                )
-            })?;
-            self.send_channels(target.universe, &channels, effect.operator.as_str())?;
-        }
-        if effect.label == fugue_lighting::RGB_LIGHT_EFFECT_LABEL {
-            let binding = effect_string(effect, "binding")?;
-            let target = self.bound_device(&binding, "RGB light", effect)?;
-            let red = effect_f64(effect, "red")?;
-            let green = effect_f64(effect, "green")?;
-            let blue = effect_f64(effect, "blue")?;
-            let profile = self.fixture_profile(&target.profile_path)?.clone();
-            let channels = fugue_lighting::encode::encode_rgb(
-                &profile,
-                &target.mode,
-                target.address,
-                red,
-                green,
-                blue,
-            )
-            .map_err(|error| {
-                format!(
-                    "RGB light `{binding}` from `{}` cannot encode profile `{}`: {error}",
-                    effect.operator, target.profile_path
-                )
-            })?;
-            self.send_channels(target.universe, &channels, effect.operator.as_str())?;
-        }
-        if let Some(sacn) = &self.sacn
-            && effect.label == "sacn"
-        {
-            let universe = u16::try_from(effect_i64(effect, "universe")?)
-                .map_err(|_| "sACN effect universe is out of range".to_owned())?;
-            let channel = u16::try_from(effect_i64(effect, "channel")?)
-                .map_err(|_| "sACN effect channel is out of range".to_owned())?;
-            let level = u8::try_from(effect_i64(effect, "level")?)
-                .map_err(|_| "sACN effect level is out of range".to_owned())?;
-            let priority = u8::try_from(effect_i64(effect, "priority")?)
-                .map_err(|_| "sACN effect priority is out of range".to_owned())?;
-            sacn.send_level(&SacnLevel::new(universe, channel, level, priority))
-                .map_err(|error| format!("sACN send failed: {error}"))?;
-        }
-        if let Some(osc) = &self.osc {
-            let message = osc_message(effect);
-            osc.send_message(&message)
-                .map_err(|error| format!("OSC send failed: {error}"))?;
-        }
-        Ok(())
-    }
-
-    fn bound_device(
-        &self,
-        binding: &str,
-        label: &str,
-        effect: &EffectRecord,
-    ) -> Result<BoundDevice, String> {
-        let Some(deployment) = &self.deployment else {
-            return Err(format!(
-                "{label} `{binding}` from `{}` requires `--venue`",
-                effect.operator
-            ));
-        };
-        let Some(target) = deployment.bindings.get(binding) else {
-            return Err(format!("{label} `{binding}` has no resolved venue binding"));
-        };
-        Ok(BoundDevice {
-            profile_path: target.device.profile.locator.clone(),
-            mode: target.device.mode.clone(),
-            universe: target.device.universe,
-            address: target.device.address,
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn send_fixture(
-        &mut self,
-        profile_path: &str,
-        mode: &str,
-        universe: u16,
-        address: u16,
-        pan: f64,
-        tilt: f64,
-        intensity: f64,
-        operator: &str,
-    ) -> Result<(), String> {
-        let profile = self.fixture_profile(profile_path)?.clone();
-        let channels = fugue_lighting::encode::encode_fixture(
-            &profile, mode, address, pan, tilt, intensity,
-        )
-        .map_err(|error| {
-            format!(
-                "fixture effect from `{operator}` cannot encode profile `{profile_path}`: {error}"
-            )
-        })?;
-        self.send_channels(universe, &channels, operator)
-    }
-
-    fn send_channels(
-        &mut self,
-        universe: u16,
-        channels: &[fugue_lighting::encode::ChannelValue],
-        _operator: &str,
-    ) -> Result<(), String> {
-        if let Some(sacn) = &self.sacn {
-            let wire = channels
-                .iter()
-                .map(|channel| (channel.channel, channel.value))
-                .collect::<Vec<_>>();
-            sacn.send_channels(universe, &wire, 100)
-                .map_err(|error| format!("sACN fixture send failed: {error}"))?;
-        }
-        Ok(())
-    }
-
-    fn fixture_profile(&mut self, path: &str) -> Result<&fugue_lighting::GdtfProfile, String> {
-        let path = Path::new(path);
-        let resolved = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            self.asset_root.join(path)
-        };
-        if !self.profiles.contains_key(&resolved) {
-            let profile = fugue_lighting::fugue_gdtf::load_path(&resolved).map_err(|error| {
-                format!(
-                    "cannot load fixture profile `{}`: {error}",
-                    resolved.display()
-                )
-            })?;
-            self.profiles.insert(resolved.clone(), profile);
-        }
-        Ok(self.profiles.get(&resolved).expect("profile was inserted"))
-    }
-
-    fn stop_audio(&mut self) -> Result<Option<AudioSummary>, String> {
-        self.audio
-            .as_mut()
-            .map(|audio| {
-                audio
-                    .stop()
-                    .map_err(|error| format!("cannot stop audio engine: {error}"))
-            })
-            .transpose()
-    }
-}
-
-fn effect_i64(effect: &EffectRecord, name: &str) -> Result<i64, String> {
-    effect
-        .payload
-        .iter()
-        .find(|(key, _)| key == name)
-        .and_then(|(_, value)| value.as_i64())
-        .ok_or_else(|| format!("effect `{}` lacks integer field `{name}`", effect.label))
-}
-
-fn effect_f64(effect: &EffectRecord, name: &str) -> Result<f64, String> {
-    effect
-        .payload
-        .iter()
-        .find(|(key, _)| key == name)
-        .and_then(|(_, value)| value.as_f64())
-        .ok_or_else(|| format!("effect `{}` lacks numeric field `{name}`", effect.label))
-}
-
-fn effect_string(effect: &EffectRecord, name: &str) -> Result<String, String> {
-    effect
-        .payload
-        .iter()
-        .find(|(key, _)| key == name)
-        .and_then(|(_, value)| value.as_str().map(str::to_owned))
-        .ok_or_else(|| format!("effect `{}` lacks string field `{name}`", effect.label))
-}
-
-fn effect_f64_int(
-    effect: &EffectRecord,
-    name: &str,
-    minimum: f64,
-    maximum: f64,
-) -> Result<u64, String> {
-    let value = effect_f64(effect, name)?;
-    if !value.is_finite() || value.fract() != 0.0 || value < minimum || value > maximum {
-        return Err(format!(
-            "effect `{}` field `{name}` must be an integer in {}..={}",
-            effect.label, minimum as u64, maximum as u64
-        ));
-    }
-    Ok(value as u64)
-}
-
-fn effect_bool(effect: &EffectRecord, name: &str) -> Result<bool, String> {
-    effect
-        .payload
-        .iter()
-        .find(|(key, _)| key == name)
-        .and_then(|(_, value)| value.as_bool())
-        .ok_or_else(|| format!("effect `{}` lacks boolean field `{name}`", effect.label))
-}
-
-fn osc_message(effect: &EffectRecord) -> OscMessage {
-    let address = format!(
-        "/fugue/{}/{}",
-        osc_component(effect.operator.as_str()),
-        osc_component(&effect.label)
-    );
-    let mut message = OscMessage::new(address);
-    for (name, value) in &effect.payload {
-        message.push_arg(OscArg::String(name.clone()));
-        message.push_arg(value_to_osc(value));
-    }
-    message
-}
-
-fn osc_component(value: &str) -> String {
-    value
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.') {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
-fn value_to_osc(value: &Value) -> OscArg {
-    match value {
-        Value::Unit => OscArg::Nil,
-        Value::Bool(value) => OscArg::Bool(*value),
-        Value::I64(value) => i32::try_from(*value)
-            .map(OscArg::Int)
-            .unwrap_or_else(|_| OscArg::String(value.to_string())),
-        Value::F64(value) => OscArg::Double(*value),
-        Value::String(value) => OscArg::String(value.clone()),
-        Value::Duration(value) => OscArg::Double(value.as_nanos() as f64 / 1_000_000_000.0),
-    }
 }
 
 fn parse_duration(raw: &str) -> Option<Duration> {
@@ -2326,7 +1934,7 @@ fn json_string(value: &str) -> String {
 fn print_help() {
     println!(
         "fugue {}\n\nUsage:\n  fugue check FILE [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue registry [--registry demo] [--json]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue host new DIR [--host-path PATH] [--module CRATE=MODULE]\n  fugue test FILE... [--filter NAME] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
-  fugue run FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue sim FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--sacn HOST:PORT] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue viz FILE [--output PATH] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.
+  fugue run FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue sim FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--sacn HOST:PORT] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue viz FILE [--output PATH] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue bundle build FILE --out PATH [--version VERSION] [--node NAME] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue bundle verify BUNDLE [--json]\n  fugue node serve --config FILE\n  fugue deploy HOST:PORT --node NAME --bundle BUNDLE --ca FILE --cert FILE --key FILE --expect-spki HEX [--listen] [--json]\n  fugue status|stop|rollback HOST:PORT --node NAME --ca FILE --cert FILE --key FILE --expect-spki HEX [--listen] [--json]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.
 test runs pure test declarations in source files (or stdin with -).\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.
 --capability grants a host input capability declared by the source.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.
 preflight validates production roles, venue inventory, patches, routes and deployment bindings without opening devices.
@@ -2335,7 +1943,10 @@ preflight validates production roles, venue inventory, patches, routes and deplo
 sim runs a graph with virtual devices and virtual time.
 viz opens a read-only Bevy scene or exports SVG/HTML with --output.
 ui preview renders a read-only accessible HTML panel from a ui::Panel structure.
-lsp serves diagnostics and formatting over Language Server Protocol stdio.",
+lsp serves diagnostics and formatting over Language Server Protocol stdio.
+bundle packs a checked show with its packages and assets into one file.
+node runs the deployed show and accepts deployment commands; deploy sends it a bundle.
+status, stop and rollback control a running node; --listen waits for the node to connect.",
         env!("CARGO_PKG_VERSION")
     );
 }

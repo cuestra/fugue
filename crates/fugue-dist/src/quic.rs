@@ -18,6 +18,7 @@ use std::time::Duration as StdDuration;
 use fugue_ir::{Epoch, NodeName};
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use quinn::rustls::crypto::CryptoProvider;
+use quinn::rustls::pki_types::pem::PemObject;
 use quinn::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use quinn::rustls::server::WebPkiClientVerifier;
 use quinn::rustls::{ClientConfig, RootCertStore, ServerConfig};
@@ -72,7 +73,7 @@ impl From<QuicError> for DistError {
     }
 }
 
-/// DER-encoded certificate material for one process.
+/// DER-encoded certificate material for one process. The key is PKCS#8.
 #[derive(Clone, Debug)]
 pub struct TlsFiles {
     pub ca: Vec<u8>,
@@ -81,25 +82,45 @@ pub struct TlsFiles {
 }
 
 impl TlsFiles {
+    /// Read certificate files, each either PEM or DER.
     pub fn from_paths(
         ca: impl AsRef<std::path::Path>,
         cert: impl AsRef<std::path::Path>,
         key: impl AsRef<std::path::Path>,
     ) -> Result<Self, QuicError> {
         Ok(Self {
-            ca: std::fs::read(ca)?,
-            cert: std::fs::read(cert)?,
-            key: std::fs::read(key)?,
+            ca: read_der(ca.as_ref(), |pem| {
+                CertificateDer::from_pem_slice(pem).map(|der| der.to_vec())
+            })?,
+            cert: read_der(cert.as_ref(), |pem| {
+                CertificateDer::from_pem_slice(pem).map(|der| der.to_vec())
+            })?,
+            key: read_der(key.as_ref(), |pem| {
+                PrivatePkcs8KeyDer::from_pem_slice(pem).map(|der| der.secret_pkcs8_der().to_vec())
+            })?,
         })
     }
 }
 
+fn read_der<E: fmt::Display>(
+    path: &std::path::Path,
+    from_pem: impl Fn(&[u8]) -> Result<Vec<u8>, E>,
+) -> Result<Vec<u8>, QuicError> {
+    let bytes = std::fs::read(path)
+        .map_err(|error| QuicError::Io(format!("cannot read `{}`: {error}", path.display())))?;
+    let marker = b"-----BEGIN ";
+    if !bytes.windows(marker.len()).any(|window| window == marker) {
+        return Ok(bytes);
+    }
+    from_pem(&bytes).map_err(|error| QuicError::Tls(format!("`{}`: {error}", path.display())))
+}
+
 pub fn server_endpoint(tls: &TlsFiles, addr: SocketAddr) -> Result<quinn::Endpoint, QuicError> {
-    quinn::Endpoint::server(server_config(tls)?, addr)
+    quinn::Endpoint::server(server_config(tls, ALPN)?, addr)
         .map_err(|error| QuicError::Transport(error.to_string()))
 }
 
-fn roots(tls: &TlsFiles) -> Result<RootCertStore, QuicError> {
+pub(crate) fn roots(tls: &TlsFiles) -> Result<RootCertStore, QuicError> {
     let mut roots = RootCertStore::empty();
     roots
         .add(CertificateDer::from(tls.ca.clone()))
@@ -107,16 +128,16 @@ fn roots(tls: &TlsFiles) -> Result<RootCertStore, QuicError> {
     Ok(roots)
 }
 
-fn private_key(tls: &TlsFiles) -> PrivateKeyDer<'static> {
+pub(crate) fn private_key(tls: &TlsFiles) -> PrivateKeyDer<'static> {
     PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(tls.key.clone()))
 }
 
 #[allow(deprecated)] // quinn's default ring feature does not enable aws-lc-rs.
-fn crypto_provider() -> Arc<CryptoProvider> {
+pub(crate) fn crypto_provider() -> Arc<CryptoProvider> {
     Arc::new(quinn::rustls::crypto::ring::default_provider())
 }
 
-fn server_config(tls: &TlsFiles) -> Result<quinn::ServerConfig, QuicError> {
+pub(crate) fn server_config(tls: &TlsFiles, alpn: &[u8]) -> Result<quinn::ServerConfig, QuicError> {
     let provider = crypto_provider();
     let verifier =
         WebPkiClientVerifier::builder_with_provider(Arc::new(roots(tls)?), provider.clone())
@@ -131,7 +152,7 @@ fn server_config(tls: &TlsFiles) -> Result<quinn::ServerConfig, QuicError> {
             private_key(tls),
         )
         .map_err(|error| QuicError::Tls(error.to_string()))?;
-    crypto.alpn_protocols = vec![ALPN.to_vec()];
+    crypto.alpn_protocols = vec![alpn.to_vec()];
     let crypto =
         QuicServerConfig::try_from(crypto).map_err(|error| QuicError::Tls(error.to_string()))?;
     Ok(quinn::ServerConfig::with_crypto(Arc::new(crypto)))
