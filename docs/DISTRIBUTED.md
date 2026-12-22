@@ -8,11 +8,11 @@ the decisions, and `docs/DESIGN.md` §8–§9 is the longer-term design.
 
 The slice deliberately stops short of regional faulting, coordinator failover,
 distributed clocks, media and graph/plan transport. §10 lists every deferred
-item. Sections 11–16 specify the milestone-18 single-node deployment contract
-(bundles, node states and crash recovery, trust and authorization, release
-policies, protocol/commands and stable error codes). That contract is specified
-but **not implemented**; the code map and §§1–10 describe the current control
-slice. The CLI side of the contract is in [`docs/CLI.md`](CLI.md) §9.
+item. Sections 11–16 specify single-node deployment (bundles, node states and
+crash recovery, trust and authorization, release policies, protocol/commands
+and stable error codes), implemented in milestone 18. §§1–10 describe the
+control slice. The commands are in [`docs/CLI.md`](CLI.md) §9, and
+[`docs/DEPLOYMENT.md`](DEPLOYMENT.md) is the step-by-step guide.
 
 ## 1. Code map
 
@@ -25,6 +25,11 @@ slice. The CLI side of the contract is in [`docs/CLI.md`](CLI.md) §9.
 | `crates/fugue-dist/src/coordinator.rs` | tag assignment, deadlines, Ready/Commit/Abort |
 | `crates/fugue-dist/src/node.rs` | provisional markers, early-progress buffer, latest cache |
 | `crates/fugue-dist/src/quic.rs` | QUIC + mutual TLS + `Hello` handshake |
+| `crates/fugue-dist/src/delivery.rs` | deployment sessions: identity, permissions, upload, stages (§13, §15) |
+| `crates/fugue-bundle` | bundle manifest, verification and container (§11) |
+| `crates/fugue-host/src/bundle.rs` | building a bundle; compiling and checking one on a node (§11.4) |
+| `crates/fugue-host/src/node.rs` | installed bundles, journal, switching and recovery (§11.5, §12) |
+| `crates/fugue-host/src/show.rs` | running one show in real time and releasing its outputs (§14) |
 | `crates/fugue-dist/src/host.rs` | `CoordinatorHost` and `NodeHost` process loops |
 | `crates/fugue-dist/src/sim.rs` | virtual-clock in-process driver |
 | `crates/fugue-dist/src/trace.rs` | `SimTrace`: replayable two-node scenario |
@@ -220,6 +225,15 @@ The important suites:
 | `tests/two_process.rs` | real parent/child QUIC + mTLS diamond, unauthorized client, link-drop fault |
 | `tests/replay.rs` | scenario replay reproduces both nodes |
 
+Deployment (§§11–16):
+
+| Test | What it establishes |
+|---|---|
+| `fugue-bundle/tests/format.rs` | stable identity; truncation, alteration, unsafe paths and limits rejected |
+| `fugue-host/tests/bundle.rs` | same bundle from any folder; same revision without the project; each compatibility code; `stop` and `hold` |
+| `fugue-host/tests/long_run.rs` | memory stays flat over 24 hours of show time |
+| `fugue-cli/tests/deploy.rs` | real sender and node processes: every failure in the 18.7 table |
+
 `fugue-runtime/tests/resumable.rs` covers the executor primitives underneath.
 
 ## 10. Deferred and open
@@ -228,8 +242,8 @@ The important suites:
   latest snapshot needs a sent-frame log.
 * **Per-edge queue lowering** — the transport inbox is bounded, but the IR's
   `QueuePolicy` is not yet mapped onto the carrier.
-* **Graph/plan transport** — both processes build the shared fixture; a signed,
-  revision-pinned plan belongs with the deployment lifecycle.
+* **Multi-node plan transport** — a deployed show runs on one node (§11). The
+  two-node control slice still builds a shared fixture on both sides.
 * **Coordinator failover** — a coordinator crash stops the epoch.
 * **Regional faulting** — whole-epoch abort is the slice contract.
 * **In-flight window > 1** — tags are sequential.
@@ -238,9 +252,9 @@ The important suites:
 * **Remote effects** — effects remain local to the node that queued them.
 * **Production PKI** — the test uses a generated CA; no rotation or revocation.
 
-## 11. Deployment bundles (milestone 18 contract)
+## 11. Deployment bundles
 
-**Status:** specified by FUG-41; implementation is FUG-42–46. The fugue
+**Status:** implemented. The fugue
 repository owns this format, the node runtime and the deployment commands.
 fugue-platform adds signing (FUG-34), pairing, Studio approval and Pi
 packaging. Milestone 18 ships source and compiles it on the node; canonical
@@ -292,7 +306,11 @@ The manifest is UTF-8 JSON. Required fields:
 Each `nodes` object has `{name, venue?, binding?}`. `venue` and `binding` are
 optional paths to entries with role `venue` and `binding`; a `binding` object
 is the existing deployment document that carries role bindings and the
-`release` policy. v1 requires one node with a unique name; a future manifest
+`release` policy. The node name is
+the one the show is placed on: a show that declares `node foh;` can only go to
+a node configured as `foh`. A show that declares no node can go to any one
+node, `default` unless the build names another. v1 requires one node with a
+unique name; a future manifest
 version can allow more nodes using the same array shape without changing the
 bundle model.
 
@@ -300,7 +318,9 @@ Each `packages` object must match the bundled package's `fugue.toml` name and
 version and point to its directory. `native` records the exact module names,
 versions and interface digests required by those packages (the same values
 `fugue.lock` v2 records; digests are the 16-character lowercase hex interface
-digest). `validators` records the validator declarations from the bundled
+digest). A build lists every module its host links, not only those a package
+asks for, because a show can use a native operator without any package naming
+its module. A node may link more modules than the bundle lists. `validators` records the validator declarations from the bundled
 package manifests: `{package, name, function, schema?, asset?, order}`. The
 node verifies this list against the bundled manifests and that every declared
 function resolves with the expected signature; validators run in deterministic
@@ -339,7 +359,10 @@ Path rules apply to every manifest path and entry path:
   node filesystems).
 
 The logical bundle is a root tree and may be represented as a directory or an
-archive. Whatever container is used, verification reads only manifest-declared
+archive. `fugue bundle build` writes one file (`.fgb` by convention): the bytes
+`FUGB`, a container version, the manifest length (both little-endian `u32`),
+the manifest, and then each entry's bytes in manifest order. It has no names or
+metadata of its own. Nodes store the directory form. Whatever container is used, verification reads only manifest-declared
 entries and rejects extra files, links and traversal. If an archive is used,
 its entries are sorted by path and metadata is fixed (zero timestamps, files
 mode `0644`, no user/group names); container metadata is not part of identity.
@@ -399,7 +422,9 @@ closed, in this order, with the code in §16:
    preserved in details;
 5. bundled source and packages compile and pass core graph validation on the
    node (`E_BUNDLE_COMPILE`);
-6. bundled assets verify and prepare (`E_BUNDLE_ASSET`);
+6. bundled assets verify and prepare (`E_BUNDLE_ASSET`). This runs before the
+   validators of step 4, some of which read assets, so a bad file is reported
+   as a bad file;
 7. bundled venue/binding documents pass preflight on the node
    (`E_BUNDLE_PREFLIGHT`).
 
@@ -472,6 +497,7 @@ received, verified or prepared. The short physical gap occurs only inside
 | `deploy/switching` | start fails | new fail/start error | stop new per new policy; auto-restore previous | if restored: runtime `running` previous, health degraded, code `E_DEPLOY_START`; if restore fails: `faulted` + `E_DEPLOY_ROLLBACK` |
 | `running` | stop command | authorized | runtime `stopped`, transaction `stop/stopping` then `none` | stop graph; apply policy of `current`; release local resources; keep pointers |
 | `stopped`/`idle` | stop command | authorized | unchanged | idempotent success; no new outputs |
+| `faulted` | deploy or stop request | stored state is readable | as from `stopped` | an operator's way out: a good deployment, or a stop, clears the fault |
 | `running`, `stopped`, `faulted` | rollback command | transaction `none`; `previous` exists and differs from `current` | runtime unchanged until switch point; transaction `rollback/rolling_back` | stop current per its policy, start `previous` from initial state; on success `current=previous`, `previous=old current`, `last_good=current` |
 | `running`, `stopped`, `faulted` | rollback command | no previous target | unchanged | `E_DEPLOY_NO_ROLLBACK` |
 | any transaction | unexpected error | — | as stage failure | fail closed; code in §16; active show preserved whenever the failure was before switching |
@@ -482,9 +508,21 @@ teardown policy was already applied when it stopped). Rollback from `faulted`
 applies the active bundle's release policy best-effort before starting the
 target.
 
+"Started" means the show took its devices, committed its initial state,
+delivered the resulting effects and then ran for the settle time (`settle_ms`,
+2 seconds by default) without a fault. The commit marker is written after that.
+
+Starting a rollback target follows the same rule as a deployment: if it fails
+and the show it replaced can be restarted, the result is `E_DEPLOY_START` with
+that show running. The node is `faulted` only when neither runs.
+
 An active show runtime fault (not a deployment command) stops the graph, applies
 the active bundle's release policy, and follows the same failure/restore rule
-as a failed start, recording `E_DEPLOY_RUNTIME`. Rollback always starts the
+as a failed start, recording `E_DEPLOY_RUNTIME`. After such a fallback, and
+after one at restart, `current` is the restored bundle and `previous` is empty,
+so that two failing shows cannot keep replacing each other. With no previous
+show the runtime is `stopped`, and the next restart tries `current` again.
+An unreachable sACN or OSC receiver is logged and is not a show fault. Rollback always starts the
 target from its initial state; state is not transferred between shows.
 
 ### 12.3 Crash-restart recovery
@@ -516,6 +554,11 @@ verification, the node fails closed with `E_DEPLOY_STORAGE` and reports
 guarantee physical device effects or exactly-once effects; it guarantees only
 the committed bundle/pointer state and best-effort policy application.
 
+To apply `stop` after a crash, a node keeps a list of the sACN universes a
+`stop` show is driving in `state/outputs.json`, and blacks those out on boot.
+If `state/node.json` itself cannot be read, the node reports `faulted`, refuses
+every change with `E_DEPLOY_STORAGE` and leaves the file for an operator.
+
 ### 12.4 Status and health
 
 `status` is read-only and requires the `status` permission. Its JSON report
@@ -545,6 +588,12 @@ ca = "tls/ca.pem"
 cert = "tls/node-a.pem"
 key = "tls/node-a-key.pem"
 
+# Optional:
+connect = "studio.example:9444"      # also, or instead of `listen`: dial a controller
+sacn = "239.255.0.1:5568"            # where sACN output goes
+osc = "192.0.2.10:9000"              # where effects go as OSC
+settle_ms = 2000                     # see §12.2
+
 [[peer]]
 spki_sha256 = "<64 lowercase hex>"   # SHA-256 of the peer leaf certificate SPKI
 identity = "studio-controller"
@@ -562,6 +611,14 @@ controller verifies the server certificate against the configured CA and the
 expected node's SPKI fingerprint (`--expect-spki`). Incomplete, unknown,
 expired or not-yet-valid certificates are rejected during the TLS handshake
 with `E_DEPLOY_TLS`.
+
+A certificate the CA signed but no `[[peer]]` lists passes TLS and is refused
+right after it with `E_DEPLOY_IDENTITY`, before the node names itself.
+
+Either side may open the connection. With `connect`, the node dials the
+controller and keeps retrying, which works from behind NAT; the controller runs
+its command with `--listen`. The same checks apply in both directions, and the
+controller always opens the stream.
 
 After TLS, deployment `Hello` only checks protocol version and target node.
 The claimed node/principal must match the certificate's configured identity
@@ -653,6 +710,13 @@ updates, cancel pending schedules/timers and discard uncommitted effects.
 | rollback failure | failed target's policy applied best-effort; node `faulted` | failed target's policy applied best-effort; node `faulted` |
 | crash (during transition or run) | no code runs at the crash instant; devices retain whatever they had or their own fail-safe. On restart, apply safe/stop outputs best-effort before stopping/restarting | no code runs at the crash instant; on restart do not synthesize a safe/zero command; leave outputs as found |
 
+What the built-in outputs do on `stop`: every sACN universe the show wrote is
+sent with all channels at zero, which also sends moving lights to the zero end
+of their pan and tilt range. Audio stops under both policies. OSC has no
+general "off" message, so nothing is sent. sACN is sent when a value changes
+and is not repeated in between, so a receiver that times out silent sources may
+drop a `hold` look, or a static one.
+
 Milestone 18 has no inter-node device leases; release applies to physical
 output state and local resource handles. These policies are software,
 best-effort semantics only. They are **not** a safety-rated interlock and do
@@ -665,8 +729,9 @@ audio or other outputs active; Stop can fail if an adapter/network fails.
 ### 15.1 Deployment session expectations
 
 The deployment session is separate from show control (§13.3). Messages are
-conceptual protocol frames, not a new byte layout; implementation must keep
-them versioned and within the existing wire bounds. Every request carries a
+conceptual protocol frames. On the wire each request uses one bidirectional
+stream of `length:u32 kind:u8 body` frames of at most 64 KiB, where kind 0 is a
+JSON message and kind 1 a chunk (`offset:u64` then bytes). Every request carries a
 `txn_id` (except read-only `Status`), and every error response carries
 `{code, stage, message}` using §16.
 
@@ -691,6 +756,11 @@ existing show untouched. Retrying a disconnected transaction with the same
 `txn_id` and digest is idempotent: if the switch committed, the node reports the
 committed state; if not, it resolves the journal first (or returns
 `E_DEPLOY_BUSY` while still working). Physical effects are not exactly-once.
+
+The controller asks for each phase, so a node that has lost its controller
+never starts a switch. A lost connection is noticed within about 10 seconds;
+until then other changes, including `stop`, get `E_DEPLOY_BUSY`. An upload that
+stalls for 10 seconds or takes over an hour is dropped.
 
 ### 15.2 Command expectations
 
