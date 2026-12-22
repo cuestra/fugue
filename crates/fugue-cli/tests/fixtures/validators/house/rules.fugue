@@ -1,0 +1,8 @@
+fn validate_graph(graph: check::GraphSummary) -> List<check::Diagnostic> {
+    [
+        check::Diagnostic {
+            code: "E_HOUSE_RULE";
+            message: "house validator saw graph `" + graph.name + "`";
+        },
+    ]
+}

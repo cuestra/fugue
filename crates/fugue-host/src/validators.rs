@@ -1,0 +1,443 @@
+//! Shared package validator runner.
+//!
+//! Validators are pure package functions declared in `fugue.toml`
+//! `[[validators]]` entries. The host converts structural descriptors and a
+//! read-only graph summary into typed immutable values, checks every declared
+//! signature up front, and runs validators in deterministic order. Declared
+//! validator failures are diagnostics, never a silent fallback.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use fugue_compiler::{CompiledAsset, PackageRegistry, ValidatorDeclaration};
+use fugue_ir::{ExecutionClass, Graph, StructureValue};
+use fugue_pure::{EvalLimits, FugueValue, FunctionEnv, PureType, PureValue};
+
+#[derive(Clone, Debug, PartialEq, Eq, FugueValue)]
+struct SummaryStructure {
+    id: String,
+    schema: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, FugueValue)]
+struct SummaryOperator {
+    id: String,
+    kind: String,
+    version: String,
+    execution: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, FugueValue)]
+struct SummaryPort {
+    operator: String,
+    port: String,
+    direction: String,
+    ty: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, FugueValue)]
+struct SummaryAsset {
+    name: String,
+    kind: String,
+    locator: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, FugueValue)]
+struct Summary {
+    name: String,
+    structures: Vec<SummaryStructure>,
+    operators: Vec<SummaryOperator>,
+    ports: Vec<SummaryPort>,
+    inputs: Vec<String>,
+    exports: Vec<String>,
+    assets: Vec<SummaryAsset>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, FugueValue)]
+struct DescriptorInfo {
+    id: String,
+    schema: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValidationDiagnostic {
+    pub code: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for ValidationDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "error[{}]: {}", self.code, self.message)
+    }
+}
+
+fn diagnostic(code: impl Into<String>, message: impl Into<String>) -> ValidationDiagnostic {
+    ValidationDiagnostic {
+        code: code.into(),
+        message: message.into(),
+    }
+}
+
+pub fn validate(
+    packages: &PackageRegistry,
+    graph: &Graph,
+    assets: &[CompiledAsset],
+    asset_root: &Path,
+) -> Vec<ValidationDiagnostic> {
+    let mut validators = packages.validators().iter().collect::<Vec<_>>();
+    validators.sort_by(|left, right| {
+        (left.order, left.package.as_str(), left.name.as_str()).cmp(&(
+            right.order,
+            right.package.as_str(),
+            right.name.as_str(),
+        ))
+    });
+    let mut diagnostics = Vec::new();
+    let mut names = std::collections::BTreeSet::new();
+    let mut env = FunctionEnv::new(packages);
+    let summary = summary_value(graph, assets);
+    let mut prepared_assets: BTreeMap<String, Result<PureValue, String>> = BTreeMap::new();
+    for declaration in validators {
+        if !names.insert(declaration.name.clone()) {
+            diagnostics.push(diagnostic(
+                "E_VALIDATOR_DUPLICATE",
+                format!(
+                    "validator `{}` is declared more than once",
+                    declaration.name
+                ),
+            ));
+            continue;
+        }
+        let checked = match env.check_export(&declaration.package, &declaration.function) {
+            Ok(checked) => checked,
+            Err(error) => {
+                let code = if error.code == "E_PURE_UNKNOWN" {
+                    "E_VALIDATOR_MISSING"
+                } else {
+                    "E_VALIDATOR_POLICY"
+                };
+                diagnostics.push(diagnostic(
+                    code,
+                    format!(
+                        "validator `{}` in package `{}` cannot resolve function `{}`: {error}",
+                        declaration.name, declaration.package, declaration.function
+                    ),
+                ));
+                continue;
+            }
+        };
+        if let Err(message) = check_signature(declaration, &checked) {
+            diagnostics.push(diagnostic(
+                "E_VALIDATOR_SIGNATURE",
+                format!(
+                    "validator `{}` in package `{}` has an incompatible signature: {message}",
+                    declaration.name, declaration.package
+                ),
+            ));
+            continue;
+        }
+        let asset_value = match &declaration.asset {
+            None => None,
+            Some(kind) => {
+                let prepared = prepared_assets
+                    .entry(kind.clone())
+                    .or_insert_with(|| prepare_assets(kind, assets, asset_root));
+                match prepared {
+                    Ok(value) => Some(value.clone()),
+                    Err(message) => {
+                        diagnostics.push(diagnostic(
+                            "E_VALIDATOR_ASSET",
+                            format!(
+                                "validator `{}` cannot prepare asset kind `{kind}`: {message}",
+                                declaration.name
+                            ),
+                        ));
+                        continue;
+                    }
+                }
+            }
+        };
+        if let Some(schema) = &declaration.schema {
+            let matching = graph
+                .structures
+                .iter()
+                .filter(|structure| schema_matches(&structure.schema, schema))
+                .collect::<Vec<_>>();
+            for structure in matching {
+                let mut args = vec![
+                    DescriptorInfo {
+                        id: structure.id.clone(),
+                        schema: structure.schema.clone(),
+                    }
+                    .to_pure(),
+                    structure_value(&structure.value),
+                    summary.clone(),
+                ];
+                if let Some(asset_value) = &asset_value {
+                    args.push(asset_value.clone());
+                }
+                run_validator(&mut env, declaration, args, &mut diagnostics);
+            }
+        } else {
+            let mut args = vec![summary.clone()];
+            if let Some(asset_value) = &asset_value {
+                args.push(asset_value.clone());
+            }
+            run_validator(&mut env, declaration, args, &mut diagnostics);
+        }
+    }
+    diagnostics
+}
+
+fn run_validator(
+    env: &mut FunctionEnv,
+    declaration: &ValidatorDeclaration,
+    args: Vec<PureValue>,
+    diagnostics: &mut Vec<ValidationDiagnostic>,
+) {
+    let result = env.call(
+        &declaration.package,
+        &declaration.function,
+        args,
+        &EvalLimits::default(),
+    );
+    match result {
+        Ok(value) => match parse_diagnostics(value) {
+            Ok(mut produced) => diagnostics.append(&mut produced),
+            Err(message) => diagnostics.push(diagnostic(
+                "E_VALIDATOR_RESULT",
+                format!(
+                    "validator `{}` returned an invalid result: {message}",
+                    declaration.name
+                ),
+            )),
+        },
+        Err(error) => {
+            let code = if error.code == "E_PURE_TYPE" {
+                "E_VALIDATOR_VALUE"
+            } else {
+                "E_VALIDATOR_POLICY"
+            };
+            diagnostics.push(diagnostic(
+                code,
+                format!("validator `{}` failed: {error}", declaration.name),
+            ));
+        }
+    }
+}
+
+fn check_signature(
+    declaration: &ValidatorDeclaration,
+    checked: &fugue_pure::CheckedFunction,
+) -> Result<(), String> {
+    let expected_params = if declaration.schema.is_some() {
+        let mut expected = vec![
+            PureType::Record("check::Descriptor".to_owned()),
+            PureType::Record(declaration.schema.clone().unwrap_or_default()),
+            PureType::Record("check::GraphSummary".to_owned()),
+        ];
+        if declaration.asset.is_some() {
+            expected.push(PureType::Map(Box::new(PureType::Unit)));
+        }
+        expected
+    } else {
+        let mut expected = vec![PureType::Record("check::GraphSummary".to_owned())];
+        if declaration.asset.is_some() {
+            expected.push(PureType::Map(Box::new(PureType::Unit)));
+        }
+        expected
+    };
+    if checked.params.len() != expected_params.len() {
+        return Err(format!(
+            "expected {} parameters, found {}",
+            expected_params.len(),
+            checked.params.len()
+        ));
+    }
+    for ((name, actual), expected) in checked.params.iter().zip(&expected_params) {
+        let ok = match expected {
+            PureType::Map(_) => matches!(actual, PureType::Map(_)),
+            other => type_matches(actual, other),
+        };
+        if !ok {
+            return Err(format!(
+                "parameter `{name}` is {}, expected {}",
+                actual.name(),
+                expected.name()
+            ));
+        }
+    }
+    let expected_return =
+        PureType::List(Box::new(PureType::Record("check::Diagnostic".to_owned())));
+    if !type_matches(&checked.return_type, &expected_return) {
+        return Err(format!(
+            "return type is {}, expected {}",
+            checked.return_type.name(),
+            expected_return.name()
+        ));
+    }
+    Ok(())
+}
+
+fn type_matches(actual: &PureType, expected: &PureType) -> bool {
+    match (actual, expected) {
+        (PureType::Record(actual), PureType::Record(expected)) => {
+            actual == expected
+                || expected
+                    .rsplit("::")
+                    .next()
+                    .is_some_and(|suffix| actual.rsplit("::").next() == Some(suffix))
+                    && !expected.contains("::")
+        }
+        (PureType::List(actual), PureType::List(expected)) => type_matches(actual, expected),
+        _ => actual == expected,
+    }
+}
+
+fn parse_diagnostics(value: PureValue) -> Result<Vec<ValidationDiagnostic>, String> {
+    let PureValue::List(items) = value else {
+        return Err(format!(
+            "expected a list, got {}",
+            value.value_type().name()
+        ));
+    };
+    let mut diagnostics = Vec::new();
+    for (index, item) in items.into_iter().enumerate() {
+        let PureValue::Record(fields) = item else {
+            return Err(format!("diagnostic {index} is not a record"));
+        };
+        if fields.len() != 2 || !fields.contains_key("code") || !fields.contains_key("message") {
+            return Err(format!(
+                "diagnostic {index} must contain only `code` and `message`"
+            ));
+        }
+        let PureValue::String(code) = fields.get("code").unwrap() else {
+            return Err(format!("diagnostic {index} `code` must be a String"));
+        };
+        let PureValue::String(message) = fields.get("message").unwrap() else {
+            return Err(format!("diagnostic {index} `message` must be a String"));
+        };
+        if code.is_empty()
+            || !code.starts_with("E_")
+            || !code
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+        {
+            return Err(format!(
+                "diagnostic {index} has invalid code `{code}`; codes must be E_* identifiers"
+            ));
+        }
+        diagnostics.push(ValidationDiagnostic {
+            code: code.clone(),
+            message: message.clone(),
+        });
+    }
+    Ok(diagnostics)
+}
+
+fn schema_matches(actual: &str, expected: &str) -> bool {
+    actual == expected || normalize_schema(actual) == normalize_schema(expected)
+}
+
+fn normalize_schema(schema: &str) -> String {
+    let schema = schema.split('@').next().unwrap_or(schema);
+    if schema.contains("::") {
+        schema.to_owned()
+    } else {
+        schema.replacen('.', "::", 1)
+    }
+}
+
+fn prepare_assets(
+    kind: &str,
+    _assets: &[CompiledAsset],
+    _asset_root: &Path,
+) -> Result<PureValue, String> {
+    Err(format!("asset kind `{kind}` has no registered preparer"))
+}
+
+fn summary_value(graph: &Graph, assets: &[CompiledAsset]) -> PureValue {
+    let summary = Summary {
+        name: graph.name.clone(),
+        structures: graph
+            .structures
+            .iter()
+            .map(|structure| SummaryStructure {
+                id: structure.id.clone(),
+                schema: structure.schema.clone(),
+            })
+            .collect(),
+        operators: graph
+            .operators
+            .iter()
+            .map(|operator| SummaryOperator {
+                id: operator.id.to_string(),
+                kind: operator.kind.clone(),
+                version: operator.version.clone(),
+                execution: execution_label(&operator.execution),
+            })
+            .collect(),
+        ports: graph
+            .operators
+            .iter()
+            .flat_map(|operator| {
+                let id = operator.id.to_string();
+                operator
+                    .inputs()
+                    .map(|port| SummaryPort {
+                        operator: id.clone(),
+                        port: port.name.clone(),
+                        direction: "input".to_owned(),
+                        ty: port.schema.to_string(),
+                    })
+                    .chain(operator.outputs().map(|port| SummaryPort {
+                        operator: id.clone(),
+                        port: port.name.clone(),
+                        direction: "output".to_owned(),
+                        ty: port.schema.to_string(),
+                    }))
+                    .collect::<Vec<_>>()
+            })
+            .collect(),
+        inputs: graph.inputs.iter().map(ToString::to_string).collect(),
+        exports: graph.exports.iter().map(ToString::to_string).collect(),
+        assets: assets
+            .iter()
+            .map(|asset| SummaryAsset {
+                name: asset.name.clone(),
+                kind: asset.kind.clone(),
+                locator: asset.path.clone(),
+            })
+            .collect(),
+    };
+    summary.to_pure()
+}
+
+fn execution_label(execution: &ExecutionClass) -> String {
+    match execution {
+        ExecutionClass::Pure => "pure".to_owned(),
+        ExecutionClass::Stateful { trigger } => format!("stateful:{trigger:?}").to_lowercase(),
+        ExecutionClass::Effect => "effect".to_owned(),
+    }
+}
+
+fn structure_value(value: &StructureValue) -> PureValue {
+    match value {
+        StructureValue::Unit => PureValue::Unit,
+        StructureValue::Bool(value) => PureValue::Bool(*value),
+        StructureValue::I64(value) => PureValue::I64(*value),
+        StructureValue::F64(value) => PureValue::F64(*value),
+        StructureValue::String(value) => PureValue::String(value.clone()),
+        StructureValue::Duration(value) => PureValue::Duration(*value),
+        StructureValue::Asset(asset) => PureValue::Asset(asset.clone()),
+        StructureValue::Record(fields) => PureValue::Record(
+            fields
+                .iter()
+                .map(|(name, value)| (name.clone(), structure_value(value)))
+                .collect(),
+        ),
+        StructureValue::List(values) => {
+            PureValue::List(values.iter().map(structure_value).collect())
+        }
+    }
+}

@@ -591,6 +591,19 @@ impl Backend {
                         ..Diagnostic::default()
                     }),
             );
+            let asset_root = super::asset_root_for(&file, None);
+            diagnostics.extend(
+                crate::validators::validate(&packages, graph, &output.assets, &asset_root)
+                    .into_iter()
+                    .map(|diagnostic| Diagnostic {
+                        range: Range::new(Position::new(0, 0), Position::new(0, 0)),
+                        severity: Some(DiagnosticSeverity::ERROR),
+                        code: Some(NumberOrString::String(diagnostic.code)),
+                        source: Some("fugue".to_owned()),
+                        message: diagnostic.message,
+                        ..Diagnostic::default()
+                    }),
+            );
         }
         if let Some(error) = package_error {
             diagnostics.insert(

@@ -1,0 +1,12 @@
+[package]
+name = "badvalidator"
+version = "0.1.0"
+language = "0.4"
+description = "Broken validator declaration fixture"
+
+[exports]
+modules = ["rules"]
+
+[[validators]]
+name = "badvalidator.graph"
+function = "missing_function"
