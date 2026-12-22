@@ -1,7 +1,7 @@
 //! Typed host boundary for the venue source package.
 use super::*;
-use fugue_compiler::PackageRegistry;
 use fugue_compiler::pure::{EvalLimits, ExportHandle, FunctionEnv};
+use fugue_compiler::{PackageRegistry, ValidatorDeclaration};
 
 mod typed {
     use super::{FugueValue, Role};
@@ -94,7 +94,19 @@ type ResolveExport = ExportHandle<
     Result<typed::Resolution, Checklist>,
 >;
 
+const CHECK_SOURCE: &str = include_str!("../../../lib/fugue/check/context.fugue");
+const LIGHTING_SOURCE: &str = concat!(
+    include_str!("../../../lib/fugue/lighting/profile.fugue"),
+    "\n",
+    include_str!("../../../lib/fugue/lighting/patch.fugue"),
+    "\n",
+    include_str!("../../../lib/fugue/lighting/fixture.fugue"),
+    "\n",
+    include_str!("../../../lib/fugue/lighting/validation.fugue")
+);
+
 pub struct VenuePolicy {
+    pub(super) registry: PackageRegistry,
     env: FunctionEnv,
     limits: EvalLimits,
     validate_venue: ValidateVenue,
@@ -107,6 +119,41 @@ pub struct VenuePolicy {
 
 fn failure(message: impl Into<String>) -> VenueDiagnostic {
     error("E_VENUE_POLICY", message)
+}
+
+fn ensure_validation_packages(registry: &mut PackageRegistry) -> Result<(), String> {
+    if !registry.has_package("check") {
+        registry
+            .register_source_package("check", CHECK_SOURCE)
+            .map_err(|error| format!("check package: {error}"))?;
+    }
+    if !registry.has_package("lighting") {
+        registry
+            .register_source_package("lighting", LIGHTING_SOURCE)
+            .map_err(|error| format!("lighting package: {error}"))?;
+        registry.set_validators(
+            "lighting",
+            vec![
+                ValidatorDeclaration {
+                    package: "lighting".to_owned(),
+                    name: "lighting.patch".to_owned(),
+                    function: "validate_patch".to_owned(),
+                    schema: Some("lighting::Patch".to_owned()),
+                    asset: Some("Gdtf".to_owned()),
+                    order: 20,
+                },
+                ValidatorDeclaration {
+                    package: "lighting".to_owned(),
+                    name: "lighting.assets".to_owned(),
+                    function: "validate_assets".to_owned(),
+                    schema: None,
+                    asset: Some("Gdtf".to_owned()),
+                    order: 21,
+                },
+            ],
+        );
+    }
+    Ok(())
 }
 
 fn map_diagnostics(list: Vec<typed::Diagnostic>) -> Result<Vec<VenueDiagnostic>, VenueDiagnostic> {
@@ -145,10 +192,12 @@ impl VenuePolicy {
     }
 
     fn checked(registry: &PackageRegistry) -> Result<Self, VenueDiagnostic> {
+        let mut registry = registry.clone();
+        ensure_validation_packages(&mut registry).map_err(failure)?;
         if !registry.has_package("venue") {
             return Err(failure("missing venue package"));
         }
-        let mut env = FunctionEnv::new(registry);
+        let mut env = FunctionEnv::new(&registry);
         if let Some(e) = env.check_package("venue").first() {
             return Err(failure(e.to_string()));
         }
@@ -199,6 +248,7 @@ impl VenuePolicy {
             )
             .map_err(invalid)?;
         Ok(Self {
+            registry,
             env,
             limits: EvalLimits::default(),
             validate_venue,

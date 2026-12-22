@@ -1521,6 +1521,7 @@ impl<'a> Checker<'a> {
             "number.from_f64" => Some("number.from_f64"),
             "number.to_f64" => Some("number.to_f64"),
             "number.is_finite" => Some("number.is_finite"),
+            "number.is_integer" => Some("number.is_integer"),
             "string.length" => Some("string.length"),
             "string.is_empty" => Some("string.is_empty"),
             "string.starts_with" => Some("string.starts_with"),
@@ -1961,7 +1962,7 @@ impl<'a> Checker<'a> {
                 span,
             });
         }
-        if builtin == "number.is_finite" {
+        if builtin == "number.is_finite" || builtin == "number.is_integer" {
             expect_arity(1)?;
             let value = self.check_expr(&args[0].value, Some(&PureType::F64))?;
             if value.ty != PureType::F64 {
@@ -1970,7 +1971,7 @@ impl<'a> Checker<'a> {
             return Ok(PureExpr {
                 ty: PureType::Bool,
                 kind: PureKind::Call {
-                    target: PureCallTarget::Builtin("number.is_finite"),
+                    target: PureCallTarget::Builtin(builtin),
                     args: vec![value],
                 },
                 span,
@@ -3629,6 +3630,9 @@ impl FunctionEnv {
             ("number.to_f64", [PureValue::I64(number)]) => Ok(PureValue::F64(*number as f64)),
             ("number.is_finite", [PureValue::F64(number)]) => {
                 Ok(PureValue::Bool(number.is_finite()))
+            }
+            ("number.is_integer", [PureValue::F64(number)]) => {
+                Ok(PureValue::Bool(number.is_finite() && number.fract() == 0.0))
             }
             ("string.length", [PureValue::String(s)]) => {
                 state.work(s.len(), span)?;

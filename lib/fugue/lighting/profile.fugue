@@ -20,3 +20,31 @@ record FixtureProfile {
     name: String;
     modes: List < Mode > ;
 }
+
+// Parsed GDTF profile data passed from the Rust preparer to package validators.
+record GdtfChannel {
+    name: String;
+    offset: I64;
+    function: String;
+    fine: Bool;
+    minimum: Option<F64>;
+    maximum: Option<F64>;
+}
+
+record GdtfMode {
+    name: String;
+    footprint: I64;
+    channels: List<GdtfChannel>;
+}
+
+record GdtfProfile {
+    fixture_type_id: String;
+    name: String;
+    manufacturer: String;
+    modes: List<GdtfMode>;
+}
+
+enum GdtfProfileResult {
+    Loaded { profile: GdtfProfile; },
+    Failed { path: String; error: String; io_message: String; },
+}

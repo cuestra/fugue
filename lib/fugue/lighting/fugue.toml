@@ -5,4 +5,17 @@ language = "0.4"
 description = "Fugue fixture profiles, patches and semantic fixture adapters"
 
 [exports]
-modules = ["profile", "patch", "fixture"]
+modules = ["profile", "patch", "fixture", "validation"]
+
+[[validators]]
+name = "lighting.patch"
+schema = "lighting::Patch"
+function = "validate_patch"
+asset = "Gdtf"
+order = 20
+
+[[validators]]
+name = "lighting.assets"
+function = "validate_assets"
+asset = "Gdtf"
+order = 21

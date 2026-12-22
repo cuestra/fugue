@@ -26,6 +26,7 @@ fugue-venue = { workspace = true }
 fugue-ui = { workspace = true }
 fugue-ui-web = { workspace = true }
 fugue-viz = { workspace = true }
+fugue-validators = { workspace = true }
 fugue-spatial = { workspace = true }
 fugue-sdk = { workspace = true }
 semver = "1"
