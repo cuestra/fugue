@@ -748,15 +748,7 @@ fn resolve_deployment(
     } else {
         None
     };
-    let diagnostics = fugue_venue::preflight(production, &venue, deployment.as_ref(), asset_root);
-    if !diagnostics.is_empty() {
-        return Err(diagnostics
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n"));
-    }
-    fugue_venue::resolve_graph(production, &venue, deployment.as_ref())
+    fugue_venue::preflight_and_resolve(production, &venue, deployment.as_ref(), asset_root)
         .map(Some)
         .map_err(|diagnostics| {
             diagnostics

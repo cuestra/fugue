@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fugue_ir::{AssetRef, Graph, Structure, StructureValue};
 use fugue_lighting::BOUND_FIXTURE_KIND;
+#[cfg(test)]
 mod oracle;
 mod policy;
-pub use oracle::{compare_observed, resolve};
 pub use policy::VenuePolicy;
 #[cfg(test)]
 mod parity;
@@ -601,6 +601,34 @@ pub fn extract_deployment(graph: &Graph) -> Result<Deployment, VenueDiagnostic> 
     })
 }
 
+fn bundled_policy() -> Result<std::sync::MutexGuard<'static, VenuePolicy>, VenueDiagnostic> {
+    use std::sync::{Mutex, OnceLock};
+    static POLICY: OnceLock<Result<Mutex<VenuePolicy>, VenueDiagnostic>> = OnceLock::new();
+    POLICY
+        .get_or_init(|| VenuePolicy::load().map(Mutex::new))
+        .as_ref()
+        .map_err(Clone::clone)?
+        .lock()
+        .map_err(|_| error("E_VENUE_POLICY", "venue evaluator lock poisoned"))
+}
+
+pub fn compare_observed(venue: &Venue, observed: &Observed) -> Vec<VenueDiagnostic> {
+    bundled_policy()
+        .and_then(|mut policy| policy.compare_observed(venue, observed))
+        .unwrap_or_else(|e| vec![e])
+}
+
+pub fn resolve(
+    production: &Production,
+    graph: &Graph,
+    venue: &Venue,
+    deployment: Option<&Deployment>,
+) -> Result<ResolvedDeployment, Vec<VenueDiagnostic>> {
+    bundled_policy()
+        .map_err(|e| vec![e])?
+        .resolve(production, graph, venue, deployment)
+}
+
 pub fn resolve_graph(
     graph: &Graph,
     venue: &Venue,
@@ -710,17 +738,42 @@ pub fn preflight(
     deployment: Option<&Deployment>,
     asset_root: &std::path::Path,
 ) -> Vec<VenueDiagnostic> {
-    let mut diagnostics = Vec::new();
-    match extract_production(production_graph) {
-        Ok(production) => {
-            diagnostics.extend(validate_venue_patches(venue, asset_root));
-            if let Err(errors) = resolve(&production, production_graph, venue, deployment) {
+    preflight_and_resolve(production_graph, venue, deployment, asset_root)
+        .err()
+        .unwrap_or_default()
+}
+
+/// Validate the native patch and retain the successful policy result for execution.
+pub fn preflight_and_resolve(
+    graph: &Graph,
+    venue: &Venue,
+    deployment: Option<&Deployment>,
+    asset_root: &std::path::Path,
+) -> Result<ResolvedDeployment, Vec<VenueDiagnostic>> {
+    bundled_policy()
+        .map_err(|e| vec![e])?
+        .preflight_and_resolve(graph, venue, deployment, asset_root)
+}
+
+impl VenuePolicy {
+    pub fn preflight_and_resolve(
+        &mut self,
+        graph: &Graph,
+        venue: &Venue,
+        deployment: Option<&Deployment>,
+        asset_root: &std::path::Path,
+    ) -> Result<ResolvedDeployment, Vec<VenueDiagnostic>> {
+        let production = extract_production(graph).map_err(|e| vec![e])?;
+        let mut diagnostics = validate_venue_patches(venue, asset_root);
+        match self.resolve(&production, graph, venue, deployment) {
+            Ok(result) if diagnostics.is_empty() => Ok(result),
+            Ok(_) => Err(diagnostics),
+            Err(errors) => {
                 diagnostics.extend(errors);
+                Err(diagnostics)
             }
         }
-        Err(error) => diagnostics.push(error),
     }
-    diagnostics
 }
 
 #[cfg(test)]
