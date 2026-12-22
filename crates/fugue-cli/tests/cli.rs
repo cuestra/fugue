@@ -674,6 +674,28 @@ fn event_handler_example_runs_in_virtual_time() {
 }
 
 #[test]
+fn handler_locals_and_pure_calls_execute() {
+    let source = r#"
+fn double(value: F64) -> F64 { value * 2.0 }
+signal level: Signal<F64> = 0.0;
+event changed: Event<F64> = demo.changes(level);
+signal out: Signal<F64> = 0.0;
+let result = demo.clamp(out);
+on changed(value) {
+    let doubled = double(value);
+    out.emit(doubled + 1.0);
+}
+"#;
+    let (code, stdout, stderr) = run(
+        &["run", "-", "--input", "level=0.5", "--virtual"],
+        Some(source),
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("out.out = 2"), "{stdout}");
+    assert!(stdout.contains("result.out = 1"), "{stdout}");
+}
+
+#[test]
 fn timer_event_example_ticks_in_virtual_time() {
     let path = example_path("timer-event.fugue");
     let (code, stdout, stderr) = run(&["run", &path, "--advance", "1.1s", "--virtual"], None);

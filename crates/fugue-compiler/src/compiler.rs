@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use fugue_ir::{
     AssetRef, ClockDecl, ClockId, Consistency, Direction, Duration, Edge, EdgeId, Endpoint,
     ExecutionClass, Graph, Handler, HandlerAction, HandlerActionTarget, HandlerActionValue,
-    HandlerId, ModuleName, NodeName, OperatorId, OperatorInstance, ParamMap, ParamValue,
-    PortSchema, QueuePolicy, Severity, Structure, StructureValue, Trigger, TypeSchema, Value,
+    HandlerBinding, HandlerId, ModuleName, NodeName, OperatorId, OperatorInstance, ParamMap,
+    ParamValue, PortSchema, QueuePolicy, Severity, Structure, StructureValue, Trigger, TypeSchema,
+    Value,
 };
 use fugue_sdk::Registry;
 use fugue_sdk::builder::{CLOCK_EVENT_KIND, CONSTANT_KIND, CORE_VERSION, SOURCE_KIND};
@@ -62,6 +63,21 @@ pub struct PackageRegistry {
     pub(crate) sources: BTreeMap<String, std::sync::Arc<str>>,
     source_functions: Vec<(String, FunctionDecl)>,
     revision: u64,
+}
+
+impl fugue_pure::PureRegistry for PackageRegistry {
+    fn sources(&self) -> &BTreeMap<String, std::sync::Arc<str>> {
+        &self.sources
+    }
+    fn revision(&self) -> u64 {
+        self.revision()
+    }
+    fn record_decls(&self) -> Vec<(String, crate::ast::RecordDecl)> {
+        self.source_records.clone()
+    }
+    fn function_decls(&self) -> Vec<(String, crate::ast::FunctionDecl)> {
+        self.source_functions.clone()
+    }
 }
 
 impl PackageRegistry {
@@ -467,6 +483,7 @@ struct Lowerer<'r> {
     next_edge: u64,
     next_generated: u64,
     next_handler: u64,
+    handler_locals: Option<BTreeMap<String, crate::pure::PureType>>,
 }
 
 impl<'r> Lowerer<'r> {
@@ -498,6 +515,7 @@ impl<'r> Lowerer<'r> {
             next_edge: 1,
             next_generated: 1,
             next_handler: 1,
+            handler_locals: None,
         }
     }
 
@@ -1076,6 +1094,48 @@ impl<'r> Lowerer<'r> {
                 (*payload_schema).clone(),
                 *path_span,
             ));
+        }
+        let handled_locals = if site == ActionSite::Handler {
+            self.handler_locals.clone()
+        } else {
+            None
+        };
+        if let Some(locals) = handled_locals {
+            let uses_local = expression_uses_local(expr, &locals);
+            if !uses_local {
+                if let Some((value, value_span)) = self.constant_value(expr) {
+                    let schema = value.schema();
+                    return Some((HandlerActionValue::Constant(value), schema, value_span));
+                }
+            }
+            let transformed = self.transform_handler_expr(expr, &locals);
+            return match self.pure.check_expression(
+                "__handler",
+                "handler",
+                locals,
+                &transformed,
+                None,
+            ) {
+                Ok(checked) => {
+                    let Some(schema) = schema_from_pure_type(&checked.ty) else {
+                        self.error(
+                            "E_PURE_TYPE",
+                            format!(
+                                "handler action values must be scalar, found {}",
+                                checked.ty.name()
+                            ),
+                            expr.span(),
+                        );
+                        return None;
+                    };
+                    self.add_pure_expression(&checked);
+                    Some((HandlerActionValue::Expression(checked), schema, expr.span()))
+                }
+                Err(error) => {
+                    self.error(error.code, error.message, error.span.unwrap_or(expr.span()));
+                    None
+                }
+            };
         }
         let Some((value, value_span)) = self.constant_value(expr) else {
             self.error(
@@ -3574,6 +3634,80 @@ impl<'r> Lowerer<'r> {
             TypeSchema::Event(inner) => (**inner).clone(),
             _ => unreachable!("event schema was checked above"),
         };
+        let id = HandlerId::new(format!("handler{}", self.next_handler));
+        self.next_handler += 1;
+        let mut locals: BTreeMap<String, crate::pure::PureType> = BTreeMap::new();
+        if let Some(payload) = handler.payload.as_deref() {
+            match pure_type_from_schema(&payload_schema) {
+                Some(ty) => {
+                    locals.insert(payload.to_owned(), ty);
+                }
+                None => {
+                    self.error(
+                        "E_HANDLER_PAYLOAD",
+                        format!(
+                            "handler payload `{payload}` has unsupported pure type {payload_schema}"
+                        ),
+                        handler.span,
+                    );
+                    return;
+                }
+            }
+        }
+        let mut bindings = Vec::new();
+        for binding in &handler.bindings {
+            if locals.contains_key(&binding.name) {
+                self.error(
+                    "E_DUPLICATE_BINDING",
+                    format!("handler local `{}` is declared twice", binding.name),
+                    binding.span,
+                );
+                continue;
+            }
+            let explicit = binding.ty.as_ref().and_then(|ty| {
+                match self.pure.resolve_source_type("__handler", ty) {
+                    Ok(ty) => Some(ty),
+                    Err(error) => {
+                        self.error(
+                            error.code,
+                            error.message,
+                            error.span.unwrap_or(binding.span),
+                        );
+                        None
+                    }
+                }
+            });
+            if binding.ty.is_some() && explicit.is_none() {
+                continue;
+            }
+            let transformed = self.transform_handler_expr(&binding.value, &locals);
+            match self.pure.check_expression(
+                "__handler",
+                &id.to_string(),
+                locals.clone(),
+                &transformed,
+                explicit.as_ref(),
+            ) {
+                Ok(expr) => {
+                    let ty = expr.ty.clone();
+                    self.add_pure_expression(&expr);
+                    bindings.push(HandlerBinding {
+                        name: binding.name.clone(),
+                        ty: ty.clone(),
+                        value: expr,
+                    });
+                    locals.insert(binding.name.clone(), ty);
+                }
+                Err(error) => {
+                    self.error(
+                        error.code,
+                        error.message,
+                        error.span.unwrap_or(binding.span),
+                    );
+                }
+            }
+        }
+        let outer_locals = self.handler_locals.replace(locals.clone());
         let payload = handler
             .payload
             .as_deref()
@@ -3600,13 +3734,149 @@ impl<'r> Lowerer<'r> {
                 actions.push(action);
             }
         }
-        let id = HandlerId::new(format!("handler{}", self.next_handler));
-        self.next_handler += 1;
+        self.handler_locals = outer_locals;
         self.graph.handlers.push(Handler {
             id,
             event: symbol.endpoint,
+            payload_name: handler.payload.clone(),
+            bindings,
             actions,
         });
+    }
+
+    fn add_pure_expression(&mut self, expr: &crate::pure::PureExpr) {
+        let roots = crate::pure::function_dependencies(expr);
+        if roots.is_empty() {
+            return;
+        }
+        let Ok(functions) = self.pure.closure(roots) else {
+            return;
+        };
+        for function in functions {
+            if !self.graph.pure_functions.iter().any(|existing| {
+                existing.package == function.package && existing.name == function.name
+            }) {
+                self.graph.pure_functions.push(function);
+            }
+        }
+    }
+
+    fn transform_handler_expr(
+        &mut self,
+        expr: &Expr,
+        locals: &BTreeMap<String, crate::pure::PureType>,
+    ) -> Expr {
+        match expr {
+            Expr::Path { segments, span, .. } => {
+                if segments
+                    .first()
+                    .is_some_and(|root| locals.contains_key(root))
+                {
+                    return expr.clone();
+                }
+                if let Some((value, _)) = self.constant_value(expr)
+                    && let Some(literal) = value_to_literal(&value)
+                {
+                    return Expr::Literal {
+                        value: literal,
+                        span: *span,
+                    };
+                }
+                expr.clone()
+            }
+            Expr::Literal { .. } | Expr::Action { .. } | Expr::Tuple { .. } => expr.clone(),
+            Expr::Call { callee, args, span } => Expr::Call {
+                callee: callee.clone(),
+                args: args
+                    .iter()
+                    .map(|arg| Arg {
+                        name: arg.name.clone(),
+                        value: self.transform_handler_expr(&arg.value, locals),
+                        span: arg.span,
+                    })
+                    .collect(),
+                span: *span,
+            },
+            Expr::Unary { op, value, span } => Expr::Unary {
+                op: *op,
+                value: Box::new(self.transform_handler_expr(value, locals)),
+                span: *span,
+            },
+            Expr::Binary {
+                op,
+                left,
+                right,
+                span,
+            } => Expr::Binary {
+                op: *op,
+                left: Box::new(self.transform_handler_expr(left, locals)),
+                right: Box::new(self.transform_handler_expr(right, locals)),
+                span: *span,
+            },
+            Expr::List { values, span } => Expr::List {
+                values: values
+                    .iter()
+                    .map(|value| self.transform_handler_expr(value, locals))
+                    .collect(),
+                span: *span,
+            },
+            Expr::Construct { path, fields, span } => Expr::Construct {
+                path: path.clone(),
+                fields: fields
+                    .iter()
+                    .map(|field| ConstructField {
+                        name: field.name.clone(),
+                        value: self.transform_handler_expr(&field.value, locals),
+                        span: field.span,
+                    })
+                    .collect(),
+                span: *span,
+            },
+            Expr::If {
+                condition,
+                then_branch,
+                else_branch,
+                span,
+            } => Expr::If {
+                condition: Box::new(self.transform_handler_expr(condition, locals)),
+                then_branch: Box::new(self.transform_handler_expr(then_branch, locals)),
+                else_branch: Box::new(self.transform_handler_expr(else_branch, locals)),
+                span: *span,
+            },
+            Expr::Block {
+                bindings,
+                result,
+                span,
+            } => {
+                let mut inner = locals.clone();
+                let mut new_bindings = Vec::new();
+                for binding in bindings {
+                    let value = self.transform_handler_expr(&binding.value, &inner);
+                    // Nested pure blocks are checked by the pure checker; keep
+                    // their binding names visible to elaboration substitution.
+                    if let Some(ty) = binding
+                        .ty
+                        .as_ref()
+                        .and_then(|ty| self.pure.resolve_source_type("__handler", ty).ok())
+                    {
+                        inner.insert(binding.name.clone(), ty);
+                    } else if let Expr::Literal { value, .. } = &value {
+                        inner.insert(binding.name.clone(), pure_type_from_literal(value));
+                    }
+                    new_bindings.push(crate::ast::LocalBinding {
+                        name: binding.name.clone(),
+                        ty: binding.ty.clone(),
+                        value,
+                        span: binding.span,
+                    });
+                }
+                Expr::Block {
+                    bindings: new_bindings,
+                    result: Box::new(self.transform_handler_expr(result, &inner)),
+                    span: *span,
+                }
+            }
+        }
     }
 
     fn lower_module(&mut self, module: &ModuleDecl) {
@@ -3723,6 +3993,100 @@ impl<'r> Lowerer<'r> {
     fn warning(&mut self, code: &'static str, message: impl Into<String>, span: Span) {
         self.diagnostics
             .push(CompileDiagnostic::warning(code, message, Some(span)));
+    }
+}
+
+fn pure_type_from_schema(schema: &TypeSchema) -> Option<crate::pure::PureType> {
+    use crate::pure::PureType;
+    match schema {
+        TypeSchema::Unit => Some(PureType::Unit),
+        TypeSchema::Bool => Some(PureType::Bool),
+        TypeSchema::I64 => Some(PureType::I64),
+        TypeSchema::F64 => Some(PureType::F64),
+        TypeSchema::String => Some(PureType::String),
+        TypeSchema::Duration => Some(PureType::Duration),
+        _ => None,
+    }
+}
+
+fn schema_from_pure_type(ty: &crate::pure::PureType) -> Option<TypeSchema> {
+    use crate::pure::PureType;
+    match ty {
+        PureType::Unit => Some(TypeSchema::Unit),
+        PureType::Bool => Some(TypeSchema::Bool),
+        PureType::I64 => Some(TypeSchema::I64),
+        PureType::F64 => Some(TypeSchema::F64),
+        PureType::String => Some(TypeSchema::String),
+        PureType::Duration => Some(TypeSchema::Duration),
+        _ => None,
+    }
+}
+
+fn value_to_literal(value: &Value) -> Option<Literal> {
+    match value {
+        Value::Unit => Some(Literal::Unit),
+        Value::Bool(value) => Some(Literal::Bool(*value)),
+        Value::F64(value) => Some(Literal::Number {
+            value: *value,
+            unit: None,
+        }),
+        Value::String(value) => Some(Literal::String(value.clone())),
+        Value::Duration(duration) => Some(Literal::Number {
+            value: duration.as_nanos() as f64 / 1_000_000_000.0,
+            unit: Some("s".to_owned()),
+        }),
+        Value::I64(_) => None,
+    }
+}
+
+fn pure_type_from_literal(literal: &Literal) -> crate::pure::PureType {
+    use crate::pure::PureType;
+    match literal {
+        Literal::Number { unit: Some(_), .. } => PureType::Duration,
+        Literal::Number { .. } => PureType::F64,
+        Literal::String(_) => PureType::String,
+        Literal::Bool(_) => PureType::Bool,
+        Literal::Unit => PureType::Unit,
+    }
+}
+
+fn expression_uses_local(expr: &Expr, locals: &BTreeMap<String, crate::pure::PureType>) -> bool {
+    match expr {
+        Expr::Path { segments, .. } => segments
+            .first()
+            .is_some_and(|root| locals.contains_key(root)),
+        Expr::Literal { .. } | Expr::Action { .. } => false,
+        Expr::Call { args, .. } => args
+            .iter()
+            .any(|arg| expression_uses_local(&arg.value, locals)),
+        Expr::Unary { value, .. } => expression_uses_local(value, locals),
+        Expr::Binary { left, right, .. } => {
+            expression_uses_local(left, locals) || expression_uses_local(right, locals)
+        }
+        Expr::Tuple { values, .. } | Expr::List { values, .. } => values
+            .iter()
+            .any(|value| expression_uses_local(value, locals)),
+        Expr::Construct { fields, .. } => fields
+            .iter()
+            .any(|field| expression_uses_local(&field.value, locals)),
+        Expr::If {
+            condition,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            expression_uses_local(condition, locals)
+                || expression_uses_local(then_branch, locals)
+                || expression_uses_local(else_branch, locals)
+        }
+        Expr::Block {
+            bindings, result, ..
+        } => {
+            bindings
+                .iter()
+                .any(|binding| expression_uses_local(&binding.value, locals))
+                || expression_uses_local(result, locals)
+        }
     }
 }
 

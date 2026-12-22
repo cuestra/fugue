@@ -62,6 +62,11 @@ pub enum ExecError {
     HandlerPayload {
         handler: HandlerId,
     },
+    /// A handler pure expression failed or exhausted its budget.
+    HandlerFault {
+        handler: HandlerId,
+        source: fugue_pure::PureError,
+    },
     /// The endpoint is not a writable graph input.
     NotAnInput {
         endpoint: Endpoint,
@@ -238,6 +243,9 @@ impl fmt::Display for ExecError {
             ),
             ExecError::HandlerPayload { handler } => {
                 write!(f, "handler `{handler}` has no triggering event payload")
+            }
+            ExecError::HandlerFault { handler, source } => {
+                write!(f, "handler `{handler}` failed: {source}")
             }
             ExecError::NotAnInput { endpoint } => {
                 write!(f, "`{endpoint}` is not a declared graph input")

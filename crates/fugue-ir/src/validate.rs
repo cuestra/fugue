@@ -553,6 +553,7 @@ fn check_handler_action(
                     };
                     payload.clone()
                 }
+                crate::graph::HandlerActionValue::Expression(expr) => expr.ty.to_schema(),
             };
             if !expected.is_compatible_with(&offered) {
                 report.push(Diagnostic::error(

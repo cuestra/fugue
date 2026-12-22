@@ -117,6 +117,8 @@ fn a_committed_event_runs_its_handler_in_a_following_microstep() {
     builder.add_handler(Handler {
         id: HandlerId::new("on-change"),
         event: Endpoint::new("changed", "out"),
+        payload_name: None,
+        bindings: Vec::new(),
         actions: vec![
             HandlerAction {
                 target: HandlerActionTarget::Input {
@@ -198,6 +200,8 @@ fn a_handler_can_schedule_a_batch_and_replay_it() {
     builder.add_handler(Handler {
         id: HandlerId::new("on-change"),
         event: Endpoint::new("changed", "out"),
+        payload_name: None,
+        bindings: Vec::new(),
         actions: vec![HandlerAction {
             target: HandlerActionTarget::Schedule {
                 scope: "look".to_owned(),

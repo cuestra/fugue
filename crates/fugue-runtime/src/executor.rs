@@ -55,6 +55,8 @@ use fugue_sdk::{
     OutputBatch, OutputIndex, OutputPortRef, PendingEffect, Registry,
 };
 
+use fugue_pure::{EvalLimits, FunctionEnv, PureError, PureValue};
+
 use crate::core_ops;
 use crate::error::{ExecError, RuntimeDiagnostic};
 use crate::trace::{Trace, TraceCause, TraceEvent};
@@ -223,6 +225,8 @@ struct OpSlot {
 struct HandlerSlot {
     id: HandlerId,
     event_slot: usize,
+    payload_name: Option<String>,
+    bindings: Vec<fugue_ir::HandlerBinding>,
     actions: Vec<HandlerAction>,
 }
 
@@ -293,6 +297,8 @@ pub struct Executor {
     consumer_ops_of_op: BTreeMap<usize, Vec<usize>>,
     handlers: Vec<HandlerSlot>,
     handler_sequence: u64,
+    pure_env: FunctionEnv,
+    handler_limits: EvalLimits,
     dirty: Vec<bool>,
     observed: BTreeSet<usize>,
     // per-tag scratch, reused so steady-state execution allocates nothing
@@ -618,6 +624,7 @@ impl Executor {
                         let offered = match value {
                             HandlerActionValue::Constant(value) => value.schema(),
                             HandlerActionValue::EventPayload => event_payload.clone(),
+                            HandlerActionValue::Expression(expr) => expr.ty.to_schema(),
                         };
                         if !expected.is_compatible_with(&offered) {
                             return Err(ExecError::HandlerTarget {
@@ -654,6 +661,8 @@ impl Executor {
             handlers.push(HandlerSlot {
                 id: handler.id.clone(),
                 event_slot,
+                payload_name: handler.payload_name.clone(),
+                bindings: handler.bindings.clone(),
                 actions,
             });
         }
@@ -676,6 +685,7 @@ impl Executor {
         }
 
         let op_count = ops.len();
+        let pure_env = FunctionEnv::from_checked(graph.pure_functions.clone());
         Ok(Self {
             graph,
             ops,
@@ -695,6 +705,13 @@ impl Executor {
             consumer_ops_of_op,
             handlers,
             handler_sequence: 0,
+            pure_env,
+            handler_limits: EvalLimits {
+                max_steps: 10_000,
+                max_depth: 16,
+                max_collection: 1_000,
+                max_bytes: 65_536,
+            },
             dirty: vec![false; op_count],
             observed,
             input_values: Vec::new(),
@@ -1689,9 +1706,31 @@ impl Executor {
                 }
             }
             CauseKind::Handler { handler, payload } => {
-                let id = self.handlers[*handler].id.clone();
-                let actions = self.handlers[*handler].actions.clone();
-                let slots = self.apply_actions(&actions, payload.as_ref(), &id, None)?;
+                let index = *handler;
+                let id = self.handlers[index].id.clone();
+                let payload_name = self.handlers[index].payload_name.clone();
+                let bindings = self.handlers[index].bindings.clone();
+                let actions = self.handlers[index].actions.clone();
+                let mut locals = BTreeMap::new();
+                if let Some(name) = payload_name {
+                    let value = payload.as_ref().ok_or_else(|| ExecError::HandlerPayload {
+                        handler: id.clone(),
+                    })?;
+                    locals.insert(name, value_to_pure(value));
+                }
+                for binding in &bindings {
+                    let value = self
+                        .pure_env
+                        .eval_expression(&binding.value, &locals, &self.handler_limits)
+                        .map_err(|source| ExecError::HandlerFault {
+                            handler: id.clone(),
+                            source,
+                        })?;
+                    locals.insert(binding.name.clone(), value);
+                }
+                let resolved =
+                    self.resolve_handler_actions(&actions, payload.as_ref(), &locals, &id)?;
+                let slots = self.apply_actions(&resolved, payload.as_ref(), &id, None)?;
                 self.mark_dirty_from_slots(&slots);
             }
             CauseKind::ScheduledAction { scope, actions } => {
@@ -1702,6 +1741,65 @@ impl Executor {
         }
 
         self.run_runnable()
+    }
+
+    fn resolve_handler_actions(
+        &mut self,
+        actions: &[HandlerAction],
+        payload: Option<&Value>,
+        locals: &BTreeMap<String, PureValue>,
+        handler: &HandlerId,
+    ) -> Result<Vec<HandlerAction>, ExecError> {
+        let mut resolved = Vec::with_capacity(actions.len());
+        for action in actions {
+            let mut values = Vec::with_capacity(action.arguments.len());
+            for (name, value) in &action.arguments {
+                let value = match value {
+                    HandlerActionValue::Constant(value) => value.clone(),
+                    HandlerActionValue::EventPayload => {
+                        payload.cloned().ok_or_else(|| ExecError::HandlerPayload {
+                            handler: handler.clone(),
+                        })?
+                    }
+                    HandlerActionValue::Expression(expr) => {
+                        let value = self
+                            .pure_env
+                            .eval_expression(expr, locals, &self.handler_limits)
+                            .map_err(|source| ExecError::HandlerFault {
+                                handler: handler.clone(),
+                                source,
+                            })?;
+                        pure_to_value(value).map_err(|message| ExecError::HandlerFault {
+                            handler: handler.clone(),
+                            source: PureError {
+                                code: "E_HANDLER_VALUE",
+                                message,
+                                function: None,
+                                span: Some(expr.span),
+                            },
+                        })?
+                    }
+                };
+                values.push((name.clone(), HandlerActionValue::Constant(value)));
+            }
+            let target = match &action.target {
+                HandlerActionTarget::Schedule {
+                    scope,
+                    delay,
+                    actions,
+                } => HandlerActionTarget::Schedule {
+                    scope: scope.clone(),
+                    delay: *delay,
+                    actions: self.resolve_handler_actions(actions, payload, locals, handler)?,
+                },
+                target => target.clone(),
+            };
+            resolved.push(HandlerAction {
+                target,
+                arguments: values,
+            });
+        }
+        Ok(resolved)
     }
 
     fn apply_actions(
@@ -2215,5 +2313,40 @@ fn resolve_action_value<'a>(
                 handler: handler.clone(),
             })
         }
+        HandlerActionValue::Expression(expr) => Err(ExecError::HandlerFault {
+            handler: handler.clone(),
+            source: PureError {
+                code: "E_HANDLER_VALUE",
+                message: "unresolved handler expression".to_owned(),
+                function: None,
+                span: Some(expr.span),
+            },
+        }),
+    }
+}
+
+fn value_to_pure(value: &Value) -> PureValue {
+    match value {
+        Value::Unit => PureValue::Unit,
+        Value::Bool(value) => PureValue::Bool(*value),
+        Value::I64(value) => PureValue::I64(*value),
+        Value::F64(value) => PureValue::F64(*value),
+        Value::String(value) => PureValue::String(value.clone()),
+        Value::Duration(value) => PureValue::Duration(*value),
+    }
+}
+
+fn pure_to_value(value: PureValue) -> Result<Value, String> {
+    match value {
+        PureValue::Unit => Ok(Value::Unit),
+        PureValue::Bool(value) => Ok(Value::Bool(value)),
+        PureValue::I64(value) => Ok(Value::I64(value)),
+        PureValue::F64(value) => Ok(Value::F64(value)),
+        PureValue::String(value) => Ok(Value::String(value)),
+        PureValue::Duration(value) => Ok(Value::Duration(value)),
+        other => Err(format!(
+            "handler value {} is not a graph scalar",
+            other.value_type().name()
+        )),
     }
 }

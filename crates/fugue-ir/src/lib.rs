@@ -13,9 +13,12 @@
 //! Nothing here depends on the Rust operator ABI, on a transport or on a
 //! frontend. No external crates are used.
 
+pub mod ast;
 pub mod graph;
 pub mod ids;
+pub mod pure;
 pub mod schema;
+pub mod span;
 pub mod tag;
 pub mod update;
 pub mod validate;
@@ -23,9 +26,9 @@ pub mod value;
 
 pub use graph::{
     AssetRef, ClockDecl, Consistency, Direction, Edge, Endpoint, ExecutionClass, Graph, Handler,
-    HandlerAction, HandlerActionTarget, HandlerActionValue, ModuleRequirement, OperatorInstance,
-    OverflowPolicy, ParamMap, ParamValue, PortSchema, QueuePolicy, SourceSpan, Structure,
-    StructureValue, Trigger,
+    HandlerAction, HandlerActionTarget, HandlerActionValue, HandlerBinding, ModuleRequirement,
+    OperatorInstance, OverflowPolicy, ParamMap, ParamValue, PortSchema, QueuePolicy, SourceSpan,
+    Structure, StructureValue, Trigger,
 };
 pub use ids::{ClockId, EdgeId, HandlerId, ModuleName, NodeName, OperatorId, OriginId};
 pub use schema::{Schema, TypeSchema, element_schema};
@@ -38,3 +41,5 @@ pub use value::Value;
 /// a way that older readers cannot handle; readers must reject versions they do
 /// not understand rather than guessing (DESIGN.md §4).
 pub const IR_SCHEMA_VERSION: u32 = 7;
+
+pub use span::Span;

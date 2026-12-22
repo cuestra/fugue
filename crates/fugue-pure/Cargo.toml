@@ -1,0 +1,10 @@
+[package]
+name = "fugue-pure"
+description = "Bounded pure-function checker and evaluator shared by compiler and runtime."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+fugue-ir = { workspace = true }

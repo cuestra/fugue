@@ -425,6 +425,72 @@ let array = ConfigArray {
 }
 
 #[test]
+fn handler_locals_and_pure_calls_lower_to_checked_expressions() {
+    let source = r#"
+fn double(value: F64) -> F64 { value * 2.0 }
+signal level: Signal<F64> = 0.0;
+event changed: Event<F64> = test.changes(level);
+signal out: Signal<F64> = 0.0;
+let result = test.inc1(out);
+on changed(value) {
+    let doubled = double(value);
+    out.emit(doubled + 1.0);
+}
+"#;
+    let output = compile("handler-expressions", source, &event_registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    let handler = &graph.handlers[0];
+    assert_eq!(handler.bindings.len(), 1);
+    assert_eq!(handler.bindings[0].name, "doubled");
+    assert!(matches!(
+        handler.actions[0].arguments[0].1,
+        fugue_ir::HandlerActionValue::Expression(_)
+    ));
+    assert!(graph.pure_functions.iter().any(|f| f.name == "double"));
+}
+
+#[test]
+fn handler_expression_errors_have_source_spans() {
+    let source = r#"
+signal level: Signal<F64> = 0.0;
+event changed: Event<F64> = test.changes(level);
+signal out: Signal<F64> = 0.0;
+let result = test.inc1(out);
+on changed(value) {
+    let bad = missing(value);
+    out.emit(bad);
+}
+"#;
+    let output = compile("bad-handler", source, &event_registry());
+    assert!(output.has_errors());
+    let diagnostic = output
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "E_PURE_UNKNOWN")
+        .expect("unknown pure call diagnostic");
+    assert!(diagnostic.span.is_some());
+
+    let source = r#"
+signal level: Signal<F64> = 0.0;
+event changed: Event<F64> = test.changes(level);
+signal out: Signal<F64> = 0.0;
+let result = test.inc1(out);
+on changed(value) {
+    out.emit(value > 0.0);
+}
+"#;
+    let output = compile("bad-handler-type", source, &event_registry());
+    assert!(output.has_errors());
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E_TYPE_MISMATCH")
+    );
+}
+
+#[test]
 fn action_values_can_be_named_and_used_by_handlers() {
     let source = r#"
 let fixture = test.command();

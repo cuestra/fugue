@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 fugue-ir = { workspace = true }
+fugue-pure = { workspace = true }
 fugue-sdk = { workspace = true }
 
 [dev-dependencies]

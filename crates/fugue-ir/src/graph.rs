@@ -438,6 +438,8 @@ pub enum HandlerActionValue {
     Constant(Value),
     /// The payload of the triggering `Event<T>`.
     EventPayload,
+    /// A checked pure expression over handler locals and the payload.
+    Expression(crate::pure::PureExpr),
 }
 
 /// What a handler action targets.
@@ -490,11 +492,23 @@ pub struct HandlerAction {
 /// A source-level `on event { ... }` handler. The executor runs its actions
 /// after the tag that committed the event, as a new microstep at the same
 /// logical instant.
+/// One immutable handler-local binding, evaluated in order after the payload
+/// is visible.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HandlerBinding {
+    pub name: String,
+    pub ty: crate::pure::PureType,
+    pub value: crate::pure::PureExpr,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Handler {
     pub id: HandlerId,
     /// An output port whose schema is `Event<T>`.
     pub event: Endpoint,
+    /// Name bound by `on event(payload)` when present.
+    pub payload_name: Option<String>,
+    pub bindings: Vec<HandlerBinding>,
     pub actions: Vec<HandlerAction>,
 }
 
@@ -553,6 +567,8 @@ pub struct Graph {
     pub exports: Vec<Endpoint>,
     /// Typed elaboration-time descriptors such as scenes and venue metadata.
     pub structures: Vec<Structure>,
+    /// Checked pure functions required by handlers and lifted calls.
+    pub pure_functions: Vec<crate::pure::CheckedFunction>,
 }
 
 impl Graph {
@@ -569,6 +585,7 @@ impl Graph {
             inputs: Vec::new(),
             exports: Vec::new(),
             structures: Vec::new(),
+            pure_functions: Vec::new(),
         }
     }
 

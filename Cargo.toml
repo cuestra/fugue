@@ -10,6 +10,7 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 fugue-ir = { path = "crates/fugue-ir" }
+fugue-pure = { path = "crates/fugue-pure" }
 fugue-sdk = { path = "crates/fugue-sdk" }
 fugue-runtime = { path = "crates/fugue-runtime" }
 fugue-dist = { path = "crates/fugue-dist" }

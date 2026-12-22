@@ -2626,6 +2626,7 @@ name = "fugue-compiler"
 version = "0.1.0"
 dependencies = [
  "fugue-ir",
+ "fugue-pure",
  "fugue-sdk",
  "fugue-spatial",
 ]
@@ -2709,6 +2710,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fugue-pure"
+version = "0.1.0"
+dependencies = [
+ "fugue-ir",
+]
+
+[[package]]
 name = "fugue-rehearsal"
 version = "0.1.0"
 dependencies = [
@@ -2720,6 +2728,7 @@ name = "fugue-runtime"
 version = "0.1.0"
 dependencies = [
  "fugue-ir",
+ "fugue-pure",
  "fugue-sdk",
 ]
 

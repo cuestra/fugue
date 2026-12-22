@@ -448,10 +448,30 @@ impl Parser {
             None
         };
         self.expect_punct(TokenKind::LBrace)?;
+        let mut bindings = Vec::new();
         let mut actions = Vec::new();
         while !self.eat_punct(TokenKind::RBrace) {
             if self.at_eof() {
                 return Err(self.error_here("unterminated handler block"));
+            }
+            if self.eat_ident("let") {
+                let binding_start = self.previous_span();
+                let binding_name = self.expect_ident()?;
+                let ty = if self.eat_punct(TokenKind::Colon) {
+                    Some(self.parse_type()?)
+                } else {
+                    None
+                };
+                self.expect_punct(TokenKind::Eq)?;
+                let value = self.parse_expr()?;
+                let end = self.expect_semicolon()?;
+                bindings.push(LocalBinding {
+                    name: binding_name,
+                    ty,
+                    value,
+                    span: binding_start.join(end),
+                });
+                continue;
             }
             let stmt_start = self.peek().span;
             self.eat_ident("do");
@@ -465,6 +485,7 @@ impl Parser {
         Ok(HandlerDecl {
             event,
             payload,
+            bindings,
             actions,
             span: start.join(self.previous_span()),
         })
