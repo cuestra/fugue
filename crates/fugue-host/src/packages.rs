@@ -687,10 +687,24 @@ fn lock_for(
             },
         );
     }
-    Ok(LockFile {
-        packages,
-        native: BTreeMap::new(),
-    })
+    let mut native = BTreeMap::new();
+    for candidate in candidates.values() {
+        for name in candidate.native.keys() {
+            if let Some(module) = modules.iter().find(|module| &module.name == name) {
+                native.insert(
+                    name.clone(),
+                    LockNative {
+                        name: name.clone(),
+                        version: Version::parse(&module.version)
+                            .map_err(|error| format!("native module `{name}` version: {error}"))?,
+                        interface_digest: format!("{:016x}", module.interface_digest),
+                        krate: module.crate_name.clone().unwrap_or_default(),
+                    },
+                );
+            }
+        }
+    }
+    Ok(LockFile { packages, native })
 }
 
 fn lock_difference(expected: &LockFile, actual: &LockFile) -> String {

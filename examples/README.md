@@ -91,3 +91,7 @@ trace. `stateful-counter.fugue`
 shows a one-shot timer updating a module state cell. Clocked cross-node edges
 are not part of the current distributed profile, so the clock example stays on
 one node.
+
+## Cargo-backed native host example
+
+`examples/native-host` is a standalone Cargo workspace using `fugue-host` and `examples/fugue-semver-native` to provide the `semver_ext` native module. See its source package under `examples/native-host/packages/semver`.

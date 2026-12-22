@@ -1,6 +1,6 @@
 # Milestone 16 — Packages backed by Cargo
 
-**Status — proposed.** This is the fourth milestone of the
+**Status — implemented.** This is the fourth milestone of the
 [roadmap](ROADMAP.md). It lets a project add a Rust crate of operators, actions,
 asset kinds or native pure functions to a Fugue project without editing
 `fugue-cli`. Cargo owns resolving, compiling and locking Rust dependencies;
@@ -282,3 +282,19 @@ Fugue packages.
    package manifest requirements.
 3. Build the minimal external Cargo host around the moved `semver` module, then
    add lockfile and distributed validation.
+
+## 9. Implementation record
+
+| Step | Delivered |
+|---|---|
+| 16.1 | Native host/module/manifest/lock specification in CLI.md and CORE.md |
+| 16.2 | `NativeModule`/`NativeModuleDescriptor`, interface digests, registry provenance and semver module registration |
+| 16.3–16.6 | Extracted reusable `fugue-host` command runner/library and thin `fugue` binary; project `Host::with_module` API; `[native]` manifest parsing/validation before compilation; native `fugue.lock` entries (`lock_version = 2` when present, version-1 compatibility retained) and `--locked` checks |
+| 16.5 | `fugue host new DIR [--host-path PATH] [--module CRATE=MODULE]` project scaffolding |
+| 16.7 | Graph `native_modules` requirements, deployment revision hashing and executor fail-closed module-set checks |
+| 16.8 | External `examples/fugue-semver-native` module and `examples/native-host` Cargo project with native package manifest |
+| 16.9 | Workspace verification and milestone record |
+
+### Notes and limits
+
+The built-in `fugue` binary remains a wrapper over `fugue-host`, preserving its command surface and tests. Native module requirements are validated against linked modules before package compilation; lock entries record exact version/interface digest/crate provenance and version-1 locks remain readable. Graph artifacts record the linked native module set and execution rejects a mismatched registry. External example projects build with their own Cargo workspaces using path dependencies to this repository; the generator defaults to a relative `crates/fugue-host` path and supports explicit paths/modules. Hot loading, dynamic plugins, WASM isolation and Cargo invocation from `fugue run` remain deferred. The existing built-in semver wrapper remains registered for the built-in CLI example while the external example uses its own `semver_ext` module.
