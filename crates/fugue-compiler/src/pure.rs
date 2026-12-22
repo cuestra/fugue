@@ -1317,6 +1317,18 @@ impl<'a> Checker<'a> {
             });
         }
         let builtin = match name.as_str() {
+            "list.map" => Some("list.map"),
+            "list.map_with" => Some("list.map_with"),
+            "list.flat_map" => Some("list.flat_map"),
+            "list.flat_map_with" => Some("list.flat_map_with"),
+            "list.flat_map_by" => Some("list.flat_map_by"),
+            "list.any" => Some("list.any"),
+            "list.all" => Some("list.all"),
+            "list.contains" => Some("list.contains"),
+            "list.distinct" => Some("list.distinct"),
+            "list.group_by" => Some("list.group_by"),
+            "map.keys" => Some("map.keys"),
+            "string.trim" => Some("string.trim"),
             "list.index_by" => Some("list.index_by"),
             "list.filter_map_with" => Some("list.filter_map_with"),
             "map.values" => Some("map.values"),
@@ -1413,6 +1425,45 @@ impl<'a> Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
+    fn callback(
+        &mut self,
+        arg: &crate::ast::Arg,
+        params: &[PureType],
+    ) -> Result<(TypedExpr, PureType), PureError> {
+        let name = match &arg.value {
+            Expr::Path {
+                segments,
+                qualified,
+                ..
+            } if segments.len() == 1 || *qualified => segments.join("::"),
+            Expr::Literal {
+                value: Literal::String(s),
+                ..
+            } => s.clone(),
+            _ => return Err(self.error("E_PURE_CALL", "expected function name", arg.span)),
+        };
+        let key = self
+            .env
+            .lookup_function(&self.package, &name)
+            .map_err(|e| self.error(e.code, e.message, arg.span))?;
+        let checked = self.env.check_function(&key)?;
+        if !checked.params.iter().map(|(_, t)| t).eq(params.iter()) {
+            return Err(self.error(
+                "E_PURE_TYPE",
+                format!("incompatible callback `{name}`"),
+                arg.span,
+            ));
+        }
+        Ok((
+            TypedExpr {
+                ty: PureType::String,
+                kind: TypedKind::Const(PureValue::String(key)),
+                span: arg.span,
+            },
+            checked.return_type,
+        ))
+    }
+
     fn check_builtin_inner(
         &mut self,
         builtin: &'static str,
@@ -1435,6 +1486,100 @@ impl<'a> Checker<'a> {
             }
             Ok(())
         };
+        if matches!(
+            builtin,
+            "list.map"
+                | "list.map_with"
+                | "list.flat_map"
+                | "list.flat_map_with"
+                | "list.flat_map_by"
+                | "list.any"
+                | "list.all"
+                | "list.contains"
+                | "list.distinct"
+                | "list.group_by"
+                | "map.keys"
+                | "string.trim"
+        ) {
+            let by = builtin == "list.flat_map_by";
+            let context = by || builtin.ends_with("_with");
+            let unary = matches!(builtin, "string.trim" | "map.keys" | "list.distinct");
+            expect_arity(if unary {
+                1
+            } else {
+                2 + usize::from(context) + usize::from(by)
+            })?;
+            let input = self.check_expr(&args[0].value, None)?;
+            let mut values = Vec::new();
+            let ty = match (builtin, &input.ty) {
+                ("string.trim", PureType::String) => PureType::String,
+                ("map.keys", PureType::Map(_)) => PureType::List(Box::new(PureType::String)),
+                ("list.distinct", PureType::List(_)) => input.ty.clone(),
+                ("list.contains", PureType::List(t)) => {
+                    let item = self.check_expr(&args[1].value, Some(t))?;
+                    if item.ty != **t {
+                        return Err(self.error("E_PURE_TYPE", "incompatible list item", span));
+                    }
+                    values.push(item);
+                    PureType::Bool
+                }
+                (_, PureType::List(t)) if builtin.starts_with("list.") => {
+                    let mut params = vec![(**t).clone()];
+                    if by {
+                        let (key, result) = self.callback(&args[1], &params)?;
+                        if result != PureType::String {
+                            return Err(self.error("E_PURE_TYPE", "expected String key", span));
+                        }
+                        values.push(key);
+                        params.push(PureType::Bool);
+                    }
+                    let extra = if context {
+                        let value = self.check_expr(&args[args.len() - 1].value, None)?;
+                        params.push(value.ty.clone());
+                        Some(value)
+                    } else {
+                        None
+                    };
+                    let (callback, result) = self.callback(&args[1 + usize::from(by)], &params)?;
+                    values.push(callback);
+                    values.extend(extra);
+                    match (builtin, result) {
+                        ("list.any" | "list.all", PureType::Bool) => PureType::Bool,
+                        ("list.group_by", PureType::String) => {
+                            PureType::Map(Box::new(input.ty.clone()))
+                        }
+                        ("list.map" | "list.map_with", ty) => PureType::List(Box::new(ty)),
+                        (
+                            "list.flat_map" | "list.flat_map_with" | "list.flat_map_by",
+                            ty @ PureType::List(_),
+                        ) => ty,
+                        _ => {
+                            return Err(self.error(
+                                "E_PURE_TYPE",
+                                "incompatible callback result",
+                                span,
+                            ));
+                        }
+                    }
+                }
+                _ => {
+                    return Err(self.error(
+                        "E_PURE_TYPE",
+                        format!("invalid argument to {builtin}"),
+                        span,
+                    ));
+                }
+            };
+            values.insert(0, input);
+            return Ok(TypedExpr {
+                ty,
+                kind: TypedKind::Call {
+                    target: CallTarget::Builtin(builtin),
+                    args: values,
+                },
+                span,
+            });
+        }
         let target = match builtin {
             "list.length" => {
                 expect_arity(1)?;
@@ -2354,6 +2499,90 @@ impl FunctionEnv {
     ) -> Result<PureValue, PureError> {
         let values = args.iter().map(Arc::as_ref).collect::<Vec<_>>();
         match (name, values.as_slice()) {
+            ("string.trim", [PureValue::String(s)]) => {
+                state.work(s.len(), span)?;
+                Ok(PureValue::String(s.trim().into()))
+            }
+            ("map.keys", [PureValue::Map(m)]) => {
+                state.work(m.len(), span)?;
+                Ok(PureValue::List(
+                    m.keys().cloned().map(PureValue::String).collect(),
+                ))
+            }
+            ("list.contains", [PureValue::List(xs), x]) => {
+                state.work(xs.len(), span)?;
+                Ok(PureValue::Bool(xs.contains(x)))
+            }
+            ("list.distinct", [PureValue::List(xs)]) => {
+                let mut out = Vec::new();
+                for item in xs {
+                    state.work(out.len() + 1, span)?;
+                    if !out.contains(item) {
+                        out.push(item.clone());
+                    }
+                }
+                Ok(PureValue::List(out))
+            }
+            (
+                "list.map" | "list.map_with" | "list.flat_map" | "list.flat_map_with"
+                | "list.flat_map_by" | "list.any" | "list.all" | "list.group_by",
+                [PureValue::List(xs), PureValue::String(first), ..],
+            ) => {
+                let mut out = Vec::new();
+                let mut groups = BTreeMap::<String, Vec<PureValue>>::new();
+                let mut seen = std::collections::BTreeSet::new();
+                for item in xs {
+                    state.work(1, span)?;
+                    let mut params = vec![Arc::new(item.clone())];
+                    let callback = if name == "list.flat_map_by" {
+                        let PureValue::String(key) =
+                            self.eval_function(first, &params, state, span)?
+                        else {
+                            return Err(state.error("E_PURE_TYPE", "expected key", span));
+                        };
+                        params.push(Arc::new(PureValue::Bool(!seen.insert(key))));
+                        params.push(args[3].clone());
+                        let PureValue::String(cb) = args[2].as_ref() else {
+                            return Err(state.error("E_PURE_TYPE", "expected callback", span));
+                        };
+                        cb
+                    } else {
+                        if let Some(extra) = args.get(2) {
+                            params.push(extra.clone());
+                        }
+                        first
+                    };
+                    let result = self.eval_function(callback, &params, state, span)?;
+                    match (name, result) {
+                        ("list.any" | "list.all", PureValue::Bool(b)) => {
+                            if b == (name == "list.any") {
+                                return Ok(PureValue::Bool(b));
+                            }
+                        }
+                        ("list.group_by", PureValue::String(key)) => {
+                            groups.entry(key).or_default().push(item.clone())
+                        }
+                        ("list.map" | "list.map_with", v) => out.push(v),
+                        (_, PureValue::List(v)) => {
+                            state.check_collection(out.len() + v.len(), span)?;
+                            out.extend(v);
+                        }
+                        _ => {
+                            return Err(state.error("E_PURE_TYPE", "invalid callback value", span));
+                        }
+                    }
+                }
+                Ok(match name {
+                    "list.any" | "list.all" => PureValue::Bool(name == "list.all"),
+                    "list.group_by" => PureValue::Map(
+                        groups
+                            .into_iter()
+                            .map(|(k, v)| (k, PureValue::List(v)))
+                            .collect(),
+                    ),
+                    _ => PureValue::List(out),
+                })
+            }
             ("list.length", [PureValue::List(list)]) => {
                 state.work(list.len(), span)?;
                 Ok(PureValue::I64(list.len() as i64))
@@ -3237,5 +3466,35 @@ fn count(values: List<F64>) -> I64 { list.length(values) }
             ))
             .is_empty()
         );
+    }
+
+    #[test]
+    fn ordered_collection_helpers() {
+        let r = package(
+            r#"fn key(s:String)->String { string.trim(s) }
+ fn yes(s:String)->Bool { s=="a" }
+ fn twice(s:String)->List<String>{[s,s]}
+ fn run()->List<String>{
+ let xs=list.map([" a ","b","a"],key);
+ let keys=map.keys(list.group_by(xs,key));
+ if list.any(xs,yes) && !list.all(xs,yes) && list.contains(keys,"b") {
+ list.flat_map(list.distinct(xs),twice)
+ } else { [] }
+ }"#,
+        );
+        assert_eq!(
+            call(&r, "testpkg", "run", vec![]).unwrap(),
+            PureValue::List(
+                ["a", "a", "b", "b"]
+                    .map(|s| PureValue::String(s.into()))
+                    .to_vec()
+            )
+        );
+        for src in [
+            "fn wrong(x:F64)->Bool{true} fn run()->Bool{list.any([true],wrong)}",
+            "fn wrong(x:F64)->Bool{true} fn run()->List<Bool>{list.flat_map([1.0],wrong)}",
+        ] {
+            assert!(!check_all(&package(src)).is_empty());
+        }
     }
 }

@@ -289,6 +289,18 @@ are errors. Built-ins live in the reserved `list`, `map`, `option` and
 constructors:
 
 ```text
+list.map(List<T>, helper) -> List<U>                    // helper (T) -> U
+list.flat_map(List<T>, helper) -> List<U>               // helper (T) -> List<U>
+list.map_with(List<T>, helper, A) -> List<U>            // helper (T, A) -> U
+list.flat_map_with(List<T>, helper, A) -> List<U>       // helper (T, A) -> List<U>
+list.flat_map_by(List<T>, key, helper, A) -> List<U>    // helper (T, previously_seen: Bool, A) -> List<U>
+list.any(List<T>, predicate) -> Bool                    // short circuit, empty false
+list.all(List<T>, predicate) -> Bool                    // short circuit, empty true
+list.contains(List<T>, T) -> Bool
+list.distinct(List<T>) -> List<T>                       // first occurrence order
+list.group_by(List<T>, key) -> Map<List<T>>             // String keys, input order per group
+map.keys(Map<T>) -> List<String>                        // ascending
+string.trim(String) -> String
 list.length(List<T>) -> I64
 list.is_empty(List<T>) -> Bool
 list.append(List<T>, T) -> List<T>
