@@ -4,6 +4,7 @@ pub mod lsp;
 pub mod packages;
 pub mod semver_native;
 pub mod session;
+mod source_tests;
 pub mod ui_server;
 pub use fugue_validators as validators;
 pub use session::{CompiledProject, MemoryProject, SessionError, SimulationSession};
@@ -109,170 +110,6 @@ fn host_command(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn run_source_tests(args: &[String], registry: &Registry) -> Result<ExitCode, String> {
-    use fugue_compiler::SourceMap;
-    use fugue_compiler::ast::Item;
-    use fugue_compiler::parse;
-    use fugue_compiler::pure::{EvalLimits, FunctionEnv, PureType};
-    let mut filter = None;
-    let mut json = false;
-    let mut files = Vec::new();
-    let mut options = packages::PackageOptions::default();
-    let mut index = 0usize;
-    while index < args.len() {
-        match args[index].as_str() {
-            "--filter" => {
-                index += 1;
-                filter = Some(
-                    args.get(index)
-                        .ok_or_else(|| "`--filter` needs a name".to_owned())?
-                        .clone(),
-                );
-            }
-            "--json" => json = true,
-            "--package-root" => {
-                index += 1;
-                options.roots.push(
-                    args.get(index)
-                        .ok_or_else(|| "`--package-root` needs a directory".to_owned())?
-                        .clone(),
-                );
-            }
-            "--package" => {
-                index += 1;
-                let spec = args
-                    .get(index)
-                    .ok_or_else(|| "`--package` needs NAME=FILE|DIR".to_owned())?;
-                let (name, path) = spec
-                    .split_once('=')
-                    .ok_or_else(|| format!("package `{spec}` must be NAME=FILE|DIR"))?;
-                options.specs.push(format!("{name}={path}"));
-            }
-            "--lockfile" => {
-                index += 1;
-                options.lockfile = Some(
-                    args.get(index)
-                        .ok_or_else(|| "`--lockfile` needs a path".to_owned())?
-                        .clone(),
-                );
-            }
-            "--locked" => options.locked = true,
-            value if value.starts_with('-') && value != "-" => {
-                return Err(format!("unknown `fugue test` option `{value}`"));
-            }
-            value => files.push(value.to_owned()),
-        }
-        index += 1;
-    }
-    if files.is_empty() {
-        return Err("`fugue test` needs at least one source file".to_owned());
-    }
-    let mut passed = 0usize;
-    let mut failed = 0usize;
-    for file in files {
-        let source = read_source(&file)?;
-        let parsed = match parse(&source) {
-            Ok(program) => program,
-            Err(error) => {
-                eprintln!(
-                    "error[{}]: {} at {}",
-                    error.code, error.message, error.span.start
-                );
-                failed += 1;
-                continue;
-            }
-        };
-        let mut packages = if file == "-" {
-            packages::load_with_modules("-", &options, &modules(registry))?
-        } else {
-            packages::load_with_modules(&file, &options, &modules(registry))?
-        };
-        packages
-            .register_source_package("__program", &source)
-            .map_err(|e| e.message)?;
-        let mut env = FunctionEnv::new(&packages);
-        for function in registry.pure_functions() {
-            env.add_native(function.clone());
-        }
-        let source_map = SourceMap::new(file.clone(), &source);
-        for item in &parsed.items {
-            let Item::Test(test) = item else {
-                continue;
-            };
-            if filter.as_ref().is_some_and(|f| !test.name.contains(f)) {
-                continue;
-            }
-            let empty: std::collections::BTreeMap<String, PureType> =
-                std::collections::BTreeMap::new();
-            let no_values: std::collections::BTreeMap<String, fugue_pure::PureValue> =
-                std::collections::BTreeMap::new();
-            let checked = match env.check_expression(
-                "__program",
-                &test.name,
-                empty.clone(),
-                &test.body,
-                Some(&PureType::Bool),
-            ) {
-                Ok(checked) => checked,
-                Err(error) => {
-                    let location = error
-                        .span
-                        .map(|span| source_map.location(span.start))
-                        .unwrap_or_else(|| SourceMap::new(&file, &source).location(0));
-                    eprintln!(
-                        "test `{}` error[{}]: {} at {}:{}:{}",
-                        test.name, error.code, error.message, file, location.line, location.column
-                    );
-                    failed += 1;
-                    continue;
-                }
-            };
-            let outcome = env.eval_expression(&checked, &no_values, &EvalLimits::default());
-            match outcome {
-                Ok(fugue_ir::pure::PureValue::Bool(true)) => {
-                    passed += 1;
-                    if !json {
-                        println!("test {} ... ok", test.name);
-                    }
-                }
-                Ok(fugue_ir::pure::PureValue::Bool(false)) => {
-                    let location = source_map.location(test.span.start);
-                    eprintln!(
-                        "test `{}` FAILED at {}:{}:{}",
-                        test.name, file, location.line, location.column
-                    );
-                    failed += 1;
-                }
-                Ok(_) => {
-                    eprintln!("test `{}` FAILED: expected Bool", test.name);
-                    failed += 1;
-                }
-                Err(error) => {
-                    let location = error
-                        .span
-                        .map(|span| source_map.location(span.start))
-                        .unwrap_or_else(|| source_map.location(test.span.start));
-                    eprintln!(
-                        "test `{}` error[{}]: {} at {}:{}:{}",
-                        test.name, error.code, error.message, file, location.line, location.column
-                    );
-                    failed += 1;
-                }
-            }
-        }
-    }
-    if json {
-        println!("{{\"passed\":{passed},\"failed\":{failed}}}");
-    } else {
-        println!("{} passed, {} failed", passed, failed);
-    }
-    Ok(if failed == 0 {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
-    })
-}
-
 pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode, String> {
     let command = &args[0];
     if command == "ui" && args.get(1).map(String::as_str) != Some("preview") {
@@ -282,7 +119,7 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
         return lsp::run(&args[1..]);
     }
     if command == "test" {
-        return run_source_tests(&args[1..], &registry);
+        return source_tests::run(&args[1..], &registry);
     }
     if command == "host" {
         return host_command(&args[1..]);
@@ -1004,7 +841,7 @@ fn format_command(path: &str, source: &str, check: bool) -> Result<ExitCode, Str
     Ok(ExitCode::SUCCESS)
 }
 
-fn read_source(path: &str) -> Result<String, String> {
+pub(crate) fn read_source(path: &str) -> Result<String, String> {
     if path == "-" {
         let mut source = String::new();
         std::io::stdin()

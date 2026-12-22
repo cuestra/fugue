@@ -268,13 +268,16 @@ impl LanguageServer for Backend {
             }
         } else {
             for keyword in [
+                "advance",
                 "asset",
+                "assert",
                 "capability",
                 "clock",
                 "deploy",
                 "do",
                 "edge",
                 "else",
+                "emit",
                 "event",
                 "expand",
                 "if",
@@ -290,9 +293,11 @@ impl LanguageServer for Backend {
                 "return",
                 "signal",
                 "state",
+                "test",
                 "true",
                 "false",
                 "use",
+                "using",
             ] {
                 if keyword.starts_with(prefix) {
                     items.push(CompletionItem {

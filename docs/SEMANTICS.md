@@ -559,4 +559,7 @@ Integer, enum and string operations are evaluated by the shared bounded
 evaluator and obey the same step, depth, collection and byte limits. `match`
 checks its scrutinee once and evaluates only the selected arm. Pure tests use
 the same checker and evaluator with no executor, clock or host capability.
-`fugue test` fails closed on compile diagnostics, false tests and pure errors.
+Timed tests (`using virtual`) instead compile the file graph and run each test
+on a fresh deterministic `SimulationSession` with virtual time, in-memory
+effects and mock inputs, never physical I/O. `fugue test` fails closed on
+compile diagnostics, false or failed assertions, runtime faults and pure errors.

@@ -1,0 +1,70 @@
+// Timed behavioural tests run against a fresh virtual executor with no
+// physical I/O:
+//   fugue test examples/timed-tests.fugue
+
+import time;
+use time::{Sequence, Step};
+
+let fixture = demo.command();
+
+signal level: Signal<F64> = 0.0;
+let clamped = demo.clamp(level);
+
+event start: Event<Unit> = host::event();
+event leave: Event<Unit> = host::event();
+
+let show = Sequence {
+    start: start;
+    stop: leave;
+    steps: [
+        Step {
+            at: 1s;
+            action: => {
+                fixture.set(level: 0.1);
+            };
+        },
+        Step {
+            at: 5s;
+            action: => {
+                fixture.set(level: 1.0);
+            };
+        },
+    ];
+};
+
+test "second effect fires at exactly five seconds" using virtual {
+    emit start;
+    advance 1s;
+    assert effects count == 1;
+    assert effects order == [
+        "demo.command"
+    ];
+    assert no effects during 3999ms;
+    advance 1ms;
+    assert effects count == 2;
+    assert effects order == [
+        "demo.command",
+        "demo.command"
+    ];
+}
+
+test "leaving at two seconds cancels the pending effect" using virtual {
+    emit start;
+    advance 1s;
+    assert effects count == 1;
+    advance 1s;
+    emit leave;
+    assert no effects during 3s;
+    assert effects count == 1;
+    assert effects order == [
+        "demo.command"
+    ];
+}
+
+test "committed value is visible at an instant" using virtual {
+    emit level = 0.5;
+    assert clamped == 0.5;
+    advance 1s;
+    emit level = 1.5;
+    assert clamped == 1.0;
+}

@@ -222,12 +222,12 @@ A sound source may reference an audio stream and a pose; a projection surface ma
 
 ### 12.5 Visualization and simulation
 
-Visualization observes revision-pinned scene descriptions and timestamped property snapshots/deltas. Simulation executes the same graph with a virtual clock, virtual devices and explicit input scenarios. Hybrid execution is an explicitly authorized deployment with selected real and simulated bindings. Simulation clocks MUST NOT drive real devices by default. Tests can inject inputs, advance virtual time and assert derived state; the following is proposed test-harness syntax, not part of the core grammar:
+Visualization observes revision-pinned scene descriptions and timestamped property snapshots/deltas. Simulation executes the same graph with a virtual clock, virtual devices and explicit input scenarios. Hybrid execution is an explicitly authorized deployment with selected real and simulated bindings. Simulation clocks MUST NOT drive real devices by default. Tests can inject inputs, advance virtual time and assert derived state using the implemented virtual test syntax in §15. Spatial predicates below are illustrative library operations on top of that harness:
 
-```rust
-test "spot follows actor" using virtual_stage {
-    inject(mock_tracker.position, (3m, 2m, 0m));
-    advance(100ms);
+```fugue
+test "spot follows actor" using virtual {
+    emit mock_tracker = actor_position;
+    advance 100ms;
     assert spatial.angular_error(auditorium.spot.forward,
         auditorium.actor.position - auditorium.spot.position) < 0.5deg;
 }
@@ -406,19 +406,39 @@ fail closed when missing or changed.
 
 ## 15. Testing and temporal verification library
 
-Tests run against fresh instances of the production executor with injected clocks, transport, randomness and virtual device adapters. Physical I/O is denied by default. Test discovery may use metadata or a generic registration API; the following `test`, `scenario` and assertion forms are illustrative test DSL conveniences, not core keywords.
+Tests run against fresh instances of the production executor with injected clocks, transport, randomness and virtual device adapters. Physical I/O is denied by default: `fugue test` never sleeps, opens devices, sockets or audio outputs, and records effects in memory. Pure tests (`test "name" { let ...; BoolExpression }`, §14.4) continue to use the bounded pure evaluator and create no graph. Timed behavioural tests use the implemented `using virtual` syntax; each test compiles the file's graph and runs against a fresh simulation session with virtual time and mock inputs. Declared input capabilities are granted to the test's mock inputs, not to physical devices.
 
-```rust
-test "opening" using virtual_stage {
-    emit(show.go);
-    advance(1s);
-    assert abs(show.light_level - 0.5) <= 0.01;
-    advance(1s);
-    assert show.light_level == 1.0;
+```fugue
+test "second effect fires at exactly five seconds" using virtual {
+    emit start;
+    advance 1s;
+    assert effects count == 1;
+    assert effects order == ["demo.command"];
+    assert no effects during 3999ms;
+    advance 1ms;
+    assert effects count == 2;
+}
+
+test "leaving at two seconds cancels the pending effect" using virtual {
+    emit start;
+    advance 1s;
+    assert effects count == 1;
+    advance 1s;
+    emit leave;
+    assert no effects during 3s;
 }
 ```
 
-Advance uses virtual time, processes due work and settles all microsteps at the target before an ordinary assertion. Unresolved progress, infinite microsteps or exceeded budgets fail explicitly. Inputs enter through authorized mock sources. Temporal monitors register before the interval begins; `eventually within D` succeeds on a satisfying committed observation in the inclusive interval, and `always for D` fails on any violating committed observation including endpoints. Missing or stale observations cannot silently satisfy a predicate. Continuous claims require analytic bounds or declared sampling resolution. Event ordering, counts, stability and synchronization assertions use explicitly selected logical, scheduled, executed or measured presentation timestamps. Virtual timing does not prove physical timing.
+A virtual test block contains these statements, each ending in `;`:
+
+- `emit NAME;` or `emit NAME = EXPR;` injects `Unit`, or the scalar result of `EXPR`, into a declared input at the current logical instant. `NAME` is a full input endpoint such as `start.out` or a unique input operator name such as `start`.
+- `advance DURATION;` advances virtual time by a duration literal (`ns`, `us`, `ms` or `s`), processing all due timers, scheduled actions and handlers and settling every microstep at or before the target instant.
+- `assert EXPR;` asserts a Bool expression over committed values at the current instant. Reference an output port as `<instance>.<port>` or as a unique single-output `<instance>`; scalar literals, arithmetic, comparisons, logical operators and pure functions are available. A missing port or absent committed value fails rather than satisfying the predicate. On failure the report includes the virtual instant, source span and comparison operands when available.
+- `assert effects count == N;` (also `!=`, `<`, `<=`, `>`, `>=`) checks the cumulative effect count since the test began, in commit order.
+- `assert effects order == ["label", ...];` checks the exact cumulative effect labels in commit order.
+- `assert no effects during DURATION;` registers before the interval, advances by the duration and fails if any effect commits in the interval, including the target endpoint.
+
+Advance uses virtual time, processes due work and settles all microsteps at the target before an ordinary assertion. Unresolved progress, infinite microsteps or exceeded budgets fail explicitly. Inputs enter through authorized mock sources. Temporal monitors register before the interval begins; `eventually within D` succeeds on a satisfying committed observation in the inclusive interval, and `always for D` fails on any violating committed observation including endpoints. Missing or stale observations cannot silently satisfy a predicate. Continuous claims require analytic bounds or declared sampling resolution. Event ordering, counts, stability and synchronization assertions use explicitly selected logical, scheduled, executed or measured presentation timestamps. Virtual timing does not prove physical timing. `fugue test` emits text results or a JSON result with each test's name, kind, status, source span and, on failure, a message and trace excerpt.
 
 Fixtures substitute nodes, devices and network conditions; seeded latency, jitter, partitions, drift and loss model the chosen transport semantics (packet loss is not necessarily command loss). Capture audio/video with bounded storage and numerical/perceptual tolerances. Mock command histories verify duplicates, ordering and side effects. Generated scenarios have finite horizons, reproducible seeds and shrinkable inputs. Runtime invariants use explicit violation policies and cannot act as certified safety interlocks. Replay requires captured nondeterministic inputs and compatible operator versions. Hardware-in-loop is separately authorized and uses physical clocks.
 

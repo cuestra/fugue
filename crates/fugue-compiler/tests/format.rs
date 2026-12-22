@@ -86,3 +86,23 @@ fn rehearsal_package_is_canonically_formatted() {
     assert_eq!(format_source(source).unwrap(), source);
     parse(source).unwrap();
 }
+
+#[test]
+fn virtual_test_declarations_format_canonically() {
+    let messy = r#"test "timed" using virtual{emit start;advance 5s;assert x==1.0;assert effects count==2;assert effects order==["a","b"];assert no effects during 2s;}"#;
+    let expected = r#"test "timed" using virtual {
+    emit start;
+    advance 5s;
+    assert x == 1.0;
+    assert effects count == 2;
+    assert effects order == [
+        "a",
+        "b"
+    ];
+    assert no effects during 2s;
+}
+"#;
+    let formatted = format_source(messy).unwrap();
+    assert_eq!(formatted, expected);
+    assert_eq!(format_source(&formatted).unwrap(), formatted);
+}

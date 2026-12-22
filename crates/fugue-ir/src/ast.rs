@@ -186,8 +186,46 @@ pub struct FunctionDecl {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TestDecl {
     pub name: String,
-    pub body: Expr,
+    pub body: TestBody,
     pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TestBody {
+    /// `test "name" { let ...; BoolExpression }`
+    Pure(Expr),
+    /// `test "name" using virtual { statements... }`
+    Virtual(Vec<TestStmt>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TestStmt {
+    Emit {
+        name: String,
+        value: Option<Expr>,
+        span: Span,
+    },
+    Advance {
+        duration: Expr,
+        span: Span,
+    },
+    Assert {
+        condition: Expr,
+        span: Span,
+    },
+    AssertEffectsCount {
+        comparison: BinaryOp,
+        expected: Expr,
+        span: Span,
+    },
+    AssertEffectsOrder {
+        labels: Vec<String>,
+        span: Span,
+    },
+    AssertNoEffectsDuring {
+        duration: Expr,
+        span: Span,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]

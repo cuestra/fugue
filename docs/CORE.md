@@ -387,6 +387,38 @@ not run to their final start/stop timer.
 The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 `time::Sequence`.
 
+### Timed behavioural tests
+
+`fugue test` keeps pure `test "name" { ... }` blocks unchanged and adds timed
+tests with an explicit virtual context:
+
+```fugue
+test "second effect fires at exactly five seconds" using virtual {
+    emit start;
+    advance 1s;
+    assert effects count == 1;
+    assert effects order == ["demo.command"];
+    assert no effects during 3999ms;
+    advance 1ms;
+    assert effects count == 2;
+}
+```
+
+Each timed test compiles the file's graph and runs on a fresh
+`fugue_host::session::SimulationSession` with virtual time, in-memory effects and
+mock input capabilities. It never sleeps, opens sockets, audio or devices.
+Statements are `emit NAME;` / `emit NAME = EXPR;`, `advance DURATION;`,
+`assert EXPR;` over committed output ports at the current instant,
+`assert effects count <op> N;`, `assert effects order == ["label", ...];`, and
+`assert no effects during DURATION;`, which advances by the interval and fails on
+any committed effect in it (inclusive). Output ports are named `instance.port`
+or a unique single-output `instance`. Values and durations support scalar pure
+expressions and literals; a missing committed value fails rather than passing.
+Text failures include the source span (`file:line:column`) and a trace excerpt
+of recent trace events and effect tags; `--json` includes per-test spans,
+messages and trace excerpts. `examples/timed-tests.fugue` covers five-second
+firing, cancellation on an early leave, and committed value observation.
+
 ## Acceptance
 
 - compiler tests cover module validation, module expansion, constructors, lists,
@@ -408,6 +440,10 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - `examples/pure-tests.fugue` runs pure tests through `fugue test`; integer
   literals, enums/`match`, string built-ins and script package validation and
   reconciliation use the shared bounded evaluator;
+- `examples/timed-tests.fugue` runs timed behavioural tests through
+  `fugue test`: the second effect fires at exactly five seconds, leaving at two
+  seconds cancels it, and committed values are asserted at instants; broken
+  timing fails with a source span and trace excerpt without physical I/O;
 - `examples/native-semver.fugue` calls a registered native pure function wrapping
   the crates.io `semver` crate; typed `FugueValue` conversions and export handles
   replace the venue/rehearsal handwritten adapters;

@@ -5,8 +5,8 @@ use crate::ast::{
     ConstructField, DeployStmt, EnumDecl, EnumVariant, ExpandDecl, Expr, FunctionDecl,
     FunctionParam, HandlerDecl, HandlerStmt, ImportDecl, Item, Literal, LocalBinding, MatchArm,
     ModuleDecl, ModuleMember, ModuleParam, ModulePortDirection, NodeDecl, Pattern, Program,
-    RecordDecl, RecordField, StructureDecl, TestDecl, TypeExpr, UnaryOp, UnsupportedDecl, UseDecl,
-    UseName,
+    RecordDecl, RecordField, StructureDecl, TestBody, TestDecl, TestStmt, TypeExpr, UnaryOp,
+    UnsupportedDecl, UseDecl, UseName,
 };
 use crate::lexer::{Token, TokenKind, lex};
 use crate::source::Span;
@@ -225,12 +225,141 @@ impl Parser {
     fn parse_test(&mut self) -> Result<TestDecl, ParseError> {
         let start = self.previous_span();
         let name = self.expect_string()?;
-        let body = self.parse_function_block()?;
+        let body = if self.eat_ident("using") {
+            let context_span = self.peek().span;
+            let context = self.expect_ident()?;
+            if context != "virtual" {
+                return Err(ParseError {
+                    code: "E_PARSE",
+                    span: context_span,
+                    message: format!(
+                        "unknown test context `{context}`; only `using virtual` is supported"
+                    ),
+                });
+            }
+            TestBody::Virtual(self.parse_virtual_test_block()?)
+        } else {
+            TestBody::Pure(self.parse_function_block()?)
+        };
         Ok(TestDecl {
             name,
             body,
             span: start.join(self.previous_span()),
         })
+    }
+
+    fn parse_virtual_test_block(&mut self) -> Result<Vec<TestStmt>, ParseError> {
+        self.expect_punct(TokenKind::LBrace)?;
+        let mut statements = Vec::new();
+        while !self.eat_punct(TokenKind::RBrace) {
+            if self.at_eof() {
+                return Err(self.error_here("unterminated test block"));
+            }
+            let start = self.peek().span;
+            if self.eat_ident("emit") {
+                let mut segments = vec![self.expect_ident()?];
+                while self.eat_punct(TokenKind::Dot) {
+                    segments.push(self.expect_ident()?);
+                }
+                let value = if self.eat_punct(TokenKind::Eq) {
+                    Some(self.parse_expr()?)
+                } else {
+                    None
+                };
+                let end = self.expect_semicolon()?;
+                statements.push(TestStmt::Emit {
+                    name: segments.join("."),
+                    value,
+                    span: start.join(end),
+                });
+            } else if self.eat_ident("advance") {
+                let duration = self.parse_expr()?;
+                let end = self.expect_semicolon()?;
+                statements.push(TestStmt::Advance {
+                    duration,
+                    span: start.join(end),
+                });
+            } else if self.eat_ident("assert") {
+                if self.eat_ident("no") {
+                    if !self.eat_ident("effects") {
+                        return Err(self.error_here("expected `effects` after `assert no`"));
+                    }
+                    if !self.eat_ident("during") {
+                        return Err(self.error_here("expected `during` after `assert no effects`"));
+                    }
+                    let duration = self.parse_expr()?;
+                    let end = self.expect_semicolon()?;
+                    statements.push(TestStmt::AssertNoEffectsDuring {
+                        duration,
+                        span: start.join(end),
+                    });
+                } else if self.eat_ident("effects") {
+                    if self.eat_ident("count") {
+                        let comparison = if self.eat_punct(TokenKind::EqEq) {
+                            BinaryOp::Eq
+                        } else if self.eat_punct(TokenKind::BangEq) {
+                            BinaryOp::Ne
+                        } else if self.eat_punct(TokenKind::Lt) {
+                            BinaryOp::Lt
+                        } else if self.eat_punct(TokenKind::Le) {
+                            BinaryOp::Le
+                        } else if self.eat_punct(TokenKind::Gt) {
+                            BinaryOp::Gt
+                        } else if self.eat_punct(TokenKind::Ge) {
+                            BinaryOp::Ge
+                        } else {
+                            return Err(self
+                                .error_here("expected a comparison after `assert effects count`"));
+                        };
+                        let expected = self.parse_expr()?;
+                        let end = self.expect_semicolon()?;
+                        statements.push(TestStmt::AssertEffectsCount {
+                            comparison,
+                            expected,
+                            span: start.join(end),
+                        });
+                    } else if self.eat_ident("order") {
+                        self.expect_punct(TokenKind::EqEq)?;
+                        self.expect_punct(TokenKind::LBracket)?;
+                        let mut labels = Vec::new();
+                        if !self.eat_punct(TokenKind::RBracket) {
+                            loop {
+                                labels.push(self.expect_string()?);
+                                if self.eat_punct(TokenKind::Comma) {
+                                    if self.eat_punct(TokenKind::RBracket) {
+                                        break;
+                                    }
+                                    continue;
+                                }
+                                self.expect_punct(TokenKind::RBracket)?;
+                                break;
+                            }
+                        }
+                        let end = self.expect_semicolon()?;
+                        statements.push(TestStmt::AssertEffectsOrder {
+                            labels,
+                            span: start.join(end),
+                        });
+                    } else {
+                        return Err(
+                            self.error_here("expected `count` or `order` after `assert effects`")
+                        );
+                    }
+                } else {
+                    let condition = self.parse_expr()?;
+                    let end = self.expect_semicolon()?;
+                    statements.push(TestStmt::Assert {
+                        condition,
+                        span: start.join(end),
+                    });
+                }
+            } else {
+                return Err(self.error_here(
+                    "expected `emit`, `advance`, or `assert` in a virtual test block",
+                ));
+            }
+        }
+        Ok(statements)
     }
 
     fn parse_function_block(&mut self) -> Result<Expr, ParseError> {
