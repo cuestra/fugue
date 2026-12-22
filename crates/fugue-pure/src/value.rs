@@ -281,3 +281,39 @@ pub fn pure_types_compatible(left: &PureType, right: &PureType) -> bool {
         (a, b) => a == b,
     }
 }
+
+/// Positional argument tuple accepted by a typed package export.
+pub trait FugueArgs: Sized {
+    fn pure_types() -> Vec<PureType>;
+    fn into_pure(self) -> Vec<PureValue>;
+}
+
+impl FugueArgs for () {
+    fn pure_types() -> Vec<PureType> {
+        Vec::new()
+    }
+    fn into_pure(self) -> Vec<PureValue> {
+        Vec::new()
+    }
+}
+
+macro_rules! impl_fugue_args {
+    ($($ty:ident),+) => {
+        impl<$($ty: FugueValue),+> FugueArgs for ($($ty,)+) {
+            fn pure_types() -> Vec<PureType> {
+                vec![$($ty::pure_type()),+]
+            }
+            #[allow(non_snake_case)]
+            fn into_pure(self) -> Vec<PureValue> {
+                let ($($ty,)+) = self;
+                vec![$($ty.to_pure()),+]
+            }
+        }
+    };
+}
+impl_fugue_args!(A);
+impl_fugue_args!(A, B);
+impl_fugue_args!(A, B, C);
+impl_fugue_args!(A, B, C, D);
+impl_fugue_args!(A, B, C, D, E);
+impl_fugue_args!(A, B, C, D, E, F);

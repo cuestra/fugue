@@ -8,7 +8,7 @@ use fugue_ir::Duration;
 pub use fugue_ir::Span;
 mod value;
 pub use fugue_derive::FugueValue;
-pub use value::{ConversionError, FugueValue, pure_types_compatible};
+pub use value::{ConversionError, FugueArgs, FugueValue, pure_types_compatible};
 
 pub use fugue_ir::ast;
 pub use fugue_ir::pure::{
@@ -21,6 +21,17 @@ pub trait PureRegistry {
     fn revision(&self) -> u64;
     fn record_decls(&self) -> Vec<(String, crate::ast::RecordDecl)>;
     fn function_decls(&self) -> Vec<(String, crate::ast::FunctionDecl)>;
+}
+
+/// A checked typed handle to one source package export.
+#[derive(Clone, Debug)]
+pub struct ExportHandle<A, R> {
+    package: String,
+    name: String,
+    key: String,
+    params: Vec<PureType>,
+    return_type: PureType,
+    marker: std::marker::PhantomData<fn(A) -> R>,
 }
 
 fn error(code: &'static str, message: impl Into<String>, span: Option<Span>) -> PureError {
@@ -2179,6 +2190,93 @@ impl FunctionEnv {
         state.depth = 1;
         state.functions.push(key.to_owned());
         self.eval_expr(&checked.body, &mut locals, &mut state)
+    }
+
+    /// Resolve and check one typed package export. The signature is compared
+    /// to the Rust argument tuple and return type before any call is allowed.
+    pub fn resolve_export<A: FugueArgs, R: FugueValue>(
+        &mut self,
+        package: &str,
+        name: &str,
+    ) -> Result<ExportHandle<A, R>, PureError> {
+        let checked = self.check_export(package, name)?;
+        let expected_params = A::pure_types();
+        let actual_params: Vec<PureType> =
+            checked.params.iter().map(|(_, ty)| ty.clone()).collect();
+        let expected_return = R::pure_type();
+        let signature_matches = actual_params.len() == expected_params.len()
+            && actual_params
+                .iter()
+                .zip(&expected_params)
+                .all(|(actual, expected)| pure_types_compatible(actual, expected))
+            && pure_types_compatible(&checked.return_type, &expected_return);
+        if !signature_matches {
+            let format_types = |types: &[PureType]| {
+                types
+                    .iter()
+                    .map(PureType::name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            return Err(PureError {
+                code: "E_EXPORT_SIGNATURE",
+                message: format!(
+                    "package `{package}` export `{name}` has incompatible signature: expected ({}) -> {}, found ({}) -> {}",
+                    format_types(&expected_params),
+                    expected_return.name(),
+                    format_types(&actual_params),
+                    checked.return_type.name()
+                ),
+                function: Some(format!("{package}::{name}")),
+                span: Some(checked.span),
+            });
+        }
+        Ok(ExportHandle {
+            package: package.to_owned(),
+            name: name.to_owned(),
+            key: format!("{}::{}", checked.package, checked.name),
+            params: actual_params,
+            return_type: checked.return_type,
+            marker: std::marker::PhantomData,
+        })
+    }
+
+    /// Call a typed export handle, converting arguments and the complete
+    /// result. A stale handle whose package signature changed is rejected.
+    pub fn call_export<A: FugueArgs, R: FugueValue>(
+        &mut self,
+        handle: &ExportHandle<A, R>,
+        args: A,
+        limits: &EvalLimits,
+    ) -> Result<R, PureError> {
+        let checked = self.check_export(&handle.package, &handle.name)?;
+        let current_params: Vec<PureType> =
+            checked.params.iter().map(|(_, ty)| ty.clone()).collect();
+        if current_params != handle.params
+            || checked.return_type != handle.return_type
+            || format!("{}::{}", checked.package, checked.name) != handle.key
+        {
+            return Err(PureError {
+                code: "E_EXPORT_STALE",
+                message: format!(
+                    "package `{}` export `{}` changed since the handle was resolved",
+                    handle.package, handle.name
+                ),
+                function: Some(handle.key.clone()),
+                span: Some(checked.span),
+            });
+        }
+        let pure_args = args.into_pure();
+        let result = self.call(&handle.package, &handle.name, pure_args, limits)?;
+        R::from_pure(&result).map_err(|error| PureError {
+            code: "E_EXPORT_VALUE",
+            message: format!(
+                "package `{}` export `{}` returned an invalid value: {}",
+                handle.package, handle.name, error
+            ),
+            function: Some(handle.key.clone()),
+            span: Some(checked.span),
+        })
     }
 
     pub fn call(
