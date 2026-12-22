@@ -30,6 +30,7 @@ diagnostic is rendered.
 
 ```text
 fugue check FILE [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]
+fugue test FILE... [--filter NAME] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
 fugue preflight FILE --venue FILE [--deployment FILE] [--observed FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
 fugue fmt FILE [--check]
 fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]
@@ -130,6 +131,47 @@ error[E_UNKNOWN_OPERATOR]: cannot resolve operator `missing.op`: no registered o
  2 | let y = missing.op(x);
    |         ^^^^^^^^^^
 ```
+
+### `test`
+
+Runs `test` declarations from one or more source files (or `-` for stdin):
+
+```sh
+fugue test examples/pure-tests.fugue
+fugue test examples/timed-tests.fugue
+fugue test examples/timed-tests.fugue --filter five --json
+```
+
+Pure tests keep the original `test "name" { let ...; BoolExpression }` form and
+run on the bounded pure evaluator without creating a graph or effects. Timed
+behavioural tests use `test "name" using virtual { ... }`, compile the file's
+graph and run each test against a fresh `SimulationSession` with virtual time,
+mock inputs and no physical I/O (no sleeping, sockets, devices or audio). The
+time `DURATION` uses `ns`, `us`, `ms` or `s` literals. Statements are:
+
+* `emit NAME;` or `emit NAME = EXPR;` inject Unit or a scalar expression into a
+  graph input at the current virtual instant; declared input capabilities are
+  granted to the test's mock inputs;
+* `advance DURATION;` processes due timers, scheduled actions, handlers and
+  microsteps up to the new virtual instant;
+* `assert EXPR;` checks a Bool expression over committed output ports at the
+  current instant; use `instance.port` or a unique single-output `instance`;
+* `assert effects count == N;` (also `!=`, `<`, `<=`, `>`, `>=`) checks the
+  cumulative effect count;
+* `assert effects order == ["label", ...];` checks cumulative effect labels in
+  commit order;
+* `assert no effects during DURATION;` advances by the duration and fails if
+  any effect committed in that inclusive interval.
+
+`--filter NAME` selects tests whose name contains `NAME`. Text output prints
+each passing test and a failure with its name and `file:line:column`, then a
+trace excerpt with recent trace events/effects and tags. `--json` prints
+`{"passed":N,"failed":M,"tests":[...]}` where each test entry carries its name,
+kind (`pure` or `virtual`), status, file, line/column and byte span, plus a
+failure message and trace excerpt array for failures. Exit code is 1 if any
+selected test fails or errors, 0 when all pass. Compile diagnostics in a file
+containing virtual tests are attributed to those tests with spans. See
+LANGUAGE_SPEC §15 for the normative test syntax.
 
 ### `preflight`
 
@@ -504,6 +546,7 @@ faithfully.
 | `structure name: Type = constructor;` | elaboration-time structural descriptor lowered to `Graph.structures`; included in the revision |
 | `let a = => { ... };` | elaboration-time action value; use `do a;` in a handler |
 | `test "name" { ... }` and `fugue test FILE...` | runs pure Bool test blocks with `--filter`, reporting name/spans; no graph or effects are created |
+| `test "name" using virtual { ... }` | runs timed behavioural tests against a fresh virtual simulation session: `emit`, `advance`, committed-value `assert`, effect count/order and `assert no effects during`; `--json` reports spans and trace excerpts on failure; no physical I/O |
 | native pure calls such as `semver::parse(text)` | resolved against host-registered `NativeDescriptor` signatures; host-only by default, reactive-safe opt-in, graph requirements checked before run/replay |
 | `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period, priority?)` is periodic, `time::after(delay, priority?)` is one-shot and `host::event(priority?)` is a capability-gated host event input; `T` must be a supported scalar |
 | `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; private scalar/record `state`, `on` handlers and `expand` blocks are expanded |

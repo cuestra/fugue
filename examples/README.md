@@ -17,6 +17,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `stateful-counter.fugue` | A `time::after` one-shot driving a module state cell. |
 | `native-semver.fugue` | A pure function calling the registered crates.io `semver::parse` native function. |
 | `pure-tests.fugue` | Pure test declarations run with `fugue test`. |
+| `timed-tests.fugue` | Timed virtual behavioural tests (five-second effect, early-leave cancellation, committed values) run with `fugue test`. |
 | `scalar-math.fugue` | Scalar arithmetic expressions and native `math.atan2` lowering to pure operators. |
 | `scene-structure.fugue` | A generic structural descriptor with nested records and a list. |
 | `spatial-transform.fugue` | Nested 2D transforms and `Aim2D` written in `lib/fugue/spatial`. |

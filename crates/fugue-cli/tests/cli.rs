@@ -1652,6 +1652,140 @@ test "fails visibly" { double(3) == 7 }
 }
 
 #[test]
+fn fugue_test_runs_timed_behavioural_tests() {
+    let path = example_path("timed-tests.fugue");
+    let (code, stdout, stderr) = run(&["test", &path], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("3 passed, 0 failed"), "{stdout}");
+    assert!(
+        stdout.contains("second effect fires at exactly five seconds ... ok"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("leaving at two seconds cancels the pending effect ... ok"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("committed value is visible at an instant ... ok"),
+        "{stdout}"
+    );
+
+    let (code, stdout, stderr) = run(&["test", &path, "--json"], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let value: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["passed"], 3);
+    assert_eq!(value["failed"], 0);
+    let tests = value["tests"].as_array().unwrap();
+    assert_eq!(tests.len(), 3);
+    assert!(tests.iter().all(|test| test["status"] == "passed"));
+    let virtual_tests = tests
+        .iter()
+        .filter(|test| test["kind"] == "virtual")
+        .collect::<Vec<_>>();
+    assert_eq!(virtual_tests.len(), 3);
+    assert!(
+        virtual_tests
+            .iter()
+            .all(|test| test["line"].as_u64().unwrap() > 0
+                && test["span"]["start"].as_u64().is_some()
+                && test["span"]["end"].as_u64().is_some())
+    );
+}
+
+#[test]
+fn timed_test_broken_timing_has_actionable_text_and_json_failure() {
+    let broken = r#"
+import time;
+use time::{Sequence, Step};
+
+let fixture = demo.command();
+event start: Event<Unit> = host::event();
+event leave: Event<Unit> = host::event();
+
+let show = Sequence {
+    start: start;
+    stop: leave;
+    steps: [
+        Step { at: 1s; action: => { fixture.set(level: 0.1); }; },
+        Step { at: 4s; action: => { fixture.set(level: 1.0); }; },
+    ];
+};
+
+test "second effect fires at five seconds" using virtual {
+    emit start;
+    advance 1s;
+    assert effects count == 1;
+    assert effects order == ["demo.command"];
+    assert no effects during 3999ms;
+    advance 1ms;
+    assert effects count == 2;
+    assert effects order == ["demo.command", "demo.command"];
+}
+"#;
+    let (code, stdout, stderr) = run(&["test", "-"], Some(broken));
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        stderr.contains("second effect fires at five seconds"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("FAILED at -:"), "{stderr}");
+    assert!(
+        stderr.contains("expected no effects during 3999ms"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("epoch0@4000000000ns.0"), "{stderr}");
+    assert!(stderr.contains("trace excerpt:"), "{stderr}");
+    assert!(stdout.contains("0 passed, 1 failed"), "{stdout}");
+
+    let (code, stdout, stderr) = run(&["test", "-", "--json"], Some(broken));
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    let value: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["passed"], 0);
+    assert_eq!(value["failed"], 1);
+    let test = &value["tests"][0];
+    assert_eq!(test["name"], "second effect fires at five seconds");
+    assert_eq!(test["kind"], "virtual");
+    assert_eq!(test["status"], "failed");
+    assert_eq!(test["file"], "-");
+    assert!(test["line"].as_u64().unwrap() > 0);
+    assert!(test["span"]["start"].as_u64().is_some());
+    assert!(test["span"]["end"].as_u64().is_some());
+    let message = test["message"].as_str().unwrap();
+    assert!(
+        message.contains("expected no effects during 3999ms"),
+        "{message}"
+    );
+    let excerpt = test["trace_excerpt"].as_array().unwrap();
+    assert!(!excerpt.is_empty());
+    assert!(
+        excerpt
+            .iter()
+            .any(|line| line.as_str().unwrap().contains("epoch0@4000000000ns.0")),
+        "{excerpt:?}"
+    );
+}
+
+#[test]
+fn timed_value_assertion_failure_reports_expected_and_actual() {
+    let source = r#"
+signal level: Signal<F64> = 0.0;
+let clamped = demo.clamp(level);
+
+test "value mismatch" using virtual {
+    emit level = 0.5;
+    assert clamped == 0.75;
+}
+"#;
+    let (code, stdout, stderr) = run(&["test", "-"], Some(source));
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stderr.contains("value mismatch"), "{stderr}");
+    assert!(stderr.contains("assertion failed at 0s"), "{stderr}");
+    assert!(stderr.contains("clamped == 0.75"), "{stderr}");
+    assert!(stderr.contains("left 0.5 == right 0.75"), "{stderr}");
+    assert!(stderr.contains("trace excerpt:"), "{stderr}");
+}
+
+#[test]
 fn preflight_validates_venue_and_deployment_documents() {
     let production = example_path("lighting-bound.fugue");
     let venue = example_path("venue-a.fugue");

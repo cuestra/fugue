@@ -1,6 +1,6 @@
 //! Lexer and parser tests for the v1 source subset.
 
-use fugue_compiler::ast::{BinaryOp, BindingKind, Expr, Item, ModuleMember};
+use fugue_compiler::ast::{BinaryOp, BindingKind, Expr, Item, ModuleMember, TestBody, TestStmt};
 use fugue_compiler::lexer::TokenKind;
 use fugue_compiler::{lex, parse, parse_with_recovery};
 
@@ -209,4 +209,74 @@ fn choose(flag: Bool) -> String {
     assert_eq!(bindings.len(), 1);
     assert_eq!(bindings[0].name, "chosen");
     assert!(matches!(**result, Expr::Path { .. }));
+}
+
+#[test]
+fn pure_and_virtual_test_declarations_parse() {
+    let source = r#"
+test "still pure" { 1 + 1 == 2 }
+
+test "timed" using virtual {
+    emit start;
+    emit level = 0.5;
+    advance 2s;
+    assert clamped == 0.5;
+    assert effects count == 1;
+    assert effects count >= 1;
+    assert effects order == ["demo.command",];
+    assert no effects during 500ms;
+}
+"#;
+    let program = parse(source).unwrap();
+    let tests = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Test(test) => Some(test),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(tests.len(), 2);
+    assert!(matches!(tests[0].body, TestBody::Pure(_)));
+    let TestBody::Virtual(statements) = &tests[1].body else {
+        panic!("expected virtual test body");
+    };
+    assert_eq!(statements.len(), 8, "{statements:?}");
+    assert!(matches!(
+        &statements[0],
+        TestStmt::Emit { name, value: None, .. } if name == "start"
+    ));
+    assert!(matches!(
+        &statements[1],
+        TestStmt::Emit { name, value: Some(_), .. } if name == "level"
+    ));
+    assert!(matches!(&statements[2], TestStmt::Advance { .. }));
+    assert!(matches!(&statements[3], TestStmt::Assert { .. }));
+    assert!(matches!(
+        &statements[4],
+        TestStmt::AssertEffectsCount {
+            comparison: BinaryOp::Eq,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &statements[5],
+        TestStmt::AssertEffectsCount {
+            comparison: BinaryOp::Ge,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &statements[6],
+        TestStmt::AssertEffectsOrder { labels, .. } if labels == &["demo.command"]
+    ));
+    assert!(matches!(
+        &statements[7],
+        TestStmt::AssertNoEffectsDuring { .. }
+    ));
+
+    let error = parse("test \"wrong context\" using mock { }").unwrap_err();
+    assert!(error.message.contains("using virtual"), "{}", error.message);
+    let error = parse("test \"bad statement\" using virtual { nope; }").unwrap_err();
+    assert!(error.message.contains("emit"), "{}", error.message);
 }
