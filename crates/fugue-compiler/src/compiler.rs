@@ -59,6 +59,7 @@ pub struct PackageRegistry {
     constructors: BTreeMap<String, ConstructorKind>,
     source_modules: Vec<(String, ModuleDecl)>,
     source_records: Vec<(String, RecordDecl)>,
+    pub(crate) sources: BTreeMap<String, std::sync::Arc<str>>,
     source_functions: Vec<(String, FunctionDecl)>,
     revision: u64,
 }
@@ -94,6 +95,7 @@ impl PackageRegistry {
         let parsed = crate::parser::parse(source)?;
         self.packages.insert(name.to_owned());
         self.revision = self.revision.wrapping_add(1);
+        self.sources.insert(name.to_owned(), source.into());
         self.source_modules.retain(|(package, _)| package != name);
         self.source_records.retain(|(package, _)| package != name);
         self.source_functions.retain(|(package, _)| package != name);

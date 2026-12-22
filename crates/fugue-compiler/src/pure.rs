@@ -418,6 +418,7 @@ pub struct FunctionEnv {
     world: World,
     checked: BTreeMap<String, CheckedFunction>,
     checking: Vec<String>,
+    sources: BTreeMap<String, std::sync::Arc<str>>,
     revision: u64,
 }
 
@@ -427,6 +428,7 @@ impl FunctionEnv {
             world: build_world(registry),
             checked: BTreeMap::new(),
             checking: Vec::new(),
+            sources: registry.sources.clone(),
             revision: registry.revision(),
         }
     }
@@ -439,7 +441,10 @@ impl FunctionEnv {
     /// Rebuild the environment when package source changed. Checked exports
     /// and the function lookup table are invalidated together.
     pub fn sync(&mut self, registry: &PackageRegistry) {
-        if self.revision != registry.revision() {
+        // Independent registries (and forks) may have equal counters. Compare
+        // exact source snapshots including all transitive dependencies.
+        self.revision = registry.revision();
+        if self.sources != registry.sources {
             *self = Self::new(registry);
         }
     }
@@ -2999,6 +3004,27 @@ fn count(values: List<F64>) -> I64 { list.length(values) }
                 .unwrap_err();
             assert_eq!(err.code, "E_PURE_ARITHMETIC");
             assert!(err.span.is_some() && err.function.is_some());
+        }
+    }
+
+    #[test]
+    fn independent_registries_invalidate_dependency_bodies() {
+        let registry = |flag: bool| {
+            let mut r = package("fn run() -> Bool { dep::flag() }");
+            r.register_source_package("dep", &format!("fn flag() -> Bool {{ {flag} }}"))
+                .unwrap();
+            r
+        };
+        let mut env = FunctionEnv::new(&registry(true));
+        for flag in [true, false, true] {
+            let r = registry(flag);
+            assert_eq!(env.revision(), r.revision());
+            env.sync(&r);
+            assert_eq!(
+                env.call("testpkg", "run", vec![], &EvalLimits::default())
+                    .unwrap(),
+                PureValue::Bool(flag)
+            );
         }
     }
 }
