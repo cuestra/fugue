@@ -329,7 +329,7 @@ and host invocation. Default limits are 100,000 evaluation steps, call depth 64
 (the top-level call is depth 1), 10,000 elements per collection or map, and
 8,388,608 allocated value bytes per invocation. Every expression evaluation
 costs one step; collection traversal, filter, find, fold and append charge
-additional work per visited element. Allocated-byte accounting covers strings
+additional work per visited element. Shared argument and local references do not re-charge their payload. Owned value accounting covers strings
 by byte length, list elements at 24 bytes plus nested values, and map or record
 entries at 48 bytes plus key bytes and nested values; host arguments are
 validated against type, collection and byte bounds before evaluation. Limits

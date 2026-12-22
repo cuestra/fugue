@@ -6,6 +6,7 @@
 //! randomness, devices or effects.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use fugue_ir::Duration;
 
@@ -1934,11 +1935,11 @@ impl FunctionEnv {
         }
         let mut locals = BTreeMap::new();
         let mut total_bytes = 0usize;
-        for ((name, ty), value) in checked.params.iter().zip(&args) {
-            if let Err((code, message)) = self.validate_host_value(value, ty, limits) {
+        for ((name, ty), value) in checked.params.iter().zip(args) {
+            if let Err((code, message)) = self.validate_host_value(&value, ty, limits) {
                 return Err(context(code, format!("argument `{name}` {message}")));
             }
-            total_bytes = total_bytes.saturating_add(value_bytes(value));
+            total_bytes = total_bytes.saturating_add(value_bytes(&value));
             if total_bytes > limits.max_bytes {
                 return Err(context(
                     "E_PURE_BUDGET",
@@ -1948,7 +1949,7 @@ impl FunctionEnv {
                     ),
                 ));
             }
-            locals.insert(name.clone(), value.clone());
+            locals.insert(name.clone(), Arc::new(value));
         }
         if limits.max_depth == 0 {
             return Err(context(
@@ -1965,7 +1966,7 @@ impl FunctionEnv {
     fn eval_function(
         &mut self,
         key: &str,
-        args: &[PureValue],
+        args: &[Arc<PureValue>],
         state: &mut EvalState,
         call_span: Span,
     ) -> Result<PureValue, PureError> {
@@ -1992,10 +1993,31 @@ impl FunctionEnv {
         result
     }
 
+    // Passing a local into another call shares its immutable storage.
+    // Charge a fresh allocation only when materialising an owned result.
+    fn shared_expr(
+        &mut self,
+        expr: &TypedExpr,
+        locals: &mut BTreeMap<String, Arc<PureValue>>,
+        state: &mut EvalState,
+    ) -> Result<Arc<PureValue>, PureError> {
+        if let TypedKind::Var(name) = &expr.kind {
+            state.step(expr.span)?;
+            return locals.get(name).cloned().ok_or_else(|| {
+                state.error(
+                    "E_PURE_UNKNOWN",
+                    format!("unbound local `{name}`"),
+                    expr.span,
+                )
+            });
+        }
+        self.eval_expr(expr, locals, state).map(Arc::new)
+    }
+
     fn eval_expr(
         &mut self,
         expr: &TypedExpr,
-        locals: &mut BTreeMap<String, PureValue>,
+        locals: &mut BTreeMap<String, Arc<PureValue>>,
         state: &mut EvalState,
     ) -> Result<PureValue, PureError> {
         state.step(expr.span)?;
@@ -2014,11 +2036,11 @@ impl FunctionEnv {
                     )
                 })?;
                 state.allocate(&value, expr.span)?;
-                value
+                (*value).clone()
             }
             TypedKind::Field(base, name) => {
-                let base = self.eval_expr(base, locals, state)?;
-                let PureValue::Record(fields) = base else {
+                let base = self.shared_expr(base, locals, state)?;
+                let PureValue::Record(fields) = base.as_ref() else {
                     return Err(state.error(
                         "E_PURE_FIELD",
                         "field access requires a record",
@@ -2076,7 +2098,7 @@ impl FunctionEnv {
             TypedKind::Block { bindings, result } => {
                 let saved = locals.clone();
                 for (name, value) in bindings {
-                    let value = self.eval_expr(value, locals, state)?;
+                    let value = self.shared_expr(value, locals, state)?;
                     locals.insert(name.clone(), value);
                 }
                 let result = self.eval_expr(result, locals, state)?;
@@ -2132,24 +2154,24 @@ impl FunctionEnv {
             TypedKind::Call { target, args } => {
                 let mut values = Vec::with_capacity(args.len());
                 for arg in args {
-                    values.push(self.eval_expr(arg, locals, state)?);
+                    values.push(self.shared_expr(arg, locals, state)?);
                 }
                 match target {
-                    CallTarget::Some => {
-                        PureValue::Option(Some(Box::new(values.pop().ok_or_else(|| {
+                    CallTarget::Some => PureValue::Option(Some(Box::new(
+                        values.pop().map(Arc::unwrap_or_clone).ok_or_else(|| {
                             state.error("E_PURE_CALL", "Some needs one value", expr.span)
-                        })?)))
-                    }
-                    CallTarget::Ok => {
-                        PureValue::ResultOk(Box::new(values.pop().ok_or_else(|| {
+                        })?,
+                    ))),
+                    CallTarget::Ok => PureValue::ResultOk(Box::new(
+                        values.pop().map(Arc::unwrap_or_clone).ok_or_else(|| {
                             state.error("E_PURE_CALL", "Ok needs one value", expr.span)
-                        })?))
-                    }
-                    CallTarget::Err => {
-                        PureValue::ResultErr(Box::new(values.pop().ok_or_else(|| {
+                        })?,
+                    )),
+                    CallTarget::Err => PureValue::ResultErr(Box::new(
+                        values.pop().map(Arc::unwrap_or_clone).ok_or_else(|| {
                             state.error("E_PURE_CALL", "Err needs one value", expr.span)
-                        })?))
-                    }
+                        })?,
+                    )),
                     CallTarget::NoneOption => PureValue::Option(None),
                     CallTarget::Function(key) => {
                         self.eval_function(key, &values, state, expr.span)?
@@ -2246,11 +2268,12 @@ impl FunctionEnv {
     fn eval_builtin(
         &mut self,
         name: &str,
-        values: &[PureValue],
+        args: &[Arc<PureValue>],
         state: &mut EvalState,
         span: Span,
     ) -> Result<PureValue, PureError> {
-        match (name, values) {
+        let values = args.iter().map(Arc::as_ref).collect::<Vec<_>>();
+        match (name, values.as_slice()) {
             ("list.length", [PureValue::List(list)]) => {
                 state.work(list.len(), span)?;
                 Ok(PureValue::I64(list.len() as i64))
@@ -2262,7 +2285,7 @@ impl FunctionEnv {
             ("list.append", [PureValue::List(list), value]) => {
                 state.work(list.len().saturating_add(1), span)?;
                 let mut result = list.clone();
-                result.push(value.clone());
+                result.push((*value).clone());
                 state.check_collection(result.len(), span)?;
                 Ok(PureValue::List(result))
             }
@@ -2290,12 +2313,16 @@ impl FunctionEnv {
             ("result.error", [PureValue::ResultOk(_)]) => {
                 Err(state.error("E_PURE_RESULT", "result.error called on Ok", span))
             }
-            ("list.filter_with", [PureValue::List(list), PureValue::String(function), extra]) => {
+            ("list.filter_with", [PureValue::List(list), PureValue::String(function), _]) => {
                 let mut result = Vec::new();
                 for item in list {
                     state.work(1, span)?;
-                    let keep =
-                        self.eval_function(function, &[item.clone(), extra.clone()], state, span)?;
+                    let keep = self.eval_function(
+                        function,
+                        &[Arc::new(item.clone()), args.last().unwrap().clone()],
+                        state,
+                        span,
+                    )?;
                     if keep.as_bool() == Some(true) {
                         result.push(item.clone());
                     }
@@ -2303,11 +2330,15 @@ impl FunctionEnv {
                 state.check_collection(result.len(), span)?;
                 Ok(PureValue::List(result))
             }
-            ("list.find_with", [PureValue::List(list), PureValue::String(function), extra]) => {
+            ("list.find_with", [PureValue::List(list), PureValue::String(function), _]) => {
                 for item in list {
                     state.work(1, span)?;
-                    let found =
-                        self.eval_function(function, &[item.clone(), extra.clone()], state, span)?;
+                    let found = self.eval_function(
+                        function,
+                        &[Arc::new(item.clone()), args.last().unwrap().clone()],
+                        state,
+                        span,
+                    )?;
                     if found.as_bool() == Some(true) {
                         return Ok(PureValue::Option(Some(Box::new(item.clone()))));
                     }
@@ -2320,15 +2351,19 @@ impl FunctionEnv {
                     PureValue::List(list),
                     initial,
                     PureValue::String(function),
-                    extra,
+                    _,
                 ],
             ) => {
-                let mut accumulator = initial.clone();
+                let mut accumulator = (*initial).clone();
                 for item in list {
                     state.work(1, span)?;
                     accumulator = self.eval_function(
                         function,
-                        &[accumulator, item.clone(), extra.clone()],
+                        &[
+                            Arc::new(accumulator),
+                            Arc::new(item.clone()),
+                            args.last().unwrap().clone(),
+                        ],
                         state,
                         span,
                     )?;
@@ -3026,5 +3061,22 @@ fn count(values: List<F64>) -> I64 { list.length(values) }
                 PureValue::Bool(flag)
             );
         }
+    }
+
+    #[test]
+    fn shared_map_reads_do_not_copy_the_payload() {
+        let r = package(
+            r#"fn has(m: Map<F64>) -> Bool { map.contains(m, "x") }
+ fn twice(m: Map<F64>) -> Bool { let local = m; has(local) && has(local) }"#,
+        );
+        let m = PureValue::Map(BTreeMap::from([("x".into(), PureValue::F64(1.0))]));
+        let limits = EvalLimits {
+            max_bytes: value_bytes(&m),
+            ..Default::default()
+        };
+        assert_eq!(
+            call_function(&r, "testpkg", "twice", vec![m], &limits).unwrap(),
+            PureValue::Bool(true)
+        );
     }
 }

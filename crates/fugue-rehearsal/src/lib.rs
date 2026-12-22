@@ -1058,7 +1058,7 @@ mod fugue_policy_tests {
                 .collect(),
             ..preset()
         };
-        for count in [0usize, 8, 106] {
+        for count in [0usize, 8, 106, 107] {
             let preset = make_preset(count);
             let current = preset
                 .signals
@@ -1074,7 +1074,7 @@ mod fugue_policy_tests {
                 .unwrap();
             assert_eq!(report.differences.len(), count);
         }
-        let too_large = make_preset(107);
+        let too_large = make_preset(policy.limits().max_collection + 1);
         let current = too_large
             .signals
             .iter()
