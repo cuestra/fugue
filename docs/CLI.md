@@ -277,7 +277,9 @@ Behavior:
   duration as well. `--virtual` executes the same schedule without sleeping;
 * when compiler-known scheduled actions exist and no `--advance` is given,
   `run` goes to the last one automatically; an explicit shorter `--advance`
-  stops earlier;
+  stops earlier. With real-time `--serve-ui` and no `--advance`, `run` keeps
+  serving and following wall-clock logical time until interrupted; `--advance`
+  bounds such a session for scripts and tests;
 * sequence actions may write host inputs or queue effect plans; effects are
   printed and sent through the configured OSC/sACN sinks after their tag commits.
   Starting a sequence again cancels its pending steps; `stop` cancels only
@@ -294,8 +296,10 @@ Behavior:
   and `POST /api/command` accepts authorized UI commands, including `input`
   text widgets for string payloads. The server never grants capabilities by
   itself; the process must be started with the matching `--capability` grant.
-  It runs for the requested `--advance`/schedule duration; `examples/cue-console.fugue`
-  provides GO/Next/Back/Jump/Cancel controls for `cue::Player`;
+  In real time it runs for `--advance` if given, otherwise until interrupted;
+  logical time follows the monotonic wall clock so UI commands arrive at
+  distinct instants. `examples/cue-console.fugue` provides GO/Next/Back/Jump/Cancel
+  controls for `cue::Player`;
 * `--venue FILE` resolves `lighting::BoundFixture` roles against a configured
   venue; `--deployment FILE` selects explicit role-to-resource bindings and
   revision pins. Bound fixture effects require a resolved venue and use the

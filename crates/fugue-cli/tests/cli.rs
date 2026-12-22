@@ -1519,8 +1519,81 @@ fn cue_console_ui_serves_authorized_transport_commands() {
     assert_eq!(snap["values"]["player__current_id.out"], "two");
     assert_eq!(snap["values"]["player__selected.out"], 2.0);
 
+    // Repeated navigation in a live session must not pile up microsteps at 0ns.
+    for index in 0..14 {
+        let widget = if index % 2 == 0 { "back" } else { "next" };
+        send(widget, &format!("nav-{index}"), "cue.nav", "null");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let snap = snapshot();
+    assert_eq!(snap["values"]["player__selected.out"], 1.0);
+    assert_eq!(snap["values"]["player__current_id.out"], "two");
+
     let status = child.wait().unwrap();
     assert!(status.success(), "UI server child failed");
+}
+
+#[test]
+fn cue_console_ui_runs_without_advance_until_terminated() {
+    let path = example_path("cue-console.fugue");
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fugue"))
+        .args([
+            "run",
+            &path,
+            "--serve-ui",
+            "--capability",
+            "cue.go",
+            "--capability",
+            "cue.nav",
+            "--capability",
+            "cue.cancel",
+            "--ui-bind",
+            "127.0.0.1:0",
+            "--package-root",
+            library.to_str().unwrap(),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let url = line.trim().strip_prefix("ui: ").expect("server URL line");
+    let addr = url
+        .trim_start_matches("http://")
+        .split("/?")
+        .next()
+        .unwrap()
+        .to_owned();
+    let token = url.split("token=").nth(1).unwrap();
+    let body = r#"{"widget_id":"go","command_id":"open-go","capability":"cue.go","payload":null}"#;
+    let response = http_exchange(
+        &addr,
+        &format!(
+            "POST /api/command?token={token} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    let response: Value = serde_json::from_str(&response).unwrap();
+    assert_eq!(response["status"], "accepted");
+    std::thread::sleep(Duration::from_millis(80));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "server exited without --advance"
+    );
+    let snapshot = http_exchange(
+        &addr,
+        &format!(
+            "GET /api/snapshot?token={token} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    let snapshot: Value = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(snapshot["values"]["marker_x.out"], 1.0);
+    child.kill().unwrap();
+    let _ = child.wait();
 }
 
 #[test]

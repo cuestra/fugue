@@ -1448,19 +1448,24 @@ fn run_graph(
         .map(|audio| current.saturating_add(audio.duration_ns))
         .unwrap_or(current);
     let graph_audio_end = current.saturating_add(graph_audio_duration);
+    let default_end = sequence_end
+        .unwrap_or(current)
+        .max(audio_end)
+        .max(graph_audio_end);
     let end_ns = match options.advance.as_deref() {
         Some(advance) => {
             let delta =
                 parse_duration(advance).ok_or_else(|| format!("invalid --advance `{advance}`"))?;
-            current.saturating_add(delta.as_nanos())
+            Some(current.saturating_add(delta.as_nanos()))
         }
-        None => sequence_end
-            .unwrap_or(current)
-            .max(audio_end)
-            .max(graph_audio_end),
+        // Interactive real-time UI sessions run until interrupted unless an
+        // explicit --advance bound is supplied. Virtual runs stay bounded.
+        None if ui_runtime.is_some() && !options.virtual_time => None,
+        None => Some(default_end),
     };
 
     if options.virtual_time {
+        let end_ns = end_ns.unwrap_or(current);
         if let Err(error) = exec.advance_to(end_ns) {
             eprintln!("fugue run: cannot advance virtual time: {error}");
             render_runtime_diagnostics(&exec);
@@ -1683,7 +1688,7 @@ fn start_audio(
 fn run_realtime(
     exec: &mut Executor,
     graph: &Graph,
-    end_ns: i64,
+    end_ns: Option<i64>,
     schedules: &[ScheduledAction],
     sinks: &mut EffectSinks,
     sent_effects: &mut usize,
@@ -1698,12 +1703,24 @@ fn run_realtime(
 
     let wall_start = Instant::now();
     loop {
+        if ui.is_some() {
+            let elapsed = wall_start.elapsed().as_nanos().min(i64::MAX as u128) as i64;
+            let mut target_now = logical_start.saturating_add(elapsed);
+            if let Some(end) = end_ns {
+                target_now = target_now.min(end);
+            }
+            if target_now > exec.current_instant() {
+                exec.advance_to(target_now)
+                    .map_err(|error| error.to_string())?;
+                send_new_effects(exec, sinks, sent_effects)?;
+            }
+        }
         if let Some(ui) = ui {
             ui_server::drain(exec, graph, ui)?;
             ui_server::refresh(exec, ui);
         }
         let now = exec.current_instant();
-        if now >= end_ns {
+        if end_ns.is_some_and(|end| now >= end) {
             break;
         }
         let next_sequence = schedules
@@ -1712,35 +1729,38 @@ fn run_realtime(
             .filter(|at| *at > now)
             .min();
         let next_clock = exec.next_clock_deadline_ns();
-        let target = next_sequence
-            .into_iter()
-            .chain(next_clock)
-            .chain(std::iter::once(end_ns))
-            .min()
-            .unwrap_or(end_ns);
-        if target <= now {
-            break;
-        }
-        let elapsed_ns = target.saturating_sub(logical_start).max(0) as u64;
-        let deadline = wall_start + std::time::Duration::from_nanos(elapsed_ns);
-        if ui.is_some() {
-            while let Some(delay) = deadline.checked_duration_since(Instant::now()) {
-                if delay.is_zero() {
-                    break;
-                }
-                std::thread::sleep(delay.min(std::time::Duration::from_millis(20)));
-                if let Some(ui) = ui {
-                    ui_server::drain(exec, graph, ui)?;
-                    ui_server::refresh(exec, ui);
-                }
+        let next_event = next_sequence.into_iter().chain(next_clock).min();
+        let target = match (next_event, end_ns) {
+            (Some(event), Some(end)) => Some(event.min(end)),
+            (Some(event), None) => Some(event),
+            (None, Some(end)) => Some(end),
+            (None, None) => None,
+        };
+        if let Some(target) = target {
+            if target <= now {
+                break;
             }
-        } else if let Some(delay) = deadline.checked_duration_since(Instant::now()) {
-            std::thread::sleep(delay);
-        }
-        exec.advance_to(target).map_err(|error| error.to_string())?;
-        send_new_effects(exec, sinks, sent_effects)?;
-        if let Some(ui) = ui {
-            ui_server::refresh(exec, ui);
+            let elapsed_ns = target.saturating_sub(logical_start).max(0) as u64;
+            let deadline = wall_start + std::time::Duration::from_nanos(elapsed_ns);
+            if ui.is_some() {
+                if let Some(delay) = deadline.checked_duration_since(Instant::now())
+                    && !delay.is_zero()
+                {
+                    std::thread::sleep(delay.min(std::time::Duration::from_millis(20)));
+                }
+            } else {
+                if let Some(delay) = deadline.checked_duration_since(Instant::now()) {
+                    std::thread::sleep(delay);
+                }
+                exec.advance_to(target).map_err(|error| error.to_string())?;
+                send_new_effects(exec, sinks, sent_effects)?;
+            }
+        } else if ui.is_some() {
+            // Unbounded interactive session with no pending event: wake often
+            // enough to follow wall time and service UI commands.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        } else {
+            break;
         }
     }
     Ok(())
