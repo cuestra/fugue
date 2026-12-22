@@ -1358,6 +1358,24 @@ fn run_graph(
             }
             return Ok(ExitCode::from(1));
         }
+        let mut missing = std::collections::BTreeSet::new();
+        for row in &panel.rows {
+            for column in &row.columns {
+                for widget in &column.widgets {
+                    if !widget.capability.is_empty()
+                        && !options.capabilities.contains(&widget.capability)
+                    {
+                        missing.insert(widget.capability.clone());
+                    }
+                }
+            }
+        }
+        if !missing.is_empty() {
+            let list = missing.into_iter().collect::<Vec<_>>().join(", ");
+            eprintln!(
+                "fugue run: warning: UI commands need ungranted capabilities: {list}; pass --capability NAME"
+            );
+        }
         let revision = revision(output).unwrap_or(0);
         match ui_server::start(
             panel,

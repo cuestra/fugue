@@ -49,7 +49,11 @@ pub fn render_html(panel: &Panel) -> String {
 }
 
 pub fn render_live_html(panel: &Panel, token: &str) -> String {
-    let static_html = render_html(panel);
+    let static_html = render_html(panel).replacen(
+        "</main>",
+        "<p id=\"fugue-command-status\" role=\"status\" aria-live=\"polite\"></p></main>",
+        1,
+    );
     let token = serde_json::to_string(token).unwrap_or_else(|_| "\"\"".to_owned());
     let script = format!(
         r#"<script>
@@ -71,10 +75,8 @@ function payloadFor(element) {{
   if (element.tagName === 'INPUT' && element.type === 'text') return String(element.value);
   return null;
 }}
-document.addEventListener('input', async (event) => {{
-  const element = event.target;
-  if (!element.matches('[data-fugue-command]')) return;
-  await fetch('/api/command?token=' + encodeURIComponent(token), {{
+async function sendCommand(element) {{
+  const response = await fetch('/api/command?token=' + encodeURIComponent(token), {{
     method: 'POST', headers: {{'content-type':'application/json'}},
     body: JSON.stringify({{
       widget_id: element.closest('[data-fugue-widget]').dataset.fugueWidget,
@@ -83,19 +85,23 @@ document.addEventListener('input', async (event) => {{
       payload: payloadFor(element)
     }})
   }});
+  const result = await response.json().catch(() => ({{status: response.ok ? 'sent' : 'error', message: ''}}));
+  const status = document.getElementById('fugue-command-status');
+  if (status) {{
+    status.textContent = result.status === 'accepted'
+      ? 'command accepted'
+      : 'command ' + result.status + ': ' + (result.message || '');
+  }}
+}}
+document.addEventListener('input', async (event) => {{
+  const element = event.target;
+  if (!element.matches('[data-fugue-command]')) return;
+  await sendCommand(element);
 }});
 document.addEventListener('click', async (event) => {{
   const element = event.target;
   if (!element.matches('[data-fugue-command]')) return;
-  await fetch('/api/command?token=' + encodeURIComponent(token), {{
-    method: 'POST', headers: {{'content-type':'application/json'}},
-    body: JSON.stringify({{
-      widget_id: element.closest('[data-fugue-widget]').dataset.fugueWidget,
-      command_id: crypto.randomUUID(),
-      capability: element.dataset.fugueCapability,
-      payload: payloadFor(element)
-    }})
-  }});
+  await sendCommand(element);
 }});
 setInterval(refresh, 250);
 refresh();
