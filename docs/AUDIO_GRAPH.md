@@ -1,7 +1,7 @@
 # Graph-driven audio plan
 
-**Status:** implemented A.1–A.6 (one effect-driven player); A.7 canonical
-assets remains deferred. **Target:** make a text/Rust graph own an audio asset,
+**Status:** implemented A.1–A.6 plus one-shot restarts and multiple players;
+A.7 canonical assets remains deferred. **Target:** make a text/Rust graph own an audio asset,
 a player and its control inputs, then run it through the local `fugue run` host
 and CPAL output.
 
@@ -13,12 +13,14 @@ The implemented local profile is:
 
 * `asset name: Audio = ...` → `CompileOutput.assets`;
 * `audio.player(asset: name)` → one no-output effect operator with `gain` and
-  `play` inputs;
+  `play` inputs and `play()`/`pause()` actions;
 * `AudioEngine` in `fugue-media` → `AssetStore` verification, decode,
   prepare/arm and optional CPAL output;
 * `fugue run --asset-root` → asset resolution, preparation, effect routing,
   duration extension and shutdown summary;
-* `examples/audio-player.fugue` → asset, graph gain/play and sequence control.
+* `examples/audio-player.fugue` → asset, graph gain/play and sequence control;
+* `examples/one-shot-sound.fugue` → presence-triggered thunder restarted from
+  the start on re-entry.
 
 ## 1. Goal
 
@@ -52,9 +54,12 @@ decode, player state and CPAL output.
 
 In the first implementation:
 
-* one graph-driven audio player per graph;
-* one default CPAL output device;
-* `Signal<F64>` gain and `Signal<Bool>` play control;
+* any number of graph-driven audio players per graph, each with independent
+  source position and trigger state;
+* one default output device, with one CPAL output stream per player in the
+  feature-gated build;
+* `Signal<F64>` gain and `Signal<Bool>` play control plus one-shot trigger
+  actions;
 * WAV/other Symphonia-supported files already accepted by `fugue-media`;
 * asset paths resolved relative to the source file, with an override root;
 * asset identity through the existing `AssetStore`;
@@ -67,7 +72,7 @@ Not in this slice:
 * audio sample edges in the control graph;
 * `audio.gain`, `audio.mix`, `audio.rms` DSP graphs;
 * sample-accurate automation or ramps;
-* resampling, downmix or multiple simultaneous players;
+* resampling or downmix;
 * remote assets and deployment transport;
 * video, media clocks beyond the current real-time host;
 * replacing the existing direct `--audio FILE` sidecar path.
@@ -96,12 +101,31 @@ Use one effect label, `audio.player`, with a small payload:
 asset   : String asset name
 gain    : F64
 play    : Bool
+restart : Bool
 ```
 
 The effect sink keys players by operator id. It loads the asset once, then
-updates gain/play without re-decoding. Later changes may split this into
-`audio.play`, `audio.gain` and `audio.stop`, but one coalescible effect is
-enough for the first slice.
+updates gain/play/restart without re-decoding. `restart: true` rewinds that
+player to frame zero before starting; `restart: false` is level play/pause and
+retains the source position. Older effect records without `restart` are read as
+`false`.
+
+### One-shot trigger policy
+
+`play()` is a one-shot trigger: it emits `play: true, restart: true`, so every
+invocation plays the sound from the start even if the previous playback is
+still running or has ended. This is what makes re-entry deterministic: the
+presence `leave` event pauses/stops the sound, and the next `enter` triggers it
+from the beginning. An explicit `trigger()` action has the same fixed fields;
+`pause()` emits `play: false, restart: false`.
+
+The `play: Signal<Bool>` input is a level control and does not implicitly
+restart: `true` starts or resumes from the retained position and `false` pauses.
+A one-shot sound that must restart on every event should use the `play()` action
+(or send `restart` in an effect). Each prepared player has its own position, so
+re-triggering one player never rewinds another; multiple players can overlap
+and are reported independently by `AudioEngine` (`position_frames`,
+`render_frames`, per-player state, summary totals).
 
 ### 3.3 Asset resolution
 
@@ -221,7 +245,9 @@ by the connection resolver.
 Default behavior when an input is absent:
 
 * `gain` defaults to `1.0`;
-* `play` defaults to `true` after the first effect.
+* `play` defaults to `true` after the first effect;
+* `restart` defaults to `false` for a level effect and `true` for the `play()`/
+  `trigger()` handler actions.
 
 ### 4.4 Sequence and control interaction
 
@@ -243,7 +269,9 @@ needed for the first slice.
 * `AssetStore` / resolved asset bytes;
 * `AudioPlayer` state and decoded data;
 * `CpalOutput` (feature-gated);
-* per-operator player state and last-applied gain/play.
+* per-operator player state, source position, last-applied gain/play/restart,
+  and a deterministic no-device `render_frames` path for tests and offline
+  hosts.
 
 It exposes a small effect-facing API:
 
@@ -299,7 +327,8 @@ Feature/manual:
 ## 8. Deferred
 
 * Full audio DSP graph and stream ports.
-* Multiple players/mixing and output routing.
+* Mixing multiple sources into one device stream and output routing; multiple
+  players currently open independent output streams in the CPAL build.
 * Sample-accurate automation, ramps and resampling.
 * Audio input/capture and device selection by name.
 * PTP/media clock integration and latency compensation.

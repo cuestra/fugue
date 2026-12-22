@@ -2689,6 +2689,7 @@ dependencies = [
  "fugue-ir",
  "fugue-lighting",
  "fugue-media",
+ "fugue-presence",
  "fugue-pure",
  "fugue-runtime",
  "fugue-scene",
@@ -2748,6 +2749,15 @@ dependencies = [
  "serde",
  "serde_json",
  "symphonia",
+]
+
+[[package]]
+name = "fugue-presence"
+version = "0.1.0"
+dependencies = [
+ "fugue-ir",
+ "fugue-runtime",
+ "fugue-sdk",
 ]
 
 [[package]]

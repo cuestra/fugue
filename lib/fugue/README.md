@@ -9,7 +9,10 @@ This directory is the single root for the repository's Fugue source packages:
 * `spatial/` — scene records, transforms, aim, fixture semantics and the scene
   validator (`spatial::validate_scene`);
 * `lighting/` — fixture profiles, patches, typed GDTF records, the lighting
-  patch/asset validators and the fixture adapter;
+  patch/asset validators, the fixture adapter, and role-bound
+  `DimmableLight`/`RgbLight` modules;
+* `presence/` — `Presence` sensor-to-enter/leave events with initial state and
+  deterministic hold time;
 * `ui/` — panel/layout/widget descriptors and the UI panel validator;
 * `cue/`, `timeline/`, `script/`, `rehearsal/`, `venue/` — show, timeline,
   script, rehearsal and venue policy packages.

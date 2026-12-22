@@ -95,6 +95,14 @@ inconsistent declared/decoded formats, zero-frame streams and every limit
 violation. Packet decode errors are fatal for an asset rather than silently
 skipped.
 
+Graph-driven audio players support one-shot triggers. A committed `play()`
+action carries `play: true` and `restart: true`; the engine or CPAL adapter
+rewinds that player to frame zero before starting. Every trigger therefore
+plays the asset from the start, including re-entry and repeated triggers, while
+the `play: Signal<Bool>` level input resumes from the retained position. Players
+are keyed by operator id and keep independent positions; multiple prepared
+players are supported, and the no-device `render_frames` path is deterministic.
+
 The DSP primitives are deliberately separate:
 
 * `DecodedSource` has play/stop/seek and a frame position.
@@ -118,8 +126,10 @@ The default offline block is 128 frames; callers set the RMS window. Use
 ## 4. CPAL output
 
 `cpal-backend` is a non-default feature. `CpalOutput::open_default` opens the
-default output device and starts its callback in silence; `play`, `stop` and
-`set_gain` then act through atomics.
+default output device and starts its callback in silence; `play`, `stop`,
+`restart` (rewind to frame zero) and `set_gain` then act through atomics. The
+engine opens one output stream per prepared player in the CPAL build; player
+positions and trigger state remain independent.
 
 The device-independent `DeviceRenderer` owns an `Arc<DecodedAudio>` and writes
 interleaved samples into the caller's buffer through a declared f32 conversion.

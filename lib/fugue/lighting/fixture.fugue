@@ -5,15 +5,7 @@ module Fixture(profile: Asset<Gdtf>, universe: F64, address: F64, mode: String) 
     input tilt: Signal<F64>;
     input intensity: Signal<F64>;
 
-    let output = lighting.sacn_fixture(
-        profile: profile,
-        mode: mode,
-        universe: universe,
-        address: address,
-        pan: pan,
-        tilt: tilt,
-        intensity: intensity
-    );
+    let output = lighting.sacn_fixture(profile: profile, mode: mode, universe: universe, address: address, pan: pan, tilt: tilt, intensity: intensity);
 }
 
 // Production-facing fixture bound to a logical venue role. The resolved
@@ -23,10 +15,23 @@ module BoundFixture(binding: String) {
     input tilt: Signal<F64>;
     input intensity: Signal<F64>;
 
-    let output = lighting.sacn_fixture_binding(
-        binding: binding,
-        pan: pan,
-        tilt: tilt,
-        intensity: intensity
-    );
+    let output = lighting.sacn_fixture_binding(binding: binding, pan: pan, tilt: tilt, intensity: intensity);
+}
+
+// Role-bound dimmable light. Show logic drives only `level`; the venue role
+// resolves the profile, mode, universe, dimmer channel and address.
+module DimmableLight(binding: String) {
+    input level: Signal<F64>;
+
+    let output = lighting.dimmable_light(binding: binding, level: level);
+}
+
+// Role-bound RGB light. Show logic drives only red, green and blue; the venue
+// role resolves the color profile, mode, channels and address.
+module RgbLight(binding: String) {
+    input red: Signal<F64>;
+    input green: Signal<F64>;
+    input blue: Signal<F64>;
+
+    let output = lighting.rgb_light(binding: binding, red: red, green: green, blue: blue);
 }

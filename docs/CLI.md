@@ -270,6 +270,11 @@ fugue run examples/audio-lighting.fugue --virtual --sacn 127.0.0.1:5568
 fugue run examples/audio-lighting.fugue --virtual --osc 127.0.0.1:9000
 fugue run examples/native-semver.fugue --input 'go.out=1.2.3' --virtual
 fugue run examples/audio-player.fugue --virtual
+fugue run examples/presence.fugue --package-root lib --virtual
+fugue run examples/simple-lights.fugue --venue examples/venue-room.fugue \
+  --asset-root examples/assets --package-root lib --virtual
+fugue run examples/one-shot-sound.fugue --package-root lib \
+  --asset-root examples/assets --virtual
 # Requires a build with --features cpal-backend:
 cargo run -p fugue-cli --features cpal-backend --bin fugue -- \
   run examples/audio-player.fugue
@@ -335,10 +340,14 @@ Behavior:
 * graph `audio.player` nodes use `--asset-root DIR` (or the source file's
   directory) to resolve relative asset paths. Asset bytes are verified through
   `AssetStore`, decoded, prepared and armed before the graph starts; gain/play
-  signals drive the player through `audio.player` effects;
+  signals drive the player through `audio.player` effects. Any number of
+  `audio.player` nodes can be prepared; `play()` is a one-shot trigger carrying
+  `restart: true`, which plays that sound from frame zero on every trigger,
+  including re-entry;
 * without `cpal-backend`, graph audio still verifies/prepares and reports its
-  lifecycle, but no device is opened. With `cpal-backend`, one default output
-  device is opened and the run reports callbacks/underruns;
+  lifecycle, but no device is opened. With `cpal-backend`, the default output
+  device is opened once per prepared player and the run reports callbacks/
+  underruns;
 * placement is not enforced: every operator runs in one local executor. Use
   `inspect`/`build` for the deployment plan and the distributed host APIs for
   real multi-node execution;
@@ -490,7 +499,7 @@ faithfully.
 | `deploy { edge ... }` | refines an existing connection; `consistency`, `timeout` and `clock` are lowered |
 | `deploy { edge ... fallback ... }` | parsed, warning, not lowered |
 | `asset name: Audio = ...` | lowered into `CompileOutput.assets`; duplicate names and non-Audio kinds diagnose |
-| `audio.player(asset: NAME)` | lowered as an effect operator; `gain`/`play` inputs and `audio.player` effects |
+| `audio.player(asset: NAME)` | lowered as an effect operator; `gain`/`play` inputs and `audio.player` effects; `play()`/`trigger()` are one-shot `restart: true` effects |
 | `record Name { field: Type; ... }` | elaboration-time record type; usable in `List<T>` and record constructors |
 | `structure name: Type = constructor;` | elaboration-time structural descriptor lowered to `Graph.structures`; included in the revision |
 | `let a = => { ... };` | elaboration-time action value; use `do a;` in a handler |
@@ -503,7 +512,7 @@ faithfully.
 | `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directory packages read `fugue.toml`, `[exports].modules` and `[dependencies]` |
 | `fugue lock` / `fugue.lock` | resolves package versions and relative sources; `--locked` requires an exact match |
 | `=> { <input>.emit(literal); }` | captured as a finite action plan; sequences and handlers both lower host input writes |
-| `on event[(payload)] { ... }` | handlers support `let` pure bindings, expressions, `if`/`else` guarded action blocks and state/payload writes; every branch is checked and only the selected branch evaluates |
+| `on event[(payload)] { ... }` | handlers name event bindings, including dotted module output events such as `on room.enter`; support `let` pure bindings, expressions, `if`/`else` guarded action blocks and state/payload writes; every branch is checked and only the selected branch evaluates |
 | `on event { <operator>.<action>(...); }` | lowered to a typed effect action plan when the operator descriptor exposes the action; it runs after the event tag commits |
 | `list` literals | elaboration-time values for `expand` and constructors; not runtime values |
 | `let y = f(x)` with a pure package function `f` and scalar signal `x` | lifted to a pointwise pure operator with checked source-digest graph artifact |

@@ -557,7 +557,7 @@ impl Parser {
         let start = self.previous_span();
         let event_start = self.peek().span;
         let mut segments = vec![self.expect_ident()?];
-        while self.eat_punct(TokenKind::ColonColon) {
+        while self.eat_punct(TokenKind::ColonColon) || self.eat_punct(TokenKind::Dot) {
             segments.push(self.expect_ident()?);
         }
         let event = Expr::Path {

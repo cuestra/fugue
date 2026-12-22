@@ -25,6 +25,8 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `lighting-fixture.fugue` | A `lighting::Fixture` and a validated `lighting::Patch` using the example GDTF profile. |
 | `lighting-hybrid.fugue` | The same desired aim driving a virtual head and an sACN fixture, with desired/measured scene properties. |
 | `lighting-bound.fugue` | A production fixture bound by logical role, resolved against a venue document. |
+| `simple-lights.fugue` | Role-bound `lighting::DimmableLight` and `lighting::RgbLight` with no pan, tilt or DMX address in show logic. |
+| `venue-room.fugue` | A venue inventory binding the simple light roles to dimmer/RGB profiles and sACN addresses. |
 | `venue-a.fugue`, `venue-b.fugue` | Two configured venue inventories with different fixture addresses for the same production. |
 | `deployment-a.fugue` | Explicit revision-pinned role bindings for the `house-a` venue. |
 | `observed-a.fugue` | A matching observed inventory snapshot used by preflight mismatch checks. |
@@ -36,6 +38,8 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `ui-control.fugue` | A runnable slider/indicator panel for `fugue run --serve-ui` and authorized UI commands. |
 | `house-rule.fugue` | A panel checked by the example `house` package validator under `examples/house-rules`. |
 | `audio-player.fugue` | Graph-driven audio: an asset-backed `audio.player`, graph gain/play inputs and sequence control. |
+| `presence.fugue` | A `presence::Presence` sensor with repeated readings, hold-time leave and re-entry enter events. |
+| `one-shot-sound.fugue` | Presence-triggered thunder using `audio.player.play()` one-shot restarts on every re-entry. |
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
 | `stdlib.fugue` | Uses `std::{Constant, Identity}` from the `lib/fugue/std` source package through a `use` directive. |
 
@@ -63,6 +67,11 @@ cargo run -q -p fugue-cli --bin fugue -- check examples/lighting-hybrid.fugue --
 cargo run -q -p fugue-cli --bin fugue -- sim examples/lighting-hybrid.fugue --package-root lib --asset-root examples/assets
 cargo run -q -p fugue-cli --bin fugue -- sim examples/lighting-hybrid.fugue --package-root lib --asset-root examples/assets --sacn 127.0.0.1:5568
 cargo run -q -p fugue-cli --bin fugue -- run examples/lighting-bound.fugue --venue examples/venue-a.fugue --asset-root examples/assets --virtual
+cargo run -q -p fugue-cli --bin fugue -- preflight examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib
+cargo run -q -p fugue-cli --bin fugue -- sim examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib
+cargo run -q -p fugue-cli --bin fugue -- run examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib --virtual --sacn 127.0.0.1:5568
+cargo run -q -p fugue-cli --bin fugue -- run examples/presence.fugue --package-root lib --virtual
+cargo run -q -p fugue-cli --bin fugue -- run examples/one-shot-sound.fugue --package-root lib --asset-root examples/assets --virtual
 cargo run -q -p fugue-cli --bin fugue -- sim examples/lighting-bound.fugue --venue examples/venue-b.fugue --asset-root examples/assets
 cargo run -q -p fugue-cli --bin fugue -- preflight examples/lighting-bound.fugue --venue examples/venue-a.fugue --deployment examples/deployment-a.fugue --asset-root examples/assets --package-root lib
 cargo run -q -p fugue-cli --bin fugue -- viz examples/spatial-scene.fugue --output /tmp/fugue-stage.svg
@@ -81,7 +90,11 @@ time in one executor, prints output values and recorded effects, and does not
 enforce placement. `sequence-look.fugue` runs to its final 11s cue and stop timer in real time;
 add `--virtual` to execute it instantly. `--sacn` and `--osc` transmit effects to
 local UDP sinks. `audio-player.fugue` uses the graph-driven audio path; build
-with `--features cpal-backend` to hear it. `events.fugue` runs a payload-carrying
+with `--features cpal-backend` to hear it. `presence.fugue` counts two enters
+and one leave across repeated readings and re-entry; `one-shot-sound.fugue`
+shows `play()` restarting the sound from the start after re-entry.
+`simple-lights.fugue` resolves `wash` and `glow` by role against
+`venue-room.fugue`. `events.fugue` runs a payload-carrying
 event and `on(value)` handler; `--input level=0.5` changes the source value.
 `timer-event.fugue` fires `time::every(500ms)` and needs `--advance` so virtual
 time reaches its ticks. `effect-action.fugue` turns `fixture.set(level: 255.0)`

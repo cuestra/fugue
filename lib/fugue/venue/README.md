@@ -7,6 +7,14 @@ deployment bindings:
 * `venue::Production`, `Role`, `Binding` and `Deployment` — logical production
   requirements and resource bindings.
 
+Simple role-bound lights use the same inventory records as fixtures: a
+`venue::Device` with `kind: "light"` and a GDTF profile carrying dimmer or RGB
+channels, plus matching capabilities such as `lighting.dimmer` or
+`lighting.rgb`. Existing `kind: "fixture"` moving fixtures and patch validation
+are unchanged. `lighting::DimmableLight` and `lighting::RgbLight` reference the
+logical role ID; the host resolves the device's profile, mode, universe and
+address from `--venue`/`--deployment`.
+
 Records contain stable IDs rather than the live observed inventory. Device
 profiles are typed `Asset<Gdtf>` values. A deployment pins production and venue
 versions and supplies explicit bindings. Fugue selects assignments and release

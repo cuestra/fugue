@@ -443,6 +443,16 @@ pub trait ControlOperator: Send {
         Vec::new()
     }
 
+    /// Absolute logical instant at which this operator must be evaluated even
+    /// if none of its inputs changed. `None` means it has no pending deadline.
+    ///
+    /// A deadline is a deterministic logical-time cause, not wall-clock state:
+    /// the executor runs it through the same staging and commit path as a
+    /// clock tick or host write, and records it for replay.
+    fn next_wakeup_ns(&self) -> Option<i64> {
+        None
+    }
+
     /// Parameters echoed back for diagnostics. Optional.
     fn describe(&self) -> BTreeMap<String, String> {
         BTreeMap::new()

@@ -111,6 +111,7 @@ pub struct CpalOutput {
     _stream: cpal::Stream,
     counters: Arc<CpalCounters>,
     playing: Arc<AtomicBool>,
+    restart: Arc<AtomicBool>,
     gain_bits: Arc<AtomicU32>,
     source_format: AudioFormat,
     device_format: AudioFormat,
@@ -142,6 +143,7 @@ impl CpalOutput {
 
         let counters = Arc::new(CpalCounters::new());
         let playing = Arc::new(AtomicBool::new(false));
+        let restart = Arc::new(AtomicBool::new(false));
         let gain_bits = Arc::new(AtomicU32::new(sanitize_gain(gain).to_bits()));
         let config = supported.config();
 
@@ -152,6 +154,7 @@ impl CpalOutput {
                 renderer,
                 counters.clone(),
                 playing.clone(),
+                restart.clone(),
                 gain_bits.clone(),
             )?,
             SampleFormat::I16 => build_stream::<i16>(
@@ -160,6 +163,7 @@ impl CpalOutput {
                 renderer,
                 counters.clone(),
                 playing.clone(),
+                restart.clone(),
                 gain_bits.clone(),
             )?,
             SampleFormat::I24 => build_stream::<cpal::I24>(
@@ -168,6 +172,7 @@ impl CpalOutput {
                 renderer,
                 counters.clone(),
                 playing.clone(),
+                restart.clone(),
                 gain_bits.clone(),
             )?,
             SampleFormat::I32 => build_stream::<i32>(
@@ -176,6 +181,7 @@ impl CpalOutput {
                 renderer,
                 counters.clone(),
                 playing.clone(),
+                restart.clone(),
                 gain_bits.clone(),
             )?,
             SampleFormat::I64 => build_stream::<i64>(
@@ -184,6 +190,7 @@ impl CpalOutput {
                 renderer,
                 counters.clone(),
                 playing.clone(),
+                restart.clone(),
                 gain_bits.clone(),
             )?,
             SampleFormat::U8 => build_stream::<u8>(
@@ -192,6 +199,7 @@ impl CpalOutput {
                 renderer,
                 counters.clone(),
                 playing.clone(),
+                restart.clone(),
                 gain_bits.clone(),
             )?,
             SampleFormat::U16 => build_stream::<u16>(
@@ -200,6 +208,7 @@ impl CpalOutput {
                 renderer,
                 counters.clone(),
                 playing.clone(),
+                restart.clone(),
                 gain_bits.clone(),
             )?,
             SampleFormat::U32 => build_stream::<u32>(
@@ -208,6 +217,7 @@ impl CpalOutput {
                 renderer,
                 counters.clone(),
                 playing.clone(),
+                restart.clone(),
                 gain_bits.clone(),
             )?,
             SampleFormat::U64 => build_stream::<u64>(
@@ -216,6 +226,7 @@ impl CpalOutput {
                 renderer,
                 counters.clone(),
                 playing.clone(),
+                restart.clone(),
                 gain_bits.clone(),
             )?,
             SampleFormat::F32 => build_stream::<f32>(
@@ -224,6 +235,7 @@ impl CpalOutput {
                 renderer,
                 counters.clone(),
                 playing.clone(),
+                restart.clone(),
                 gain_bits.clone(),
             )?,
             SampleFormat::F64 => build_stream::<f64>(
@@ -232,6 +244,7 @@ impl CpalOutput {
                 renderer,
                 counters.clone(),
                 playing.clone(),
+                restart.clone(),
                 gain_bits.clone(),
             )?,
             other => {
@@ -245,6 +258,7 @@ impl CpalOutput {
             _stream: stream,
             counters,
             playing,
+            restart,
             gain_bits,
             source_format,
             device_format,
@@ -252,9 +266,17 @@ impl CpalOutput {
         })
     }
 
-    /// Start or resume feeding source samples. The device stream itself starts
-    /// in silence when [`open_default`](Self::open_default) returns.
+    /// Start or resume feeding source samples from the current position. The
+    /// device stream itself starts in silence when
+    /// [`open_default`](Self::open_default) returns.
     pub fn play(&self) {
+        self.playing.store(true, Ordering::Release);
+    }
+
+    /// Play from the start of the source, discarding any retained position.
+    /// This is the one-shot trigger path.
+    pub fn restart(&self) {
+        self.restart.store(true, Ordering::Release);
         self.playing.store(true, Ordering::Release);
     }
 
@@ -300,6 +322,7 @@ fn build_stream<T>(
     mut renderer: DeviceRenderer,
     counters: Arc<CpalCounters>,
     playing: Arc<AtomicBool>,
+    restart: Arc<AtomicBool>,
     gain_bits: Arc<AtomicU32>,
 ) -> Result<cpal::Stream, AudioError>
 where
@@ -311,6 +334,9 @@ where
             config,
             move |data: &mut [T], _info: &cpal::OutputCallbackInfo| {
                 let started = Instant::now();
+                if restart.swap(false, Ordering::AcqRel) {
+                    renderer.seek(0);
+                }
                 let is_playing = playing.load(Ordering::Relaxed);
                 let gain = f32::from_bits(gain_bits.load(Ordering::Relaxed));
                 let report =

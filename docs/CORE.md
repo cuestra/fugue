@@ -1,6 +1,7 @@
 # Core language slice: modules, constructors, events, actions and time
 
-**Status:** implemented as the Core 0.5 package/module slice plus the Core 0.6A
+**Status:** implemented as the Core 0.5 package/module slice, the FUG-17
+presence/simple-light/one-shot abstractions, plus the Core 0.6A
 event/handler, Core 0.6B payload/timer, Core 0.6C typed-action, Core 0.6D
 scheduled-action, Core 0.6E one-shot/stateful-module, Core 0.6F
 compile-time-expansion, Core 0.6G typed-elaboration, Core 0.6H
@@ -48,6 +49,15 @@ functions, compute `let` bindings and update whole state values with
 branch but evaluate only the selected one; `do name;` dispatches an elaborated
 `Action`. Atomic failure leaves state and actions untouched. Conditional/stateful
 operator bodies and module placement propagation remain deferred.
+
+Module outputs can project any output port of an instantiated operator, and
+handlers can name those dotted module outputs (`on room.enter`). This is how
+the `presence` package exposes its `enter` and `leave` events and `present`
+signal without special compiler syntax. `lib/fugue/presence` provides
+`presence::Presence { sensor, threshold, hold, initially_present }`: entering
+is immediate, repeated high readings do not retrigger `enter`, and leaving
+waits for `hold` of continuous absence using deterministic logical-time
+wakeups. See `lib/fugue/presence/README.md` and `examples/presence.fugue`.
 
 ### Constructors and lists
 
@@ -283,8 +293,13 @@ on go {
 The action lowers to a finite `HandlerActionTarget::Effect` plan with an effect
 label, fixed payload and typed captures. The runtime resolves constants or the
 event payload after commit and queues an ordinary `EffectRecord`; it does not
-call a native closure. `audio.player` also exposes `play()` and `pause()`.
-Both handler and sequence effect actions are supported. `let y = f(x)` with a
+call a native closure. `audio.player` also exposes `play()`, `trigger()` and
+`pause()`. `play()` and `trigger()` are one-shot triggers fixed to `play: true`
+and `restart: true`: the engine rewinds that player to frame zero on every
+invocation, so re-entry and repeated triggers restart the sound from the start.
+Each player keeps independent position and multiple players are supported;
+`pause()` sets `play: false` without restarting. Both handler and sequence
+effect actions are supported. `let y = f(x)` with a
 checked pure package function `f` and scalar signals lifts to a pointwise pure
 operator; the graph carries the checked function and source digest so replay and
 deployment fail closed. `examples/effect-action.fugue` is the executable
@@ -386,6 +401,10 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - `examples/sequence-cancel.fugue` stops before later steps and leaves no trace
   of the cancelled actions;
 - `examples/stateful-counter.fugue` runs a one-shot timer through module state;
+- `examples/presence.fugue` exercises enter/leave events, hold time and
+  repeated readings; `examples/simple-lights.fugue` drives role-bound
+  `DimmableLight`/`RgbLight`; `examples/one-shot-sound.fugue` restarts thunder
+  on re-entry;
 - `examples/pure-tests.fugue` runs pure tests through `fugue test`; integer
   literals, enums/`match`, string built-ins and script package validation and
   reconciliation use the shared bounded evaluator;

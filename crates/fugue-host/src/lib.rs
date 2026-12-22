@@ -872,6 +872,8 @@ fn registry_for(name: Option<&str>) -> Registry {
                 .expect("simulation operators register once");
             fugue_lighting::register_lighting_operators(&mut registry)
                 .expect("lighting operators register once");
+            fugue_presence::register_presence_operators(&mut registry)
+                .expect("presence operators register once");
             crate::semver_native::register(&mut registry)
                 .expect("semver native module registers once");
             registry
@@ -1945,6 +1947,13 @@ fn send_new_effects(
     Ok(())
 }
 
+struct BoundDevice {
+    profile_path: String,
+    mode: String,
+    universe: u16,
+    address: u16,
+}
+
 struct EffectSinks {
     sacn: Option<SacnSender>,
     osc: Option<OscSender>,
@@ -1989,8 +1998,14 @@ impl EffectSinks {
             if let Some(audio) = &mut self.audio {
                 let gain = effect_f64(effect, "gain")? as f32;
                 let play = effect_bool(effect, "play")?;
+                let restart = effect
+                    .payload
+                    .iter()
+                    .find(|(key, _)| key == "restart")
+                    .and_then(|(_, value)| value.as_bool())
+                    .unwrap_or(false);
                 audio
-                    .apply(effect.operator.as_str(), gain, play)
+                    .apply_effect(effect.operator.as_str(), gain, play, restart)
                     .map_err(|error| format!("audio player `{}`: {error}", effect.operator))?;
             } else {
                 return Err(format!(
@@ -2020,34 +2035,62 @@ impl EffectSinks {
         }
         if effect.label == fugue_lighting::BOUND_FIXTURE_EFFECT_LABEL {
             let binding = effect_string(effect, "binding")?;
-            let Some(deployment) = &self.deployment else {
-                return Err(format!(
-                    "bound fixture `{binding}` from `{}` requires `--venue`",
-                    effect.operator
-                ));
-            };
-            let Some(target) = deployment.bindings.get(&binding) else {
-                return Err(format!(
-                    "bound fixture `{binding}` has no resolved venue binding"
-                ));
-            };
-            let profile_path = target.device.profile.locator.clone();
-            let mode = target.device.mode.clone();
-            let universe = target.device.universe;
-            let address = target.device.address;
+            let target = self.bound_device(&binding, "bound fixture", effect)?;
             let pan = effect_f64(effect, "pan")?;
             let tilt = effect_f64(effect, "tilt")?;
             let intensity = effect_f64(effect, "intensity")?;
             self.send_fixture(
-                &profile_path,
-                &mode,
-                universe,
-                address,
+                &target.profile_path,
+                &target.mode,
+                target.universe,
+                target.address,
                 pan,
                 tilt,
                 intensity,
                 effect.operator.as_str(),
             )?;
+        }
+        if effect.label == fugue_lighting::DIMMABLE_LIGHT_EFFECT_LABEL {
+            let binding = effect_string(effect, "binding")?;
+            let target = self.bound_device(&binding, "dimmable light", effect)?;
+            let level = effect_f64(effect, "level")?;
+            let profile = self.fixture_profile(&target.profile_path)?.clone();
+            let channels = fugue_lighting::encode::encode_dimmer(
+                &profile,
+                &target.mode,
+                target.address,
+                level,
+            )
+            .map_err(|error| {
+                format!(
+                    "dimmable light `{binding}` from `{}` cannot encode profile `{}`: {error}",
+                    effect.operator, target.profile_path
+                )
+            })?;
+            self.send_channels(target.universe, &channels, effect.operator.as_str())?;
+        }
+        if effect.label == fugue_lighting::RGB_LIGHT_EFFECT_LABEL {
+            let binding = effect_string(effect, "binding")?;
+            let target = self.bound_device(&binding, "RGB light", effect)?;
+            let red = effect_f64(effect, "red")?;
+            let green = effect_f64(effect, "green")?;
+            let blue = effect_f64(effect, "blue")?;
+            let profile = self.fixture_profile(&target.profile_path)?.clone();
+            let channels = fugue_lighting::encode::encode_rgb(
+                &profile,
+                &target.mode,
+                target.address,
+                red,
+                green,
+                blue,
+            )
+            .map_err(|error| {
+                format!(
+                    "RGB light `{binding}` from `{}` cannot encode profile `{}`: {error}",
+                    effect.operator, target.profile_path
+                )
+            })?;
+            self.send_channels(target.universe, &channels, effect.operator.as_str())?;
         }
         if let Some(sacn) = &self.sacn
             && effect.label == "sacn"
@@ -2071,6 +2114,29 @@ impl EffectSinks {
         Ok(())
     }
 
+    fn bound_device(
+        &self,
+        binding: &str,
+        label: &str,
+        effect: &EffectRecord,
+    ) -> Result<BoundDevice, String> {
+        let Some(deployment) = &self.deployment else {
+            return Err(format!(
+                "{label} `{binding}` from `{}` requires `--venue`",
+                effect.operator
+            ));
+        };
+        let Some(target) = deployment.bindings.get(binding) else {
+            return Err(format!("{label} `{binding}` has no resolved venue binding"));
+        };
+        Ok(BoundDevice {
+            profile_path: target.device.profile.locator.clone(),
+            mode: target.device.mode.clone(),
+            universe: target.device.universe,
+            address: target.device.address,
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn send_fixture(
         &mut self,
@@ -2083,15 +2149,24 @@ impl EffectSinks {
         intensity: f64,
         operator: &str,
     ) -> Result<(), String> {
-        let profile = self.fixture_profile(profile_path)?;
+        let profile = self.fixture_profile(profile_path)?.clone();
         let channels = fugue_lighting::encode::encode_fixture(
-            profile, mode, address, pan, tilt, intensity,
+            &profile, mode, address, pan, tilt, intensity,
         )
         .map_err(|error| {
             format!(
                 "fixture effect from `{operator}` cannot encode profile `{profile_path}`: {error}"
             )
         })?;
+        self.send_channels(universe, &channels, operator)
+    }
+
+    fn send_channels(
+        &mut self,
+        universe: u16,
+        channels: &[fugue_lighting::encode::ChannelValue],
+        _operator: &str,
+    ) -> Result<(), String> {
         if let Some(sacn) = &self.sacn {
             let wire = channels
                 .iter()

@@ -56,7 +56,11 @@ audio, and a first library-first core slice with modules, constructors,
 executable events and handlers, typed actions, package-backed `time::Sequence`,
 semver source-package dependencies with `fugue.lock`, and a minimal `fugue lsp`
 server with a VS Code client. `docs/CLI.md` records the implemented source
-subset, CLI behavior and every deferral.
+subset, CLI behavior and every deferral. FUG-17 adds the source `presence` package (sensor level to
+`enter`/`leave` events with initial state and logical-time hold), role-bound
+`lighting::DimmableLight`/`RgbLight` over dimmer/RGB GDTF channels, and
+one-shot `audio.player` triggers that restart from frame zero on every trigger
+across multiple independent players.
 
 ## Layout
 
@@ -103,7 +107,8 @@ docs/CORE.md           implemented package-backed modules, events, handlers, act
 lib/fugue/             source-library root (std, spatial and lighting packages)
 lib/fugue/std/         TOML-manifested source standard library (signal and time packages)
 lib/fugue/spatial/     source spatial records, transforms and aim modules
-lib/fugue/lighting/    source fixture profiles, patches and sACN adapter module
+lib/fugue/lighting/    source fixture profiles, patches, simple lights and sACN adapter modules
+lib/fugue/presence/    source presence module over a sensor level
 lib/fugue/venue/       source venue inventory, validation, resolution and observed comparison
 lib/fugue/cue/         source cue-list records and GO/cancel player
 lib/fugue/timeline/    source timeline records and event-crossing player
@@ -153,6 +158,10 @@ cargo run -q -p fugue-cli --bin fugue -- run examples/timer-event.fugue --advanc
 cargo run -q -p fugue-cli --bin fugue -- run examples/stateful-counter.fugue --virtual
 cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
 cargo run -q -p fugue-cli --bin fugue -- run examples/audio-player.fugue --virtual
+cargo run -q -p fugue-cli --bin fugue -- run examples/presence.fugue --package-root lib --virtual
+cargo run -q -p fugue-cli --bin fugue -- preflight examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib
+cargo run -q -p fugue-cli --bin fugue -- run examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib --virtual
+cargo run -q -p fugue-cli --bin fugue -- run examples/one-shot-sound.fugue --package-root lib --asset-root examples/assets --virtual
 cargo run -q -p fugue-cli --features cpal-backend --bin fugue -- run examples/audio-player.fugue
 cargo run -q -p fugue-cli --bin fugue -- check examples/package-user.fugue \
   --package lib=examples/lib/gain.fugue

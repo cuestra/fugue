@@ -493,6 +493,9 @@ fn convert_channel(channel: &fugue_lighting::GdtfChannel) -> GdtfChannel {
             ChannelFunction::Pan => "pan",
             ChannelFunction::Tilt => "tilt",
             ChannelFunction::Dimmer => "dimmer",
+            ChannelFunction::Red => "red",
+            ChannelFunction::Green => "green",
+            ChannelFunction::Blue => "blue",
             ChannelFunction::Other => "other",
         }
         .to_owned(),

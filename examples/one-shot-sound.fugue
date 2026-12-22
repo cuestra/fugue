@@ -1,0 +1,67 @@
+// One-shot sound playback triggered by presence events.
+//
+// Entering plays thunder from the start. Re-entry after leaving triggers the
+// same player again; `play()` is a one-shot trigger, so it restarts from frame
+// zero even if the previous sound has not finished.
+//
+// Run from the repository root:
+//   fugue run examples/one-shot-sound.fugue --package-root lib \
+//     --asset-root examples/assets --virtual
+
+import presence;
+import time;
+
+asset thunder: Audio = "assets/tone.wav";
+
+node foh;
+
+@foh signal sensor: Signal<F64> = 0.0;
+@foh signal sound_gain: Signal<F64> = 1.0;
+@foh signal sound_enabled: Signal<Bool> = false;
+
+@foh let room = presence::Presence {
+    sensor: sensor;
+    threshold: 0.5;
+    hold: 500ms;
+    initially_present: false;
+};
+
+@foh let thunder_sound = audio.player(asset: thunder);
+@foh thunder_sound.gain <- sound_gain;
+@foh thunder_sound.play <- sound_enabled;
+
+on room.enter {
+    thunder_sound.play();
+}
+
+on room.leave {
+    thunder_sound.pause();
+}
+
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(4s);
+
+let script = time::Sequence {
+    start: start;
+    stop: stop;
+    steps: [
+        time::Step {
+            at: 0s;
+            action: => {
+                sensor.emit(1.0);
+            };
+        },
+        time::Step {
+            at: 1s;
+            action: => {
+                sensor.emit(0.0);
+            };
+        },
+        time::Step {
+            at: 2s;
+            action: => {
+                sensor.emit(1.0);
+            };
+        },
+    ];
+};

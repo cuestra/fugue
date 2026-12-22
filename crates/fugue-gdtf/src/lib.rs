@@ -42,6 +42,9 @@ pub enum ChannelFunction {
     Pan,
     Tilt,
     Dimmer,
+    Red,
+    Green,
+    Blue,
     Other,
 }
 
@@ -121,20 +124,35 @@ impl GdtfProfile {
                     )));
                 }
             }
-            for required in [
-                ChannelFunction::Pan,
-                ChannelFunction::Tilt,
-                ChannelFunction::Dimmer,
-            ] {
+            let has_color = mode.channels.iter().any(|channel| {
+                matches!(
+                    channel.function,
+                    ChannelFunction::Red | ChannelFunction::Green | ChannelFunction::Blue
+                )
+            });
+            let required: &[ChannelFunction] = if has_color {
+                &[
+                    ChannelFunction::Red,
+                    ChannelFunction::Green,
+                    ChannelFunction::Blue,
+                ]
+            } else {
+                &[
+                    ChannelFunction::Pan,
+                    ChannelFunction::Tilt,
+                    ChannelFunction::Dimmer,
+                ]
+            };
+            for required in required {
                 if !mode
                     .channels
                     .iter()
-                    .any(|channel| channel.function == required)
+                    .any(|channel| channel.function == *required)
                 {
                     return Err(GdtfError::InvalidProfile(format!(
                         "DMX mode `{}` is missing the required {} channel",
                         mode.name,
-                        function_label(required)
+                        function_label(*required)
                     )));
                 }
             }
@@ -158,6 +176,9 @@ impl GdtfProfile {
                 ChannelFunction::Tilt => &mut semantics.tilt,
                 ChannelFunction::Dimmer if channel.fine => &mut semantics.dimmer_fine,
                 ChannelFunction::Dimmer => &mut semantics.dimmer,
+                ChannelFunction::Red => &mut semantics.red,
+                ChannelFunction::Green => &mut semantics.green,
+                ChannelFunction::Blue => &mut semantics.blue,
                 ChannelFunction::Other => continue,
             };
             if slot.is_some() {
@@ -182,6 +203,9 @@ pub struct ModeSemantics {
     pub tilt_fine: Option<u16>,
     pub dimmer: Option<u16>,
     pub dimmer_fine: Option<u16>,
+    pub red: Option<u16>,
+    pub green: Option<u16>,
+    pub blue: Option<u16>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -506,6 +530,9 @@ fn apply_channel_function(
         "pan" | "panfine" => ChannelFunction::Pan,
         "tilt" | "tiltfine" => ChannelFunction::Tilt,
         "dimmer" | "intensity" => ChannelFunction::Dimmer,
+        "red" | "color.r" | "coloradd_r" | "rgb.red" => ChannelFunction::Red,
+        "green" | "color.g" | "coloradd_g" | "rgb.green" => ChannelFunction::Green,
+        "blue" | "color.b" | "coloradd_b" | "rgb.blue" => ChannelFunction::Blue,
         _ => ChannelFunction::Other,
     };
     channel.fine = attribute.ends_with("fine")
@@ -528,8 +555,11 @@ fn parse_physical(value: &str, function: ChannelFunction) -> Option<f64> {
     let value = value.parse::<f64>().ok()?;
     match function {
         ChannelFunction::Pan | ChannelFunction::Tilt => Some(value.to_radians()),
-        ChannelFunction::Dimmer => Some(value),
-        ChannelFunction::Other => Some(value),
+        ChannelFunction::Dimmer
+        | ChannelFunction::Red
+        | ChannelFunction::Green
+        | ChannelFunction::Blue
+        | ChannelFunction::Other => Some(value),
     }
 }
 
@@ -561,6 +591,9 @@ fn function_label(function: ChannelFunction) -> &'static str {
         ChannelFunction::Pan => "pan",
         ChannelFunction::Tilt => "tilt",
         ChannelFunction::Dimmer => "dimmer",
+        ChannelFunction::Red => "red",
+        ChannelFunction::Green => "green",
+        ChannelFunction::Blue => "blue",
         ChannelFunction::Other => "unsupported",
     }
 }
@@ -645,5 +678,23 @@ mod tests {
         result.extend_from_slice(&(central_offset as u32).to_le_bytes());
         result.extend_from_slice(&0u16.to_le_bytes());
         result
+    }
+}
+
+#[cfg(test)]
+mod rgb_tests {
+    use super::*;
+
+    #[test]
+    fn imports_rgb_color_channels() {
+        let bytes = include_bytes!("../../../examples/assets/fixtures/rgb.gdtf");
+        let profile = load_bytes(bytes).expect("RGB profile parses");
+        assert_eq!(profile.name, "Fugue RGB");
+        let semantics = profile.semantics("RGB").expect("RGB mode");
+        assert_eq!(semantics.footprint, 3);
+        assert_eq!(semantics.red, Some(1));
+        assert_eq!(semantics.green, Some(2));
+        assert_eq!(semantics.blue, Some(3));
+        assert_eq!(semantics.pan, None);
     }
 }

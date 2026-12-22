@@ -3284,7 +3284,11 @@ impl<'r> Lowerer<'r> {
                     return Some(symbol.clone());
                 }
                 if segments.len() == 2 {
-                    let operator = OperatorId::new(&segments[0]);
+                    let operator = self
+                        .symbols
+                        .get(&segments[0])
+                        .map(|symbol| symbol.endpoint.operator.clone())
+                        .unwrap_or_else(|| OperatorId::new(&segments[0]));
                     if let Some(instance) = self.graph.operator(&operator)
                         && let Some(schema_port) = instance.port(&segments[1])
                         && schema_port.direction == Direction::Output
