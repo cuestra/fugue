@@ -83,3 +83,46 @@ fn missing(value: Outcome) -> I64 { match value { Outcome::A => 1 } }
         "{errors:?}"
     );
 }
+
+#[test]
+fn string_builtins_and_ordering_are_deterministic() {
+    let registry = package(
+        r#"
+fn length() -> I64 { string.length("éx") }
+fn parts() -> String { string.join(["a", "b"], "-") }
+fn prefix() -> Bool { string.starts_with("hello", "he") }
+fn suffix() -> Bool { string.ends_with("hello", "lo") }
+fn ordered() -> Bool { "a" < "b" }
+fn num(value: I64) -> String { string.from_i64(value) }
+fn real() -> String { string.from_f64(1.5) }
+"#,
+    );
+    assert_eq!(
+        call(&registry, "length", vec![]).unwrap(),
+        PureValue::I64(3)
+    );
+    assert_eq!(
+        call(&registry, "parts", vec![]).unwrap(),
+        PureValue::String("a-b".into())
+    );
+    assert_eq!(
+        call(&registry, "prefix", vec![]).unwrap(),
+        PureValue::Bool(true)
+    );
+    assert_eq!(
+        call(&registry, "suffix", vec![]).unwrap(),
+        PureValue::Bool(true)
+    );
+    assert_eq!(
+        call(&registry, "ordered", vec![]).unwrap(),
+        PureValue::Bool(true)
+    );
+    assert_eq!(
+        call(&registry, "num", vec![PureValue::I64(-7)]).unwrap(),
+        PureValue::String("-7".into())
+    );
+    assert_eq!(
+        call(&registry, "real", vec![]).unwrap(),
+        PureValue::String("1.5".into())
+    );
+}

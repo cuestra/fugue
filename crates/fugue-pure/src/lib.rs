@@ -1027,7 +1027,8 @@ impl<'a> Checker<'a> {
                         left.ty.clone()
                     }
                     BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
-                        if !matches!(left.ty, PureType::F64 | PureType::I64) || left.ty != right.ty
+                        if !matches!(left.ty, PureType::F64 | PureType::I64 | PureType::String)
+                            || left.ty != right.ty
                         {
                             return Err(self.error(
                                 "E_PURE_TYPE",
@@ -1042,7 +1043,8 @@ impl<'a> Checker<'a> {
                         left.ty.clone()
                     }
                     BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
-                        if !matches!(left.ty, PureType::F64 | PureType::I64) || left.ty != right.ty
+                        if !matches!(left.ty, PureType::F64 | PureType::I64 | PureType::String)
+                            || left.ty != right.ty
                         {
                             return Err(self.error(
                                 "E_PURE_TYPE",
@@ -1518,6 +1520,13 @@ impl<'a> Checker<'a> {
             "string.trim" => Some("string.trim"),
             "number.from_f64" => Some("number.from_f64"),
             "number.to_f64" => Some("number.to_f64"),
+            "string.length" => Some("string.length"),
+            "string.is_empty" => Some("string.is_empty"),
+            "string.starts_with" => Some("string.starts_with"),
+            "string.ends_with" => Some("string.ends_with"),
+            "string.join" => Some("string.join"),
+            "string.from_i64" => Some("string.from_i64"),
+            "string.from_f64" => Some("string.from_f64"),
             "list.index_by" => Some("list.index_by"),
             "list.filter_map_with" => Some("list.filter_map_with"),
             "map.values" => Some("map.values"),
@@ -1815,6 +1824,104 @@ impl<'a> Checker<'a> {
                 kind: PureKind::Call {
                     target: PureCallTarget::Builtin(builtin),
                     args: values,
+                },
+                span,
+            });
+        }
+        if builtin == "string.length" {
+            expect_arity(1)?;
+            let value = self.check_expr(&args[0].value, Some(&PureType::String))?;
+            if value.ty != PureType::String {
+                return Err(self.error("E_PURE_TYPE", "expected String", span));
+            }
+            return Ok(PureExpr {
+                ty: PureType::I64,
+                kind: PureKind::Call {
+                    target: PureCallTarget::Builtin("string.length"),
+                    args: vec![value],
+                },
+                span,
+            });
+        }
+        if builtin == "string.is_empty" {
+            expect_arity(1)?;
+            let value = self.check_expr(&args[0].value, Some(&PureType::String))?;
+            if value.ty != PureType::String {
+                return Err(self.error("E_PURE_TYPE", "expected String", span));
+            }
+            return Ok(PureExpr {
+                ty: PureType::Bool,
+                kind: PureKind::Call {
+                    target: PureCallTarget::Builtin("string.is_empty"),
+                    args: vec![value],
+                },
+                span,
+            });
+        }
+        if builtin == "string.starts_with" || builtin == "string.ends_with" {
+            expect_arity(2)?;
+            let text = self.check_expr(&args[0].value, Some(&PureType::String))?;
+            let part = self.check_expr(&args[1].value, Some(&PureType::String))?;
+            if text.ty != PureType::String || part.ty != PureType::String {
+                return Err(self.error("E_PURE_TYPE", "expected String arguments", span));
+            }
+            return Ok(PureExpr {
+                ty: PureType::Bool,
+                kind: PureKind::Call {
+                    target: PureCallTarget::Builtin(builtin),
+                    args: vec![text, part],
+                },
+                span,
+            });
+        }
+        if builtin == "string.join" {
+            expect_arity(2)?;
+            let items = self.check_expr(
+                &args[0].value,
+                Some(&PureType::List(Box::new(PureType::String))),
+            )?;
+            if items.ty != PureType::List(Box::new(PureType::String)) {
+                return Err(self.error("E_PURE_TYPE", "expected List<String>", span));
+            }
+            let sep = self.check_expr(&args[1].value, Some(&PureType::String))?;
+            if sep.ty != PureType::String {
+                return Err(self.error("E_PURE_TYPE", "expected String separator", span));
+            }
+            return Ok(PureExpr {
+                ty: PureType::String,
+                kind: PureKind::Call {
+                    target: PureCallTarget::Builtin("string.join"),
+                    args: vec![items, sep],
+                },
+                span,
+            });
+        }
+        if builtin == "string.from_i64" {
+            expect_arity(1)?;
+            let value = self.check_expr(&args[0].value, Some(&PureType::I64))?;
+            if value.ty != PureType::I64 {
+                return Err(self.error("E_PURE_TYPE", "expected I64", span));
+            }
+            return Ok(PureExpr {
+                ty: PureType::String,
+                kind: PureKind::Call {
+                    target: PureCallTarget::Builtin("string.from_i64"),
+                    args: vec![value],
+                },
+                span,
+            });
+        }
+        if builtin == "string.from_f64" {
+            expect_arity(1)?;
+            let value = self.check_expr(&args[0].value, Some(&PureType::F64))?;
+            if value.ty != PureType::F64 {
+                return Err(self.error("E_PURE_TYPE", "expected F64", span));
+            }
+            return Ok(PureExpr {
+                ty: PureType::String,
+                kind: PureKind::Call {
+                    target: PureCallTarget::Builtin("string.from_f64"),
+                    args: vec![value],
                 },
                 span,
             });
@@ -3435,6 +3542,18 @@ fn eval_binary(
                 || state.error("E_PURE_ARITHMETIC", "invalid or overflowing I64 /", span),
             )?))
         }
+        (BinaryOp::Lt, PureValue::String(left), PureValue::String(right)) => {
+            Ok(PureValue::Bool(left.as_bytes() < right.as_bytes()))
+        }
+        (BinaryOp::Le, PureValue::String(left), PureValue::String(right)) => {
+            Ok(PureValue::Bool(left.as_bytes() <= right.as_bytes()))
+        }
+        (BinaryOp::Gt, PureValue::String(left), PureValue::String(right)) => {
+            Ok(PureValue::Bool(left.as_bytes() > right.as_bytes()))
+        }
+        (BinaryOp::Ge, PureValue::String(left), PureValue::String(right)) => {
+            Ok(PureValue::Bool(left.as_bytes() >= right.as_bytes()))
+        }
         (BinaryOp::Lt, PureValue::F64(left), PureValue::F64(right)) => {
             Ok(PureValue::Bool(left < right))
         }
@@ -3488,6 +3607,53 @@ impl FunctionEnv {
                 Ok(PureValue::I64(*number as i64))
             }
             ("number.to_f64", [PureValue::I64(number)]) => Ok(PureValue::F64(*number as f64)),
+            ("string.length", [PureValue::String(s)]) => {
+                state.work(s.len(), span)?;
+                Ok(PureValue::I64(s.len() as i64))
+            }
+            ("string.is_empty", [PureValue::String(s)]) => Ok(PureValue::Bool(s.is_empty())),
+            ("string.starts_with", [PureValue::String(s), PureValue::String(prefix)]) => {
+                state.work(s.len(), span)?;
+                Ok(PureValue::Bool(s.starts_with(prefix)))
+            }
+            ("string.ends_with", [PureValue::String(s), PureValue::String(suffix)]) => {
+                state.work(s.len(), span)?;
+                Ok(PureValue::Bool(s.ends_with(suffix)))
+            }
+            ("string.join", [PureValue::List(items), PureValue::String(sep)]) => {
+                let mut parts = Vec::with_capacity(items.len());
+                for item in items {
+                    state.work(1, span)?;
+                    let PureValue::String(text) = item else {
+                        return Err(state.error(
+                            "E_PURE_TYPE",
+                            "string.join expects strings",
+                            span,
+                        ));
+                    };
+                    parts.push(text.as_str());
+                }
+                let joined = parts.join(sep);
+                state.work(joined.len(), span)?;
+                Ok(PureValue::String(joined))
+            }
+            ("string.from_i64", [PureValue::I64(value)]) => {
+                Ok(PureValue::String(value.to_string()))
+            }
+            ("string.from_f64", [PureValue::F64(value)]) => {
+                let text = if value.is_nan() {
+                    "NaN".to_owned()
+                } else if value.is_infinite() {
+                    if value.is_sign_positive() {
+                        "inf".to_owned()
+                    } else {
+                        "-inf".to_owned()
+                    }
+                } else {
+                    format!("{value}")
+                };
+                Ok(PureValue::String(text))
+            }
             ("string.trim", [PureValue::String(s)]) => {
                 state.work(s.len(), span)?;
                 Ok(PureValue::String(s.trim().into()))

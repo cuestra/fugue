@@ -237,10 +237,14 @@ pub fn lex(source: &str) -> Result<Vec<Token>, LexError> {
                             index += 1;
                         }
                         _ => {
-                            return Err(LexError {
-                                span: Span::new(index, index + 1),
-                                message: "non-ASCII string byte".to_owned(),
-                            });
+                            let Some(character) = source[index..].chars().next() else {
+                                return Err(LexError {
+                                    span: Span::new(index, index + 1),
+                                    message: "invalid UTF-8 in string".to_owned(),
+                                });
+                            };
+                            value.push(character);
+                            index += character.len_utf8();
                         }
                     }
                 }
