@@ -1,0 +1,10 @@
+[package]
+name = "native-host"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+fugue-host = { path = "../../crates/fugue-host" }
+fugue-semver-native = { path = "../fugue-semver-native" }

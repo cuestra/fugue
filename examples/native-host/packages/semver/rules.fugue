@@ -1,0 +1,14 @@
+record VersionInfo {
+    major: F64;
+    minor: F64;
+    patch: F64;
+}
+
+fn parse_major(text: String) -> F64 {
+    let parsed = semver_ext::parse(text);
+    if result.is_ok(parsed) {
+        result.value(parsed).major
+    } else {
+        -1.0
+    }
+}

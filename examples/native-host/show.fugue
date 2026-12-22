@@ -1,0 +1,7 @@
+import semver_rules;
+signal out: Signal<F64> = 0.0;
+event go: Event<String> = host::event();
+let observed = demo.clamp(out);
+on go(text) {
+    out.emit(semver_rules::parse_major(text));
+}

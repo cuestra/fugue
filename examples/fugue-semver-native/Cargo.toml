@@ -1,0 +1,11 @@
+[package]
+name = "fugue-semver-native"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+fugue-pure = { path = "../../crates/fugue-pure" }
+fugue-sdk = { path = "../../crates/fugue-sdk" }
+semver = "1"

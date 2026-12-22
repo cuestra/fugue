@@ -1,0 +1,10 @@
+[package]
+name = "semver_rules"
+version = "0.1.0"
+description = "Example Cargo-backed native package"
+
+[exports]
+modules = ["rules"]
+
+[native]
+semver_ext = { crate = "fugue-semver-native", version = "^0.1" }
