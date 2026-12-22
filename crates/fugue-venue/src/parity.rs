@@ -112,3 +112,27 @@ fn venue_timings() {
         println!("{n} reference resolve + compare {:?}", start.elapsed() / 20);
     }
 }
+#[test]
+fn inventory_parity() {
+    let mut policy = VenuePolicy::load().unwrap();
+    let (mut p, mut v, _, _) = fixture(2);
+    assert_eq!(
+        policy.validate_inventory(&v, &p).unwrap(),
+        oracle::validate_common(&v, &p)
+    );
+    v.nodes.push(v.nodes[0].clone());
+    v.devices[1].id = "spot0".into();
+    v.devices[0].endpoint = " ".into();
+    v.devices[0].limits.min_pan = 2.;
+    v.routes.push(Route {
+        from: "desk".into(),
+        to: "?".into(),
+        protocol: " ".into(),
+    });
+    p.roles[0].kind = "".into();
+    p.roles[1].id = "spot0".into();
+    assert_eq!(
+        policy.validate_inventory(&v, &p).unwrap(),
+        oracle::validate_common(&v, &p)
+    );
+}

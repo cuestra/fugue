@@ -2787,6 +2787,7 @@ dependencies = [
 name = "fugue-venue"
 version = "0.1.0"
 dependencies = [
+ "fugue-compiler",
  "fugue-ir",
  "fugue-lighting",
 ]

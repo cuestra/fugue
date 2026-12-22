@@ -10,7 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use fugue_ir::{AssetRef, Graph, Structure, StructureValue};
 use fugue_lighting::BOUND_FIXTURE_KIND;
 mod oracle;
+mod policy;
 pub use oracle::{compare_observed, resolve};
+pub use policy::VenuePolicy;
 #[cfg(test)]
 mod parity;
 

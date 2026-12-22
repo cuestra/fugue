@@ -7,5 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+fugue-compiler = { workspace = true }
 fugue-ir = { workspace = true }
 fugue-lighting = { workspace = true }
