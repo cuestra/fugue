@@ -83,6 +83,19 @@ fn diagnostics(value: &V) -> Result<Vec<VenueDiagnostic>, VenueDiagnostic> {
         .collect()
 }
 
+pub(super) const SOURCE: &str = concat!(
+    include_str!("../../../lib/fugue/venue/inventory.fugue"),
+    "\n",
+    include_str!("../../../lib/fugue/venue/binding.fugue"),
+    "\n",
+    include_str!("../../../lib/fugue/venue/validation.fugue"),
+    "\n",
+    include_str!("../../../lib/fugue/venue/resolution.fugue"),
+    "\n",
+    include_str!("../../../lib/fugue/venue/observations.fugue")
+);
+
+/// A checked snapshot. Recreate after replacing any package in the registry.
 pub struct VenuePolicy {
     env: FunctionEnv,
     limits: EvalLimits,
@@ -104,22 +117,16 @@ impl VenuePolicy {
     pub fn load() -> Result<Self, VenueDiagnostic> {
         let mut registry = PackageRegistry::stdlib();
         registry
-            .register_source_package(
-                "venue",
-                concat!(
-                    include_str!("../../../lib/fugue/venue/inventory.fugue"),
-                    "\n",
-                    include_str!("../../../lib/fugue/venue/binding.fugue"),
-                    "\n",
-                    include_str!("../../../lib/fugue/venue/validation.fugue"),
-                    "\n",
-                    include_str!("../../../lib/fugue/venue/resolution.fugue"),
-                    "\n",
-                    include_str!("../../../lib/fugue/venue/observations.fugue")
-                ),
-            )
+            .register_source_package("venue", SOURCE)
             .map_err(|e| failure(format!("{e:?}")))?;
-        let mut env = FunctionEnv::new(&registry);
+        Self::checked(&registry)
+    }
+
+    fn checked(registry: &PackageRegistry) -> Result<Self, VenueDiagnostic> {
+        if !registry.has_package("venue") {
+            return Err(failure("missing venue package"));
+        }
+        let mut env = FunctionEnv::new(registry);
         if let Some(e) = env.check_package("venue").first() {
             return Err(failure(e.to_string()));
         }
@@ -128,6 +135,68 @@ impl VenuePolicy {
             limits: EvalLimits::default(),
         })
     }
+    pub fn with_limits(mut self, limits: EvalLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Require the same boundary types as the bundled policy. Helper functions
+    /// and their bodies are intentionally free to vary across productions.
+    pub fn from_registry(registry: &PackageRegistry) -> Result<Self, VenueDiagnostic> {
+        let mut policy = Self::checked(registry)?;
+        let mut reference = Self::load()?;
+        let invalid = |e: fugue_compiler::pure::PureError| failure(e.to_string());
+        for name in [
+            "Venue",
+            "Node",
+            "Device",
+            "Route",
+            "Limits",
+            "Production",
+            "Role",
+            "Deployment",
+            "Binding",
+            "Observed",
+            "ObservedDevice",
+            "Diagnostic",
+            "Candidate",
+            "AssignmentPlan",
+            "ResolvedBinding",
+            "Resolution",
+        ] {
+            let key = format!("venue::{name}");
+            if policy.env.record_fields(&key).map_err(invalid)?
+                != reference.env.record_fields(&key).map_err(invalid)?
+            {
+                return Err(failure(format!("incompatible venue record `{name}`")));
+            }
+        }
+        for name in [
+            "validate_inventory",
+            "validate_venue",
+            "validate_roles",
+            "plan_bindings",
+            "check_assignments",
+            "finish_resolution",
+            "resolve",
+            "compare_observed",
+        ] {
+            let key = format!("venue::{name}");
+            let actual = policy.env.check_export("venue", &key).map_err(invalid)?;
+            let expected = reference.env.check_export("venue", &key).map_err(invalid)?;
+            if actual.return_type != expected.return_type
+                || !actual
+                    .params
+                    .iter()
+                    .map(|(_, t)| t)
+                    .eq(expected.params.iter().map(|(_, t)| t))
+            {
+                return Err(failure(format!("incompatible venue export `{name}`")));
+            }
+        }
+        Ok(policy)
+    }
+
     fn call(&mut self, name: &str, args: Vec<V>) -> Result<V, VenueDiagnostic> {
         self.env
             .call("venue", name, args, &self.limits)

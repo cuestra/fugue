@@ -405,6 +405,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 None
             };
             if let Some(venue) = venue {
+                let mut policy = fugue_venue::VenuePolicy::from_registry(&packages);
                 if let Some(path) = observed_path.as_deref() {
                     let output = compile_reference(path, &registry, &package_options)?;
                     if output.has_errors() {
@@ -416,17 +417,27 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     };
                     match fugue_venue::extract_observed(observed_graph) {
                         Ok(observed) => {
-                            diagnostics.extend(fugue_venue::compare_observed(&venue, &observed));
+                            if let Ok(policy) = &mut policy {
+                                diagnostics.extend(
+                                    policy
+                                        .compare_observed(&venue, &observed)
+                                        .unwrap_or_else(|e| vec![e]),
+                                );
+                            }
                         }
                         Err(error) => diagnostics.push(error),
                     }
                 }
-                diagnostics.extend(fugue_venue::preflight(
-                    graph,
-                    &venue,
-                    deployment.as_ref(),
-                    &lighting_asset_root,
-                ));
+                if let Err(errors) = policy.map_err(|e| vec![e]).and_then(|mut policy| {
+                    policy.preflight_and_resolve(
+                        graph,
+                        &venue,
+                        deployment.as_ref(),
+                        &lighting_asset_root,
+                    )
+                }) {
+                    diagnostics.extend(errors);
+                }
             }
             if json {
                 let items = diagnostics
@@ -583,6 +594,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 return Ok(ExitCode::from(1));
             };
             let deployment = match resolve_deployment(
+                &packages,
                 graph,
                 &registry,
                 &package_options,
@@ -630,6 +642,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 return Ok(ExitCode::from(1));
             };
             let deployment = match resolve_deployment(
+                &packages,
                 graph,
                 &registry,
                 &package_options,
@@ -713,6 +726,7 @@ fn reference_errors(output: &CompileOutput) -> String {
 }
 
 fn resolve_deployment(
+    packages: &fugue_compiler::PackageRegistry,
     production: &Graph,
     registry: &Registry,
     package_options: &PackageOptions,
@@ -748,7 +762,9 @@ fn resolve_deployment(
     } else {
         None
     };
-    fugue_venue::preflight_and_resolve(production, &venue, deployment.as_ref(), asset_root)
+    fugue_venue::VenuePolicy::from_registry(packages)
+        .map_err(|e| e.to_string())?
+        .preflight_and_resolve(production, &venue, deployment.as_ref(), asset_root)
         .map(Some)
         .map_err(|diagnostics| {
             diagnostics

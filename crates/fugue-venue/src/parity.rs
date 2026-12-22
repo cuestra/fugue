@@ -196,3 +196,44 @@ fn observed_parity() {
     );
     assert_eq!(v, before);
 }
+
+#[test]
+fn registry_changes_and_failures() {
+    use fugue_compiler::{PackageRegistry, pure::EvalLimits};
+    let mut r = PackageRegistry::stdlib();
+    assert!(VenuePolicy::from_registry(&r).is_err());
+    let (p, v, d, _) = fixture(2);
+    let g = Graph::new("show");
+    let changed =
+        policy::SOURCE.replace("string.trim(role.kind) == \"\"", "role.kind == \"fixture\"");
+    r.register_source_package("venue", &changed).unwrap();
+    let mut policy = VenuePolicy::from_registry(&r).unwrap();
+    assert_eq!(
+        policy.resolve(&p, &g, &v, Some(&d)).unwrap_err()[0].code,
+        "E_VENUE_ROLE"
+    );
+    for source in [
+        policy::SOURCE.replace("fn compare_observed(", "fn renamed("),
+        policy::SOURCE.replace("record Node {", "record Node { extra: String;"),
+    ] {
+        r.register_source_package("venue", &source).unwrap();
+        assert!(VenuePolicy::from_registry(&r).is_err());
+    }
+    let mut limited = VenuePolicy::load().unwrap().with_limits(EvalLimits {
+        max_steps: 1,
+        ..Default::default()
+    });
+    let errors = limited.resolve(&p, &g, &v, Some(&d)).unwrap_err();
+    assert_eq!(errors[0].code, "E_VENUE_POLICY");
+    assert!(errors[0].message.contains("E_PURE_BUDGET"));
+    let malformed = policy::SOURCE.replace(
+        "bindings: bindings; release: release;",
+        "bindings: []; release: release;",
+    );
+    r.register_source_package("venue", &malformed).unwrap();
+    let mut policy = VenuePolicy::from_registry(&r).unwrap();
+    assert_eq!(
+        policy.resolve(&p, &g, &v, Some(&d)).unwrap_err()[0].code,
+        "E_VENUE_POLICY"
+    );
+}

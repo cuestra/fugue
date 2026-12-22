@@ -1977,6 +1977,20 @@ impl<'a> Checker<'a> {
 }
 
 impl FunctionEnv {
+    /// Resolve a fully qualified record schema for host interface validation.
+    pub fn record_fields(&self, name: &str) -> Result<BTreeMap<String, PureType>, PureError> {
+        let record = self
+            .world
+            .records
+            .get(name)
+            .ok_or_else(|| error("E_PURE_UNKNOWN", format!("unknown record `{name}`"), None))?;
+        record
+            .fields
+            .iter()
+            .map(|(field, ty)| Ok((field.clone(), self.resolve_type(&record.package, ty)?)))
+            .collect()
+    }
+
     pub fn check_export(
         &mut self,
         package: &str,
