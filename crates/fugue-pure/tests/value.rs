@@ -52,3 +52,48 @@ fn derived_records_round_trip_and_report_paths() {
         ))
     );
 }
+
+#[derive(Debug, PartialEq, FugueValue)]
+enum MatchResult {
+    Matched { new_id: String },
+    Orphaned,
+}
+
+#[test]
+fn derived_enums_round_trip_and_reject_bad_variants() {
+    let value = MatchResult::Matched {
+        new_id: "x".to_owned(),
+    };
+    let pure = value.to_pure();
+    assert_eq!(MatchResult::from_pure(&pure).unwrap(), value);
+    assert_eq!(
+        MatchResult::pure_type(),
+        PureType::Enum("MatchResult".to_owned())
+    );
+    assert_eq!(
+        MatchResult::from_pure(&MatchResult::Orphaned.to_pure()).unwrap(),
+        MatchResult::Orphaned
+    );
+    let wrong = PureValue::Enum {
+        enum_name: "MatchResult".to_owned(),
+        variant: "Unknown".to_owned(),
+        fields: BTreeMap::new(),
+    };
+    assert!(
+        MatchResult::from_pure(&wrong)
+            .unwrap_err()
+            .message
+            .contains("unknown variant")
+    );
+    let missing = PureValue::Enum {
+        enum_name: "MatchResult".to_owned(),
+        variant: "Matched".to_owned(),
+        fields: BTreeMap::new(),
+    };
+    assert!(
+        MatchResult::from_pure(&missing)
+            .unwrap_err()
+            .path
+            .contains("new_id")
+    );
+}
