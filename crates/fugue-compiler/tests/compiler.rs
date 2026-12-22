@@ -1113,3 +1113,93 @@ fn bad(flag: Bool) -> F64 {
         imported.diagnostics
     );
 }
+
+#[test]
+fn pure_elaboration_matches_host_without_runtime_operators() {
+    use fugue_compiler::pure::{PureValue, call_function};
+    let mut packages = PackageRegistry::stdlib();
+    packages
+        .register_source_package("calc", "fn twice(x: F64) -> F64 { x * 2.0 }")
+        .unwrap();
+    let PureValue::F64(expected) = call_function(
+        &packages,
+        "calc",
+        "twice",
+        vec![PureValue::F64(10.0)],
+        &Default::default(),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    let output = compile_with_packages(
+        "fold",
+        r#"
+import calc;
+use calc::twice as double;
+fn plus_one(x: F64) -> F64 { x + 1.0 }
+let seed = plus_one(9.0);
+signal result: Signal<F64> = double(seed);
+"#,
+        &registry(),
+        &packages,
+    );
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert_eq!(graph.operators.len(), 1);
+    assert_eq!(
+        graph.operators[0].params.get("initial"),
+        Some(&fugue_ir::ParamValue::F64(expected))
+    );
+}
+
+#[test]
+fn pure_elaboration_rejects_dynamic_inputs_and_reports_errors() {
+    for (arg, code) in [
+        ("source", "E_PURE_TYPE"),
+        ("true", "E_PURE_TYPE"),
+        ("1.0", "E_PURE_OPTION"),
+    ] {
+        let output = compile(
+            "bad",
+            &format!(
+                "fn fail(v: F64) -> F64 {{ let n: Option<F64> = None; option.value(n) }} signal source: Signal<F64> = 1.0; signal result: Signal<F64> = fail({arg});"
+            ),
+            &registry(),
+        );
+        assert!(
+            output
+                .diagnostics
+                .iter()
+                .any(|d| d.code == code && d.span.is_some()),
+            "{:?}",
+            output.diagnostics
+        );
+    }
+}
+
+#[test]
+fn qualified_pure_calls_in_module_parameters() {
+    let mut packages = PackageRegistry::stdlib();
+    packages
+        .register_source_package("calc", "fn twice(x: F64) -> F64 { x * 2.0 }")
+        .unwrap();
+    let output = compile_with_packages(
+        "module",
+        r#"
+import calc;
+module Level(initial: F64) {
+    signal value: Signal<F64> = calc::twice(initial);
+    output result: Signal<F64>;
+    result <- value;
+}
+let a = Level { initial: calc::twice(2.0); };
+"#,
+        &registry(),
+        &packages,
+    );
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    assert_eq!(
+        output.graph.unwrap().operators[0].params.get("initial"),
+        Some(&fugue_ir::ParamValue::F64(8.0))
+    );
+}

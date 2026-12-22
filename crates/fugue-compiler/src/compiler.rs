@@ -298,30 +298,15 @@ fn compile_program(
     let assets = lowerer.assets;
     let modules = lowerer.modules;
     let schedules = lowerer.schedules;
-
-    // Pure functions are package declarations, not graph items, but compile
-    // and check still validates them with source spans.
-    if program
-        .items
-        .iter()
-        .any(|item| matches!(item, Item::Function(_)))
-    {
-        let mut local_packages = packages.clone();
-        if local_packages
-            .register_source_package("__program", &source_map.text)
-            .is_ok()
-        {
-            for error in crate::pure::check_package(&local_packages, "__program") {
-                diagnostics.push(CompileDiagnostic::error(
-                    error.code,
-                    match &error.function {
-                        Some(function) => format!("{} in `{function}`", error.message),
-                        None => error.message,
-                    },
-                    error.span,
-                ));
-            }
-        }
+    for error in lowerer.pure.check_package("__program") {
+        diagnostics.push(CompileDiagnostic::error(
+            error.code,
+            match error.function {
+                Some(function) => format!("{} in `{function}`", error.message),
+                None => error.message,
+            },
+            error.span,
+        ));
     }
     let mut checked_packages = BTreeSet::new();
     for item in &program.items {
@@ -458,6 +443,8 @@ impl ActionSite {
 struct Lowerer<'r> {
     registry: &'r Registry,
     packages: &'r PackageRegistry,
+    pure: crate::pure::FunctionEnv,
+    pure_names: BTreeSet<String>,
     graph: Graph,
     symbols: BTreeMap<String, Symbol>,
     nodes: BTreeSet<String>,
@@ -487,6 +474,8 @@ impl<'r> Lowerer<'r> {
         Self {
             registry,
             packages,
+            pure: crate::pure::FunctionEnv::new(packages),
+            pure_names: BTreeSet::new(),
             graph: Graph::new(name),
             symbols: BTreeMap::new(),
             nodes: BTreeSet::new(),
@@ -513,6 +502,21 @@ impl<'r> Lowerer<'r> {
     }
 
     fn lower_program(&mut self, program: &Program) {
+        if program.items.iter().any(|i| matches!(i, Item::Function(_))) {
+            let mut local = self.packages.clone();
+            for item in &program.items {
+                match item {
+                    Item::Function(f) => {
+                        self.pure_names.insert(f.name.clone());
+                        local.source_functions.push(("__program".into(), f.clone()));
+                    }
+                    Item::Record(r) => local.source_records.push(("__program".into(), r.clone())),
+                    _ => {}
+                }
+            }
+            self.pure = crate::pure::FunctionEnv::new(&local);
+        }
+
         for item in &program.items {
             if let Item::Node(node) = item {
                 self.add_node(&node.name, node.span);
@@ -539,6 +543,11 @@ impl<'r> Lowerer<'r> {
                             import.span,
                         );
                         continue;
+                    }
+                    for (owner, f) in self.packages.function_decls() {
+                        if package == owner {
+                            self.pure_names.insert(format!("{owner}::{}", f.name));
+                        }
                     }
                     for package_module in self
                         .packages
@@ -1971,8 +1980,79 @@ impl<'r> Lowerer<'r> {
         }
     }
 
+    fn pure_target(&self, expr: &Expr) -> Option<String> {
+        let Expr::Call { callee, .. } = expr else {
+            return None;
+        };
+        let Expr::Path {
+            segments,
+            qualified,
+            ..
+        } = callee.as_ref()
+        else {
+            return None;
+        };
+        if !qualified && segments.len() > 1 {
+            return None;
+        }
+        let path = self.apply_use_path(&segments.join("::"));
+        self.pure_names.contains(&path).then_some(path)
+    }
+
     fn constant_value(&mut self, expr: &Expr) -> Option<(Value, Span)> {
         match expr {
+            Expr::Call { args, span, .. } => {
+                use crate::pure::PureValue;
+                let path = self.pure_target(expr)?;
+                let (package, name) = path.rsplit_once("::").unwrap_or(("__program", &path));
+                let mut values = Vec::with_capacity(args.len());
+                for arg in args {
+                    if arg.name.is_some() {
+                        self.error(
+                            "E_PURE_CALL",
+                            "pure calls use positional arguments",
+                            arg.span,
+                        );
+                        return None;
+                    }
+                    let Some((value, _)) = self.constant_value(&arg.value) else {
+                        self.error(
+                            "E_PURE_TYPE",
+                            "expected a scalar elaboration constant",
+                            arg.span,
+                        );
+                        return None;
+                    };
+                    values.push(match value {
+                        Value::Unit => PureValue::Unit,
+                        Value::Bool(v) => PureValue::Bool(v),
+                        Value::I64(v) => PureValue::I64(v),
+                        Value::F64(v) => PureValue::F64(v),
+                        Value::Duration(v) => PureValue::Duration(v),
+                        Value::String(v) => PureValue::String(v),
+                    });
+                }
+                let result = self
+                    .pure
+                    .call(package, name, values, &Default::default())
+                    .map_err(|e| {
+                        self.error(e.code, format!("evaluating `{path}`: {}", e.message), *span);
+                    })
+                    .ok()?;
+                let value = match result {
+                    PureValue::Unit => Value::Unit,
+                    PureValue::Bool(v) => Value::Bool(v),
+                    PureValue::I64(v) => Value::I64(v),
+                    PureValue::F64(v) => Value::F64(v),
+                    PureValue::Duration(v) => Value::Duration(v),
+                    PureValue::String(v) => Value::String(v),
+                    _ => {
+                        self.error("E_PURE_TYPE", "expected a scalar elaboration result", *span);
+                        return None;
+                    }
+                };
+                Some((value, *span))
+            }
             Expr::Literal { value, span } => {
                 self.literal_value(value, *span).map(|value| (value, *span))
             }
@@ -2069,6 +2149,13 @@ impl<'r> Lowerer<'r> {
                 if let Some(ty) = explicit.or(inferred) {
                     if let Some(value) = self.elab_value(&ty, &binding.expr, binding.span) {
                         self.elab_values.insert(binding.name.clone(), value);
+                    }
+                    return;
+                }
+                if self.pure_target(&binding.expr).is_some() {
+                    if let Some((value, _)) = self.constant_value(&binding.expr) {
+                        self.elab_values
+                            .insert(binding.name.clone(), ElabValue::Scalar(value));
                     }
                     return;
                 }
@@ -3377,6 +3464,7 @@ impl<'r> Lowerer<'r> {
                 .module_decls
                 .keys()
                 .chain(self.records.keys())
+                .chain(self.pure_names.iter())
                 .filter(|name| name.starts_with(&format!("{prefix}::")))
                 .cloned()
                 .collect::<Vec<_>>();
@@ -3385,7 +3473,7 @@ impl<'r> Lowerer<'r> {
             if candidates.is_empty() {
                 self.error(
                     "E_UNKNOWN_USE",
-                    format!("no package module or record matches `{prefix}::*`"),
+                    format!("no package module, record or function matches `{prefix}::*`"),
                     use_decl.span,
                 );
                 return;
@@ -3414,10 +3502,13 @@ impl<'r> Lowerer<'r> {
     }
 
     fn insert_use_alias(&mut self, alias: String, target: String, span: Span) {
-        if !self.module_decls.contains_key(&target) && !self.records.contains_key(&target) {
+        if !self.module_decls.contains_key(&target)
+            && !self.records.contains_key(&target)
+            && !self.pure_names.contains(&target)
+        {
             self.error(
                 "E_UNKNOWN_USE",
-                format!("use target `{target}` is not an imported module or record"),
+                format!("use target `{target}` is not an imported module, record or function"),
                 span,
             );
             return;

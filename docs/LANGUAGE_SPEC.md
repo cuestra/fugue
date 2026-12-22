@@ -328,6 +328,11 @@ modules and functions as a unit and advances `PackageRegistry::revision()`;
 `FunctionEnv::sync` rebuilds its checked snapshot when any registered source differs, even across registries with equal revisions,
 so changed function bodies invalidate derived caches without rebuilding Rust.
 
+Scalar elaboration expressions may call program functions or imported functions
+by qualified name or `use` alias. Arguments must be positional scalar constants.
+Calls in signal initializers, module parameters and scalar bindings fold before
+graph construction. Reactive arguments and non-scalar results are rejected.
+
 Pure functions are evaluated by one bounded host evaluator used by elaboration
 and host invocation. Default limits are 100,000 evaluation steps, call depth 64
 (the top-level call is depth 1), 10,000 elements per collection or map, and
