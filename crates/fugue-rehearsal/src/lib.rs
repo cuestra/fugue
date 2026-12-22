@@ -7,15 +7,16 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use fugue_compiler::PackageRegistry;
-use fugue_compiler::pure::{EvalLimits, FunctionEnv, PureError, PureType, PureValue};
+use fugue_compiler::pure::{EvalLimits, ExportHandle, FunctionEnv, PureError};
+use fugue_pure::FugueValue;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, FugueValue)]
 pub struct SignalValue {
     pub port: String,
     pub value: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, FugueValue)]
 pub struct EntryPreset {
     pub id: String,
     pub production: String,
@@ -53,6 +54,7 @@ pub struct VirtualState {
 ///
 /// New hosts must use [`FuguePolicy`], which evaluates the package exports
 /// and surfaces package, schema, budget and evaluation failures.
+#[cfg(any(test, feature = "oracle"))]
 pub mod oracle {
     use super::{EntryPreset, LiveReconciliation, RehearsalDiagnostic, VirtualState, diagnostic};
 
@@ -393,16 +395,64 @@ impl FreshVirtualAdapter {
     }
 }
 
+mod typed {
+    use super::{FugueValue, SignalValue};
+
+    #[derive(Clone, Debug, FugueValue)]
+    pub struct Diagnostic {
+        pub code: String,
+        pub message: String,
+    }
+
+    #[derive(Clone, Debug, FugueValue)]
+    pub struct VirtualState {
+        pub preset: String,
+        pub cue: String,
+        pub timeline_ns: f64,
+        pub signals: Vec<SignalValue>,
+    }
+
+    #[derive(Clone, Debug, FugueValue)]
+    pub struct Difference {
+        pub port: String,
+        pub observed_present: bool,
+        pub observed: f64,
+        pub expected: f64,
+    }
+
+    #[derive(Clone, Debug, FugueValue)]
+    pub struct LiveReport {
+        pub preset: String,
+        pub compatible: bool,
+        pub differences: Vec<Difference>,
+    }
+}
+
 /// Host adapter that evaluates the `rehearsal` package's pure exports.
 ///
 /// The policy owns a checked snapshot of the registered package source. It
 /// evaluates off any real-time executor thread and returns fallible results;
 /// it never falls back to the Rust reference implementation.
+type PresetCall = (EntryPreset, String, String, String, String);
+type CompatibilityHandle = ExportHandle<PresetCall, Vec<typed::Diagnostic>>;
+type RestoreHandle = ExportHandle<PresetCall, Result<typed::VirtualState, Vec<typed::Diagnostic>>>;
+type ReconcileCall = (
+    EntryPreset,
+    String,
+    String,
+    String,
+    String,
+    BTreeMap<String, f64>,
+);
+type ReconcileHandle = ExportHandle<ReconcileCall, typed::LiveReport>;
+
 #[derive(Debug)]
 pub struct FuguePolicy {
-    package: String,
     env: Mutex<FunctionEnv>,
     limits: EvalLimits,
+    compatibility: CompatibilityHandle,
+    restore_virtual: RestoreHandle,
+    reconcile_live: ReconcileHandle,
 }
 
 impl FuguePolicy {
@@ -419,8 +469,8 @@ impl FuguePolicy {
     }
 
     /// Construct a host policy from an already loaded package registry. The
-    /// package must exist, type-check and export the expected rehearsal
-    /// signatures before any invocation is allowed.
+    /// package must exist, type-check and export the expected typed signatures
+    /// before any invocation is allowed.
     pub fn from_registry(registry: &PackageRegistry, package: &str) -> Result<Self, String> {
         if !registry.has_package(package) {
             return Err(format!("package `{package}` is not registered"));
@@ -434,70 +484,25 @@ impl FuguePolicy {
                 .collect::<Vec<_>>()
                 .join("; "));
         }
-        let preset = PureType::Record(format!("{package}::EntryPreset"));
-        let diagnostic = PureType::Record(format!("{package}::Diagnostic"));
-        let list_diagnostic = PureType::List(Box::new(diagnostic.clone()));
-        let pairs = || {
-            vec![
-                ("preset".to_owned(), preset.clone()),
-                ("production".to_owned(), PureType::String),
-                ("production_version".to_owned(), PureType::String),
-                ("venue".to_owned(), PureType::String),
-                ("venue_version".to_owned(), PureType::String),
-            ]
-        };
-        let expected = [
-            ("compatibility_errors", pairs(), list_diagnostic.clone()),
-            (
+        let invalid = |error: PureError| error.to_string();
+        let compatibility: CompatibilityHandle = env
+            .resolve_export::<PresetCall, Vec<typed::Diagnostic>>(package, "compatibility_errors")
+            .map_err(invalid)?;
+        let restore_virtual: RestoreHandle = env
+            .resolve_export::<PresetCall, Result<typed::VirtualState, Vec<typed::Diagnostic>>>(
+                package,
                 "restore_virtual",
-                pairs(),
-                PureType::Result(
-                    Box::new(PureType::Record(format!("{package}::VirtualState"))),
-                    Box::new(list_diagnostic),
-                ),
-            ),
-            (
-                "reconcile_live",
-                {
-                    let mut params = pairs();
-                    params.push(("current".to_owned(), PureType::Map(Box::new(PureType::F64))));
-                    params
-                },
-                PureType::Record(format!("{package}::LiveReport")),
-            ),
-        ];
-        for (name, params, return_type) in expected {
-            let checked = env
-                .check_export(package, name)
-                .map_err(|error| error.to_string())?;
-            let actual_params = checked
-                .params
-                .iter()
-                .map(|(_, ty)| ty.clone())
-                .collect::<Vec<_>>();
-            let expected_params = params.iter().map(|(_, ty)| ty.clone()).collect::<Vec<_>>();
-            if actual_params != expected_params || checked.return_type != return_type {
-                return Err(format!(
-                    "package `{package}` export `{name}` has an incompatible signature: expected ({}) -> {}, found ({}) -> {}",
-                    params
-                        .iter()
-                        .map(|(_, ty)| ty.name())
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    return_type.name(),
-                    actual_params
-                        .iter()
-                        .map(PureType::name)
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    checked.return_type.name(),
-                ));
-            }
-        }
+            )
+            .map_err(invalid)?;
+        let reconcile_live: ReconcileHandle = env
+            .resolve_export::<ReconcileCall, typed::LiveReport>(package, "reconcile_live")
+            .map_err(invalid)?;
         Ok(Self {
-            package: package.to_owned(),
             env: Mutex::new(env),
             limits: EvalLimits::default(),
+            compatibility,
+            restore_virtual,
+            reconcile_live,
         })
     }
 
@@ -507,19 +512,13 @@ impl FuguePolicy {
         self
     }
 
-    fn call(
-        &self,
-        name: &str,
-        args: Vec<PureValue>,
-    ) -> Result<PureValue, Vec<RehearsalDiagnostic>> {
-        let mut env = self.env.lock().map_err(|_| {
+    fn lock_env(&self) -> Result<std::sync::MutexGuard<'_, FunctionEnv>, Vec<RehearsalDiagnostic>> {
+        self.env.lock().map_err(|_| {
             vec![diagnostic(
                 "E_REHEARSAL_EVAL",
                 "rehearsal policy evaluator lock was poisoned",
             )]
-        })?;
-        env.call(&self.package, name, args, &self.limits)
-            .map_err(eval_diagnostic)
+        })
     }
 
     pub fn compatibility(
@@ -530,17 +529,23 @@ impl FuguePolicy {
         venue: &str,
         venue_version: &str,
     ) -> Result<(), Vec<RehearsalDiagnostic>> {
-        let value = self.call(
-            "compatibility_errors",
-            vec![
-                preset_value(preset),
-                PureValue::String(production.to_owned()),
-                PureValue::String(production_version.to_owned()),
-                PureValue::String(venue.to_owned()),
-                PureValue::String(venue_version.to_owned()),
-            ],
-        )?;
-        let diagnostics = diagnostics_from_value(&value).map_err(|error| vec![error])?;
+        let handle = self.compatibility.clone();
+        let mut env = self.lock_env()?;
+        let diagnostics = env
+            .call_export(
+                &handle,
+                (
+                    preset.clone(),
+                    production.to_owned(),
+                    production_version.to_owned(),
+                    venue.to_owned(),
+                    venue_version.to_owned(),
+                ),
+                &self.limits,
+            )
+            .map_err(eval_diagnostic)?;
+        drop(env);
+        let diagnostics = diagnostics_from_typed(diagnostics).map_err(|error| vec![error])?;
         if diagnostics.is_empty() {
             Ok(())
         } else {
@@ -556,27 +561,38 @@ impl FuguePolicy {
         venue: &str,
         venue_version: &str,
     ) -> Result<VirtualState, Vec<RehearsalDiagnostic>> {
-        let value = self.call(
-            "restore_virtual",
-            vec![
-                preset_value(preset),
-                PureValue::String(production.to_owned()),
-                PureValue::String(production_version.to_owned()),
-                PureValue::String(venue.to_owned()),
-                PureValue::String(venue_version.to_owned()),
-            ],
-        )?;
+        let handle = self.restore_virtual.clone();
+        let mut env = self.lock_env()?;
+        let value = env
+            .call_export(
+                &handle,
+                (
+                    preset.clone(),
+                    production.to_owned(),
+                    production_version.to_owned(),
+                    venue.to_owned(),
+                    venue_version.to_owned(),
+                ),
+                &self.limits,
+            )
+            .map_err(eval_diagnostic)?;
+        drop(env);
         match value {
-            PureValue::ResultOk(value) => {
-                virtual_state_from_value(&value).map_err(|error| vec![error])
+            Ok(state) => {
+                let mut signals = BTreeMap::new();
+                for signal in state.signals {
+                    signals.insert(signal.port, signal.value);
+                }
+                Ok(VirtualState {
+                    preset: state.preset,
+                    cue: state.cue,
+                    timeline_ns: state.timeline_ns,
+                    signals,
+                })
             }
-            PureValue::ResultErr(value) => {
-                Err(diagnostics_from_value(&value).map_err(|error| vec![error])?)
+            Err(diagnostics) => {
+                Err(diagnostics_from_typed(diagnostics).map_err(|error| vec![error])?)
             }
-            _ => Err(vec![diagnostic(
-                "E_REHEARSAL_EVAL",
-                "restore_virtual did not return a Result",
-            )]),
         }
     }
 
@@ -606,23 +622,38 @@ impl FuguePolicy {
         venue_version: &str,
         current: &BTreeMap<String, f64>,
     ) -> Result<LiveReconciliation, Vec<RehearsalDiagnostic>> {
-        let value = self.call(
-            "reconcile_live",
-            vec![
-                preset_value(preset),
-                PureValue::String(production.to_owned()),
-                PureValue::String(production_version.to_owned()),
-                PureValue::String(venue.to_owned()),
-                PureValue::String(venue_version.to_owned()),
-                PureValue::Map(
-                    current
-                        .iter()
-                        .map(|(key, value)| (key.clone(), PureValue::F64(*value)))
-                        .collect(),
+        let handle = self.reconcile_live.clone();
+        let mut env = self.lock_env()?;
+        let report = env
+            .call_export(
+                &handle,
+                (
+                    preset.clone(),
+                    production.to_owned(),
+                    production_version.to_owned(),
+                    venue.to_owned(),
+                    venue_version.to_owned(),
+                    current.clone(),
                 ),
-            ],
-        )?;
-        live_report_from_value(&value).map_err(|error| vec![error])
+                &self.limits,
+            )
+            .map_err(eval_diagnostic)?;
+        drop(env);
+        let mut differences = BTreeMap::new();
+        for difference in report.differences {
+            differences.insert(
+                difference.port,
+                (
+                    difference.observed_present.then_some(difference.observed),
+                    difference.expected,
+                ),
+            );
+        }
+        Ok(LiveReconciliation {
+            preset: report.preset,
+            compatible: report.compatible,
+            differences,
+        })
     }
 
     /// The evaluator budgets in force for this policy.
@@ -638,74 +669,7 @@ fn eval_diagnostic(error: PureError) -> Vec<RehearsalDiagnostic> {
     }]
 }
 
-fn preset_value(preset: &EntryPreset) -> PureValue {
-    PureValue::Record(BTreeMap::from([
-        ("id".to_owned(), PureValue::String(preset.id.clone())),
-        (
-            "production".to_owned(),
-            PureValue::String(preset.production.clone()),
-        ),
-        (
-            "production_version".to_owned(),
-            PureValue::String(preset.production_version.clone()),
-        ),
-        ("venue".to_owned(), PureValue::String(preset.venue.clone())),
-        (
-            "venue_version".to_owned(),
-            PureValue::String(preset.venue_version.clone()),
-        ),
-        ("cue".to_owned(), PureValue::String(preset.cue.clone())),
-        ("timeline_ns".to_owned(), PureValue::F64(preset.timeline_ns)),
-        (
-            "signals".to_owned(),
-            PureValue::List(
-                preset
-                    .signals
-                    .iter()
-                    .map(|signal| {
-                        PureValue::Record(BTreeMap::from([
-                            ("port".to_owned(), PureValue::String(signal.port.clone())),
-                            ("value".to_owned(), PureValue::F64(signal.value)),
-                        ]))
-                    })
-                    .collect(),
-            ),
-        ),
-        (
-            "virtual_only".to_owned(),
-            PureValue::Bool(preset.virtual_only),
-        ),
-    ]))
-}
-
-fn diagnostics_from_value(
-    value: &PureValue,
-) -> Result<Vec<RehearsalDiagnostic>, RehearsalDiagnostic> {
-    let PureValue::List(values) = value else {
-        return Err(diagnostic("E_REHEARSAL_EVAL", "diagnostics must be a list"));
-    };
-    values
-        .iter()
-        .map(|value| {
-            let PureValue::Record(fields) = value else {
-                return Err(diagnostic(
-                    "E_REHEARSAL_EVAL",
-                    "diagnostic entry must be a record",
-                ));
-            };
-            let code = string_field(fields, "code")?;
-            let message = string_field(fields, "message")?;
-            Ok(RehearsalDiagnostic {
-                code: leak_code(&code)?,
-                message,
-            })
-        })
-        .collect()
-}
-
 fn leak_code(code: &str) -> Result<&'static str, RehearsalDiagnostic> {
-    // The package emits the three stable rehearsal diagnostic codes. Keep the
-    // public diagnostic codes static without exposing a new error type.
     match code {
         "E_REHEARSAL_PRODUCTION" => Ok("E_REHEARSAL_PRODUCTION"),
         "E_REHEARSAL_VENUE" => Ok("E_REHEARSAL_VENUE"),
@@ -717,121 +681,18 @@ fn leak_code(code: &str) -> Result<&'static str, RehearsalDiagnostic> {
     }
 }
 
-fn string_field(
-    fields: &BTreeMap<String, PureValue>,
-    name: &str,
-) -> Result<String, RehearsalDiagnostic> {
-    match fields.get(name) {
-        Some(PureValue::String(value)) => Ok(value.clone()),
-        _ => Err(diagnostic(
-            "E_REHEARSAL_EVAL",
-            format!("missing string field `{name}`"),
-        )),
-    }
-}
-
-fn f64_field(fields: &BTreeMap<String, PureValue>, name: &str) -> Result<f64, RehearsalDiagnostic> {
-    match fields.get(name) {
-        Some(PureValue::F64(value)) => Ok(*value),
-        _ => Err(diagnostic(
-            "E_REHEARSAL_EVAL",
-            format!("missing numeric field `{name}`"),
-        )),
-    }
-}
-
-fn virtual_state_from_value(value: &PureValue) -> Result<VirtualState, RehearsalDiagnostic> {
-    let PureValue::Record(fields) = value else {
-        return Err(diagnostic(
-            "E_REHEARSAL_EVAL",
-            "virtual state must be a record",
-        ));
-    };
-    let PureValue::List(signals) = fields
-        .get("signals")
-        .ok_or_else(|| diagnostic("E_REHEARSAL_EVAL", "virtual state has no signals"))?
-    else {
-        return Err(diagnostic(
-            "E_REHEARSAL_EVAL",
-            "virtual state signals must be a list",
-        ));
-    };
-    let mut signal_map = BTreeMap::new();
-    for signal in signals {
-        let PureValue::Record(fields) = signal else {
-            return Err(diagnostic(
-                "E_REHEARSAL_EVAL",
-                "signal entry must be a record",
-            ));
-        };
-        signal_map.insert(string_field(fields, "port")?, f64_field(fields, "value")?);
-    }
-    Ok(VirtualState {
-        preset: string_field(fields, "preset")?,
-        cue: string_field(fields, "cue")?,
-        timeline_ns: f64_field(fields, "timeline_ns")?,
-        signals: signal_map,
-    })
-}
-
-fn live_report_from_value(value: &PureValue) -> Result<LiveReconciliation, RehearsalDiagnostic> {
-    let PureValue::Record(fields) = value else {
-        return Err(diagnostic(
-            "E_REHEARSAL_EVAL",
-            "live report must be a record",
-        ));
-    };
-    let PureValue::Bool(compatible) = fields
-        .get("compatible")
-        .ok_or_else(|| diagnostic("E_REHEARSAL_EVAL", "live report has no compatibility flag"))?
-    else {
-        return Err(diagnostic(
-            "E_REHEARSAL_EVAL",
-            "live compatibility must be Bool",
-        ));
-    };
-    let PureValue::List(differences) = fields
-        .get("differences")
-        .ok_or_else(|| diagnostic("E_REHEARSAL_EVAL", "live report has no differences"))?
-    else {
-        return Err(diagnostic(
-            "E_REHEARSAL_EVAL",
-            "live differences must be a list",
-        ));
-    };
-    let mut map = BTreeMap::new();
-    for difference in differences {
-        let PureValue::Record(fields) = difference else {
-            return Err(diagnostic(
-                "E_REHEARSAL_EVAL",
-                "difference entry must be a record",
-            ));
-        };
-        let port = string_field(fields, "port")?;
-        let PureValue::Bool(present) = fields.get("observed_present").ok_or_else(|| {
-            diagnostic(
-                "E_REHEARSAL_EVAL",
-                "difference has no observed_present flag",
-            )
-        })?
-        else {
-            return Err(diagnostic(
-                "E_REHEARSAL_EVAL",
-                "difference observed_present must be Bool",
-            ));
-        };
-        let observed = if *present {
-            Some(f64_field(fields, "observed")?)
-        } else {
-            None
-        };
-        map.insert(port, (observed, f64_field(fields, "expected")?));
-    }
-    Ok(LiveReconciliation {
-        preset: string_field(fields, "preset")?,
-        compatible: *compatible,
-        differences: map,
-    })
+fn diagnostics_from_typed(
+    diagnostics: Vec<typed::Diagnostic>,
+) -> Result<Vec<RehearsalDiagnostic>, RehearsalDiagnostic> {
+    diagnostics
+        .into_iter()
+        .map(|item| {
+            Ok(RehearsalDiagnostic {
+                code: leak_code(&item.code)?,
+                message: item.message,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

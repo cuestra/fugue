@@ -8,3 +8,7 @@ license.workspace = true
 
 [dependencies]
 fugue-compiler = { workspace = true }
+fugue-pure = { workspace = true }
+
+[features]
+oracle = []

@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fugue_ir::{AssetRef, Graph, Structure, StructureValue};
 use fugue_lighting::BOUND_FIXTURE_KIND;
+use fugue_pure::FugueValue;
 #[cfg(test)]
 mod oracle;
 mod policy;
@@ -28,7 +29,7 @@ impl std::fmt::Display for VenueDiagnostic {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, FugueValue)]
 pub struct Limits {
     pub min_pan: f64,
     pub max_pan: f64,
@@ -36,13 +37,13 @@ pub struct Limits {
     pub max_tilt: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, FugueValue)]
 pub struct Node {
     pub id: String,
     pub capabilities: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, FugueValue)]
 pub struct Device {
     pub id: String,
     pub kind: String,
@@ -55,7 +56,7 @@ pub struct Device {
     pub capabilities: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, FugueValue)]
 pub struct ObservedDevice {
     pub id: String,
     pub kind: String,
@@ -63,20 +64,20 @@ pub struct ObservedDevice {
     pub capabilities: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, FugueValue)]
 pub struct Observed {
     pub venue: String,
     pub devices: Vec<ObservedDevice>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, FugueValue)]
 pub struct Route {
     pub from: String,
     pub to: String,
     pub protocol: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, FugueValue)]
 pub struct Venue {
     pub id: String,
     pub version: String,
@@ -85,28 +86,28 @@ pub struct Venue {
     pub routes: Vec<Route>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, FugueValue)]
 pub struct Role {
     pub id: String,
     pub kind: String,
     pub requirements: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, FugueValue)]
 pub struct Production {
     pub id: String,
     pub version: String,
     pub roles: Vec<Role>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, FugueValue)]
 pub struct Binding {
     pub role: String,
     pub resource: String,
     pub capabilities: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, FugueValue)]
 pub struct Deployment {
     pub production: String,
     pub production_version: String,

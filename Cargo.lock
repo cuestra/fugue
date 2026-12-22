@@ -2731,6 +2731,7 @@ name = "fugue-rehearsal"
 version = "0.1.0"
 dependencies = [
  "fugue-compiler",
+ "fugue-pure",
 ]
 
 [[package]]
@@ -2809,6 +2810,7 @@ dependencies = [
  "fugue-compiler",
  "fugue-ir",
  "fugue-lighting",
+ "fugue-pure",
 ]
 
 [[package]]

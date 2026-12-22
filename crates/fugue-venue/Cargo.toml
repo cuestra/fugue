@@ -9,4 +9,5 @@ license.workspace = true
 [dependencies]
 fugue-compiler = { workspace = true }
 fugue-ir = { workspace = true }
+fugue-pure = { workspace = true }
 fugue-lighting = { workspace = true }

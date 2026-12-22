@@ -185,6 +185,29 @@ impl FugueValue for AssetRef {
     }
 }
 
+impl FugueValue for u16 {
+    fn pure_type() -> PureType {
+        PureType::F64
+    }
+    fn to_pure(&self) -> PureValue {
+        PureValue::F64(f64::from(*self))
+    }
+    fn from_pure(value: &PureValue) -> Result<Self, ConversionError> {
+        match value {
+            PureValue::F64(number)
+                if number.is_finite()
+                    && number.fract() == 0.0
+                    && *number >= 0.0
+                    && *number <= f64::from(u16::MAX) =>
+            {
+                Ok(*number as u16)
+            }
+            PureValue::F64(_) => Err(ConversionError::root("expected a u16-range integer")),
+            other => Err(mismatch(&Self::pure_type(), other)),
+        }
+    }
+}
+
 impl<T: FugueValue> FugueValue for Vec<T> {
     fn pure_type() -> PureType {
         PureType::List(Box::new(T::pure_type()))

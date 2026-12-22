@@ -1,87 +1,64 @@
 //! Typed host boundary for the venue source package.
 use super::*;
-use fugue_compiler::{
-    PackageRegistry,
-    pure::{EvalLimits, FunctionEnv, PureValue as V},
-};
+use fugue_compiler::PackageRegistry;
+use fugue_compiler::pure::{EvalLimits, ExportHandle, FunctionEnv};
 
-trait Encode {
-    fn encode(&self) -> V;
-}
-impl Encode for String {
-    fn encode(&self) -> V {
-        V::String(self.clone())
-    }
-}
-impl Encode for f64 {
-    fn encode(&self) -> V {
-        V::F64(*self)
-    }
-}
-impl Encode for u16 {
-    fn encode(&self) -> V {
-        V::F64(f64::from(*self))
-    }
-}
-impl Encode for AssetRef {
-    fn encode(&self) -> V {
-        V::Asset(self.clone())
-    }
-}
-impl<T: Encode> Encode for Vec<T> {
-    fn encode(&self) -> V {
-        V::List(self.iter().map(Encode::encode).collect())
-    }
-}
-macro_rules! record{
- ($ty:ty,$($field:ident),+) => {
- impl Encode for $ty{fn encode(&self)->V{V::Record(BTreeMap::from([$((stringify!($field).to_owned(), self.$field.encode())),+]))}}
- }
-}
-record!(Limits, min_pan, max_pan, min_tilt, max_tilt);
-record!(Node, id, capabilities);
-record!(
-    Device,
-    id,
-    kind,
-    endpoint,
-    profile,
-    mode,
-    universe,
-    address,
-    limits,
-    capabilities
-);
-record!(Route, from, to, protocol);
-record!(Venue, id, version, nodes, devices, routes);
-record!(Role, id, kind, requirements);
-record!(Production, id, version, roles);
+mod typed {
+    use super::{FugueValue, Role};
 
-fn failure(message: impl Into<String>) -> VenueDiagnostic {
-    error("E_VENUE_POLICY", message)
-}
-fn text<'a>(value: &'a V, key: &str) -> Result<&'a str, VenueDiagnostic> {
-    match value.as_record().and_then(|r| r.get(key)) {
-        Some(V::String(s)) => Ok(s),
-        _ => Err(failure(format!("invalid field {key}"))),
+    #[derive(Clone, Debug, FugueValue)]
+    pub struct Diagnostic {
+        pub code: String,
+        pub message: String,
+    }
+
+    #[derive(Clone, Debug, FugueValue)]
+    pub struct Candidate {
+        pub role: Role,
+        pub mapped: bool,
+        pub resource: String,
+        pub capabilities: Vec<String>,
+    }
+
+    #[derive(Clone, Debug, FugueValue)]
+    pub struct AssignmentPlan {
+        pub candidates: Vec<Candidate>,
+        pub errors: Vec<Diagnostic>,
+        pub release: String,
+    }
+
+    #[derive(Clone, Debug, FugueValue)]
+    pub struct ResolvedBinding {
+        pub role: String,
+        pub resource: String,
+    }
+
+    #[derive(Clone, Debug, FugueValue)]
+    pub struct Resolution {
+        pub bindings: Vec<ResolvedBinding>,
+        pub release: String,
     }
 }
-fn diagnostics(value: &V) -> Result<Vec<VenueDiagnostic>, VenueDiagnostic> {
-    value
-        .as_list()
-        .ok_or_else(|| failure("expected diagnostics"))?
-        .iter()
-        .map(|v| {
-            let name = text(v, "code")?;
-            let code = CODES
-                .iter()
-                .copied()
-                .find(|c| *c == name)
-                .ok_or_else(|| failure(format!("unknown venue diagnostic {name}")))?;
-            Ok(error(code, text(v, "message")?))
-        })
-        .collect()
-}
+
+const CODES: &[&str] = &[
+    "E_VENUE_BINDING",
+    "E_VENUE_CAPABILITY",
+    "E_VENUE_DEVICE",
+    "E_VENUE_DUPLICATE_ID",
+    "E_VENUE_DUPLICATE_RESOURCE",
+    "E_VENUE_LIMITS",
+    "E_VENUE_NODE",
+    "E_VENUE_OBSERVED_MISMATCH",
+    "E_VENUE_OBSERVED_MISSING",
+    "E_VENUE_OBSERVED_UNEXPECTED",
+    "E_VENUE_OBSERVED_VENUE",
+    "E_VENUE_PROFILE",
+    "E_VENUE_RELEASE",
+    "E_VENUE_REVISION",
+    "E_VENUE_ROLE",
+    "E_VENUE_ROUTE",
+    "E_VENUE_UNBOUND",
+];
 
 pub(super) const SOURCE: &str = concat!(
     include_str!("../../../lib/fugue/venue/inventory.fugue"),
@@ -95,13 +72,57 @@ pub(super) const SOURCE: &str = concat!(
     include_str!("../../../lib/fugue/venue/observations.fugue")
 );
 
-/// A checked snapshot. Recreate after replacing any package in the registry.
+type Checklist = Vec<typed::Diagnostic>;
+type ValidateInventory = ExportHandle<(Venue, Production), Checklist>;
+type ValidateVenue = ExportHandle<(Venue,), Checklist>;
+type ValidateRoles = ExportHandle<(Production,), Checklist>;
+type PlanBindings = ExportHandle<(Production, Venue, Option<Deployment>), typed::AssignmentPlan>;
+type CheckAssignments = ExportHandle<(Vec<typed::Candidate>, Venue), Checklist>;
+type FinishResolution = ExportHandle<
+    (
+        typed::AssignmentPlan,
+        Venue,
+        Vec<String>,
+        Checklist,
+        Checklist,
+    ),
+    Result<typed::Resolution, Checklist>,
+>;
+type CompareObserved = ExportHandle<(Venue, Observed), Checklist>;
+type ResolveExport = ExportHandle<
+    (Production, Venue, Option<Deployment>, Vec<String>),
+    Result<typed::Resolution, Checklist>,
+>;
+
 pub struct VenuePolicy {
     env: FunctionEnv,
     limits: EvalLimits,
+    validate_venue: ValidateVenue,
+    validate_roles: ValidateRoles,
+    plan_bindings: PlanBindings,
+    check_assignments: CheckAssignments,
+    finish_resolution: FinishResolution,
+    compare_observed: CompareObserved,
 }
-fn inventory(v: &Venue) -> Result<V, VenueDiagnostic> {
-    // Reject bad asset kinds before crossing the typed Asset<Gdtf> boundary.
+
+fn failure(message: impl Into<String>) -> VenueDiagnostic {
+    error("E_VENUE_POLICY", message)
+}
+
+fn map_diagnostics(list: Vec<typed::Diagnostic>) -> Result<Vec<VenueDiagnostic>, VenueDiagnostic> {
+    list.into_iter()
+        .map(|item| {
+            let code = CODES
+                .iter()
+                .copied()
+                .find(|code| *code == item.code)
+                .ok_or_else(|| failure(format!("unknown venue diagnostic {}", item.code)))?;
+            Ok(error(code, item.message))
+        })
+        .collect()
+}
+
+fn check_inventory(v: &Venue) -> Result<(), VenueDiagnostic> {
     if let Some(device) = v.devices.iter().find(|d| d.profile.kind != "Gdtf") {
         return Err(error(
             "E_VENUE_PROFILE",
@@ -111,8 +132,9 @@ fn inventory(v: &Venue) -> Result<V, VenueDiagnostic> {
             ),
         ));
     }
-    Ok(v.encode())
+    Ok(())
 }
+
 impl VenuePolicy {
     pub fn load() -> Result<Self, VenueDiagnostic> {
         let mut registry = PackageRegistry::stdlib();
@@ -130,18 +152,71 @@ impl VenuePolicy {
         if let Some(e) = env.check_package("venue").first() {
             return Err(failure(e.to_string()));
         }
+        let invalid = |e: fugue_compiler::pure::PureError| failure(e.to_string());
+        // Validate the typed boundary handles before exposing a policy.
+        let _validate_inventory: ValidateInventory = env
+            .resolve_export::<(Venue, Production), Checklist>("venue", "validate_inventory")
+            .map_err(invalid)?;
+        let _resolve: ResolveExport = env
+            .resolve_export::<(Production, Venue, Option<Deployment>, Vec<String>), Result<typed::Resolution, Checklist>>(
+                "venue",
+                "resolve",
+            )
+            .map_err(invalid)?;
+        let validate_venue = env
+            .resolve_export::<(Venue,), Vec<typed::Diagnostic>>("venue", "validate_venue")
+            .map_err(invalid)?;
+        let validate_roles = env
+            .resolve_export::<(Production,), Vec<typed::Diagnostic>>("venue", "validate_roles")
+            .map_err(invalid)?;
+        let plan_bindings = env
+            .resolve_export::<(Production, Venue, Option<Deployment>), typed::AssignmentPlan>(
+                "venue",
+                "plan_bindings",
+            )
+            .map_err(invalid)?;
+        let check_assignments = env
+            .resolve_export::<(Vec<typed::Candidate>, Venue), Vec<typed::Diagnostic>>(
+                "venue",
+                "check_assignments",
+            )
+            .map_err(invalid)?;
+        let finish_resolution = env
+            .resolve_export::<(
+                typed::AssignmentPlan,
+                Venue,
+                Vec<String>,
+                Vec<typed::Diagnostic>,
+                Vec<typed::Diagnostic>,
+            ), Result<typed::Resolution, Vec<typed::Diagnostic>>>(
+                "venue", "finish_resolution"
+            )
+            .map_err(invalid)?;
+        let compare_observed = env
+            .resolve_export::<(Venue, Observed), Vec<typed::Diagnostic>>(
+                "venue",
+                "compare_observed",
+            )
+            .map_err(invalid)?;
         Ok(Self {
             env,
             limits: EvalLimits::default(),
+            validate_venue,
+            validate_roles,
+            plan_bindings,
+            check_assignments,
+            finish_resolution,
+            compare_observed,
         })
     }
+
     pub fn with_limits(mut self, limits: EvalLimits) -> Self {
         self.limits = limits;
         self
     }
 
-    /// Require the same boundary types as the bundled policy. Helper functions
-    /// and their bodies are intentionally free to vary across productions.
+    /// Require the same boundary records as the bundled policy. Helper
+    /// functions and bodies may vary across productions.
     pub fn from_registry(registry: &PackageRegistry) -> Result<Self, VenueDiagnostic> {
         let mut policy = Self::checked(registry)?;
         let mut reference = Self::load()?;
@@ -165,119 +240,88 @@ impl VenuePolicy {
             "Resolution",
         ] {
             let key = format!("venue::{name}");
-            if policy.env.record_fields(&key).map_err(invalid)?
-                != reference.env.record_fields(&key).map_err(invalid)?
+            if policy.env_fingerprint(&key).map_err(invalid)?
+                != reference.env_fingerprint(&key).map_err(invalid)?
             {
                 return Err(failure(format!("incompatible venue record `{name}`")));
-            }
-        }
-        for name in [
-            "validate_inventory",
-            "validate_venue",
-            "validate_roles",
-            "plan_bindings",
-            "check_assignments",
-            "finish_resolution",
-            "resolve",
-            "compare_observed",
-        ] {
-            let key = format!("venue::{name}");
-            let actual = policy.env.check_export("venue", &key).map_err(invalid)?;
-            let expected = reference.env.check_export("venue", &key).map_err(invalid)?;
-            if actual.return_type != expected.return_type
-                || !actual
-                    .params
-                    .iter()
-                    .map(|(_, t)| t)
-                    .eq(expected.params.iter().map(|(_, t)| t))
-            {
-                return Err(failure(format!("incompatible venue export `{name}`")));
             }
         }
         Ok(policy)
     }
 
-    fn call(&mut self, name: &str, args: Vec<V>) -> Result<V, VenueDiagnostic> {
-        self.env
-            .call("venue", name, args, &self.limits)
-            .map_err(|e| failure(e.to_string()))
+    fn env_fingerprint(
+        &mut self,
+        key: &str,
+    ) -> Result<BTreeMap<String, fugue_compiler::pure::PureType>, fugue_compiler::pure::PureError>
+    {
+        self.env.record_fields(key)
     }
+
+    fn inventory_errors(
+        &mut self,
+        v: &Venue,
+        p: &Production,
+    ) -> Result<Vec<typed::Diagnostic>, VenueDiagnostic> {
+        check_inventory(v)?;
+        let validate_venue = self.validate_venue.clone();
+        let validate_roles = self.validate_roles.clone();
+        let mut issues = self
+            .env
+            .call_export(&validate_venue, (v.clone(),), &self.limits)
+            .map_err(|e| failure(e.to_string()))?;
+        let roles = self
+            .env
+            .call_export(&validate_roles, (p.clone(),), &self.limits)
+            .map_err(|e| failure(e.to_string()))?;
+        issues.extend(roles);
+        Ok(issues)
+    }
+
     pub fn validate_inventory(
         &mut self,
         v: &Venue,
         p: &Production,
     ) -> Result<Vec<VenueDiagnostic>, VenueDiagnostic> {
-        diagnostics(&self.inventory_errors(v, p)?)
+        let issues = self.inventory_errors(v, p)?;
+        map_diagnostics(issues)
     }
-}
-const CODES: &[&str] = &[
-    "E_VENUE_BINDING",
-    "E_VENUE_CAPABILITY",
-    "E_VENUE_DEVICE",
-    "E_VENUE_DUPLICATE_ID",
-    "E_VENUE_DUPLICATE_RESOURCE",
-    "E_VENUE_LIMITS",
-    "E_VENUE_NODE",
-    "E_VENUE_OBSERVED_MISMATCH",
-    "E_VENUE_OBSERVED_MISSING",
-    "E_VENUE_OBSERVED_UNEXPECTED",
-    "E_VENUE_OBSERVED_VENUE",
-    "E_VENUE_PROFILE",
-    "E_VENUE_RELEASE",
-    "E_VENUE_REVISION",
-    "E_VENUE_ROLE",
-    "E_VENUE_ROUTE",
-    "E_VENUE_UNBOUND",
-];
 
-record!(Binding, role, resource, capabilities);
-record!(
-    Deployment,
-    production,
-    production_version,
-    venue,
-    venue_version,
-    bindings,
-    release
-);
-
-impl VenuePolicy {
-    fn inventory_errors(&mut self, v: &Venue, p: &Production) -> Result<V, VenueDiagnostic> {
-        let V::List(mut issues) = self.call("validate_venue", vec![inventory(v)?])? else {
-            return Err(failure("invalid inventory diagnostics"));
-        };
-        let V::List(roles) = self.call("validate_roles", vec![p.encode()])? else {
-            return Err(failure("invalid role diagnostics"));
-        };
-        issues.extend(roles);
-        Ok(V::List(issues))
-    }
     fn resolution(
         &mut self,
         p: &Production,
         v: &Venue,
         d: Option<&Deployment>,
-        required: V,
-    ) -> Result<V, VenueDiagnostic> {
+        required: Vec<String>,
+    ) -> Result<Result<typed::Resolution, Vec<typed::Diagnostic>>, VenueDiagnostic> {
         let errors = self.inventory_errors(v, p)?;
-        let plan = self.call(
-            "plan_bindings",
-            vec![
-                p.encode(),
-                v.encode(),
-                V::Option(d.map(|d| Box::new(d.encode()))),
-            ],
-        )?;
-        let candidates = plan
-            .as_record()
-            .and_then(|r| r.get("candidates"))
-            .ok_or_else(|| failure("invalid assignment plan"))?;
-        let conflicts = self.call("check_assignments", vec![candidates.clone(), v.encode()])?;
-        self.call(
-            "finish_resolution",
-            vec![plan, v.encode(), required, errors, conflicts],
-        )
+        let plan_handle = self.plan_bindings.clone();
+        let plan = self
+            .env
+            .call_export(
+                &plan_handle,
+                (p.clone(), v.clone(), d.cloned()),
+                &self.limits,
+            )
+            .map_err(|e| failure(e.to_string()))?;
+        let check_handle = self.check_assignments.clone();
+        let conflicts = self
+            .env
+            .call_export(
+                &check_handle,
+                (plan.candidates.clone(), v.clone()),
+                &self.limits,
+            )
+            .map_err(|e| failure(e.to_string()))?;
+        let finish_handle = self.finish_resolution.clone();
+        self.env
+            .call_export(
+                &finish_handle,
+                (plan, v.clone(), required, errors, conflicts),
+                &self.limits,
+            )
+            .map_err(|e| failure(e.to_string()))
     }
+
     pub fn resolve(
         &mut self,
         p: &Production,
@@ -286,33 +330,40 @@ impl VenuePolicy {
         d: Option<&Deployment>,
     ) -> Result<ResolvedDeployment, Vec<VenueDiagnostic>> {
         let required = bound_fixture_bindings(graph);
-        let value = self
-            .resolution(p, v, d, required.encode())
+        let result = self
+            .resolution(p, v, d, required.clone())
             .map_err(|e| vec![e])?;
-        match value {
-            V::ResultOk(result) => decode(&result, p, v, &required).map_err(|e| vec![e]),
-            V::ResultErr(errors) => match diagnostics(&errors) {
+        match result {
+            Ok(result) => decode(&result, p, v, &required).map_err(|e| vec![e]),
+            Err(errors) => match map_diagnostics(errors) {
                 Ok(list) if !list.is_empty() => Err(list),
                 _ => Err(vec![failure("invalid resolution diagnostics")]),
             },
-            _ => Err(vec![failure("expected resolution result")]),
         }
+    }
+
+    pub fn compare_observed(
+        &mut self,
+        venue: &Venue,
+        observed: &Observed,
+    ) -> Result<Vec<VenueDiagnostic>, VenueDiagnostic> {
+        check_inventory(venue)?;
+        let handle = self.compare_observed.clone();
+        let issues = self
+            .env
+            .call_export(&handle, (venue.clone(), observed.clone()), &self.limits)
+            .map_err(|e| failure(e.to_string()))?;
+        map_diagnostics(issues)
     }
 }
 
 fn decode(
-    value: &V,
+    value: &typed::Resolution,
     p: &Production,
     v: &Venue,
     required: &[String],
 ) -> Result<ResolvedDeployment, VenueDiagnostic> {
-    let release =
-        ReleasePolicy::parse(text(value, "release")?).ok_or_else(|| failure("invalid release"))?;
-    let rows = value
-        .as_record()
-        .and_then(|r| r.get("bindings"))
-        .and_then(V::as_list)
-        .ok_or_else(|| failure("missing bindings"))?;
+    let release = ReleasePolicy::parse(&value.release).ok_or_else(|| failure("invalid release"))?;
     let roles = p
         .roles
         .iter()
@@ -325,18 +376,18 @@ fn decode(
         .collect::<BTreeMap<_, _>>();
     let mut used = BTreeSet::new();
     let mut bindings = BTreeMap::new();
-    for row in rows {
-        let id = text(row, "role")?;
-        let resource = text(row, "resource")?;
-        let role = *roles.get(id).ok_or_else(|| failure("unknown role"))?;
+    for row in &value.bindings {
+        let role = *roles
+            .get(row.role.as_str())
+            .ok_or_else(|| failure("unknown role"))?;
         let device = *devices
-            .get(resource)
+            .get(row.resource.as_str())
             .ok_or_else(|| failure("unknown resource"))?;
-        if !used.insert(resource) || bindings.contains_key(id) {
+        if !used.insert(row.resource.clone()) || bindings.contains_key(&row.role) {
             return Err(failure("duplicate assignment"));
         }
         bindings.insert(
-            id.to_owned(),
+            row.role.clone(),
             ResolvedBinding {
                 role: role.clone(),
                 device: device.clone(),
@@ -355,20 +406,4 @@ fn decode(
         bindings,
         release,
     })
-}
-
-record!(ObservedDevice, id, kind, endpoint, capabilities);
-record!(Observed, venue, devices);
-
-impl VenuePolicy {
-    pub fn compare_observed(
-        &mut self,
-        venue: &Venue,
-        observed: &Observed,
-    ) -> Result<Vec<VenueDiagnostic>, VenueDiagnostic> {
-        diagnostics(&self.call(
-            "compare_observed",
-            vec![inventory(venue)?, observed.encode()],
-        )?)
-    }
 }
