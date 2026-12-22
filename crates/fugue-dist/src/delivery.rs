@@ -66,6 +66,10 @@ const MAX_STREAMS: u32 = 4;
 
 /// Limit on connecting and on waiting for a peer's next message.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the node keeps a finished connection open for the controller to
+/// acknowledge the reply. A controller that has already exited never will,
+/// and must not hold one of the node's connection slots for `REPLY_TIMEOUT`.
+const REPLY_ACK_TIMEOUT: Duration = Duration::from_secs(1);
 /// Limit on a whole upload.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// How long a lost connection takes to be noticed.
@@ -847,8 +851,8 @@ pub async fn serve_connection(connection: quinn::Connection, target: Arc<dyn Tar
         let _ = channel.send(&reply).await;
         let _ = channel.recv.stop(0u32.into());
         let _ = channel.send.finish();
-        // Wait for delivery before closing the connection.
-        let _ = timeout(REPLY_TIMEOUT, channel.send.stopped()).await;
+        // Wait briefly for delivery before closing the connection.
+        let _ = timeout(REPLY_ACK_TIMEOUT, channel.send.stopped()).await;
         handler_connection.close(0u32.into(), b"done");
     });
     let _ = task.await;
