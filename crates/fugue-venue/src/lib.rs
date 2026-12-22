@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use fugue_compiler::PackageRegistry;
 use fugue_ir::{AssetRef, Graph, Structure, StructureValue};
 use fugue_lighting::BOUND_FIXTURE_KIND;
 use fugue_pure::FugueValue;
@@ -665,10 +666,31 @@ pub fn bound_fixture_bindings(graph: &Graph) -> Vec<String> {
     bindings
 }
 
+fn lighting_code(code: &str) -> &'static str {
+    match code {
+        "E_LIGHTING_PATCH" => "E_LIGHTING_PATCH",
+        "E_LIGHTING_FIXTURES" => "E_LIGHTING_FIXTURES",
+        "E_LIGHTING_FIXTURE" => "E_LIGHTING_FIXTURE",
+        "E_LIGHTING_DUPLICATE_ID" => "E_LIGHTING_DUPLICATE_ID",
+        "E_LIGHTING_PROFILE" => "E_LIGHTING_PROFILE",
+        "E_LIGHTING_MODE" => "E_LIGHTING_MODE",
+        "E_LIGHTING_FOOTPRINT" => "E_LIGHTING_FOOTPRINT",
+        "E_LIGHTING_OVERLAP" => "E_LIGHTING_OVERLAP",
+        "E_LIGHTING_LIMITS" => "E_LIGHTING_LIMITS",
+        "E_LIGHTING_ASSET" => "E_LIGHTING_ASSET",
+        _ => "E_VENUE_POLICY",
+    }
+}
+
 /// Build the synthetic lighting patch view of a venue's fixture devices and
-/// reuse the lighting validator for profile, mode, footprint, range and limit
-/// checks. Non-fixture devices are ignored by this lighting-specific view.
-fn validate_venue_patches(venue: &Venue, asset_root: &std::path::Path) -> Vec<VenueDiagnostic> {
+/// run the package-owned lighting validator for profile, mode, footprint,
+/// range and limit checks. Non-fixture devices are ignored by this
+/// lighting-specific view.
+fn validate_venue_patches(
+    registry: &PackageRegistry,
+    venue: &Venue,
+    asset_root: &std::path::Path,
+) -> Vec<VenueDiagnostic> {
     let mut fixtures = Vec::new();
     for device in &venue.devices {
         if device.kind != "fixture" {
@@ -722,10 +744,10 @@ fn validate_venue_patches(venue: &Venue, asset_root: &std::path::Path) -> Vec<Ve
             StructureValue::List(fixtures),
         )])),
     });
-    fugue_lighting::patch::validate_graph(&graph, asset_root)
+    fugue_validators::validate(registry, &graph, &[], asset_root)
         .into_iter()
         .map(|diagnostic| VenueDiagnostic {
-            code: diagnostic.code,
+            code: lighting_code(&diagnostic.code),
             message: format!("venue `{}`: {}", venue.id, diagnostic.message),
         })
         .collect()
@@ -765,7 +787,7 @@ impl VenuePolicy {
         asset_root: &std::path::Path,
     ) -> Result<ResolvedDeployment, Vec<VenueDiagnostic>> {
         let production = extract_production(graph).map_err(|e| vec![e])?;
-        let mut diagnostics = validate_venue_patches(venue, asset_root);
+        let mut diagnostics = validate_venue_patches(&self.registry, venue, asset_root);
         match self.resolve(&production, graph, venue, deployment) {
             Ok(result) if diagnostics.is_empty() => Ok(result),
             Ok(_) => Err(diagnostics),

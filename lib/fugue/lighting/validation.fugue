@@ -1,0 +1,500 @@
+// Lighting patch and GDTF asset validation policy.
+
+record FixtureContext {
+    patch: String;
+    profiles: Map<GdtfProfileResult>;
+}
+
+record Occupied {
+    universe: I64;
+    address: I64;
+    end: I64;
+    id: String;
+}
+
+record OverlapQuery {
+    universe: I64;
+    address: I64;
+    end: I64;
+}
+
+record PatchState {
+    index: I64;
+    ids: List<String>;
+    occupied: List<Occupied>;
+    diagnostics: List<check::Diagnostic>;
+}
+
+record FixtureSemantics {
+    pan: Option<I64>;
+    pan_fine: Option<I64>;
+    tilt: Option<I64>;
+    tilt_fine: Option<I64>;
+    dimmer: Option<I64>;
+    dimmer_fine: Option<I64>;
+    error: Bool;
+    duplicate_function: String;
+}
+
+fn lighting_diag(code: String, message: String) -> check::Diagnostic {
+    check::Diagnostic {
+        code: code;
+        message: message;
+    }
+}
+
+fn append_diag(diagnostics: List<check::Diagnostic>, code: String, message: String) -> List<check::Diagnostic> {
+    list.append(diagnostics, lighting_diag(code, message))
+}
+
+fn parse_fixture_message(index: I64, fixture: FixturePatch, context: FixtureContext) -> String {
+    let prefix = "patch `" + context.patch + "` fixture " + string.from_i64(index) + ": ";
+    if string.trim(fixture.id) == "" {
+        prefix + "fixture id is empty"
+    }
+    else if string.trim(fixture.profile.locator) == "" {
+        prefix + "fixture `" + fixture.id + "` has an empty profile locator"
+    }
+    else if string.trim(fixture.mode) == "" {
+        prefix + "fixture `" + fixture.id + "` has an empty mode"
+    }
+    else if !number.is_finite(fixture.universe) || !number.is_integer(fixture.universe) || fixture.universe < 1.0 || fixture.universe > 63999.0 {
+        prefix + "field `universe` must be an integer in 1..=63999"
+    }
+    else if !number.is_finite(fixture.address) || !number.is_integer(fixture.address) || fixture.address < 1.0 || fixture.address > 512.0 {
+        prefix + "field `address` must be an integer in 1..=512"
+    }
+    else {
+        ""
+    }
+}
+
+fn empty_semantics() -> FixtureSemantics {
+    FixtureSemantics {
+        pan: None;
+        pan_fine: None;
+        tilt: None;
+        tilt_fine: None;
+        dimmer: None;
+        dimmer_fine: None;
+        error: false;
+        duplicate_function: "";
+    }
+}
+
+fn semantics_step(state: FixtureSemantics, channel: GdtfChannel, _mode: String) -> FixtureSemantics {
+    if state.error || channel.function == "other" {
+        state
+    }
+    else if channel.function == "pan" && !channel.fine {
+        if option.is_some(state.pan) {
+            FixtureSemantics {
+                pan: state.pan;
+                pan_fine: state.pan_fine;
+                tilt: state.tilt;
+                tilt_fine: state.tilt_fine;
+                dimmer: state.dimmer;
+                dimmer_fine: state.dimmer_fine;
+                error: true;
+                duplicate_function: "pan";
+            }
+        }
+        else {
+            FixtureSemantics {
+                pan: Some(channel.offset);
+                pan_fine: state.pan_fine;
+                tilt: state.tilt;
+                tilt_fine: state.tilt_fine;
+                dimmer: state.dimmer;
+                dimmer_fine: state.dimmer_fine;
+                error: false;
+                duplicate_function: state.duplicate_function;
+            }
+        }
+    }
+    else if channel.function == "pan" && channel.fine {
+        if option.is_some(state.pan_fine) {
+            FixtureSemantics {
+                pan: state.pan;
+                pan_fine: state.pan_fine;
+                tilt: state.tilt;
+                tilt_fine: state.tilt_fine;
+                dimmer: state.dimmer;
+                dimmer_fine: state.dimmer_fine;
+                error: true;
+                duplicate_function: "pan";
+            }
+        }
+        else {
+            FixtureSemantics {
+                pan: state.pan;
+                pan_fine: Some(channel.offset);
+                tilt: state.tilt;
+                tilt_fine: state.tilt_fine;
+                dimmer: state.dimmer;
+                dimmer_fine: state.dimmer_fine;
+                error: false;
+                duplicate_function: state.duplicate_function;
+            }
+        }
+    }
+    else if channel.function == "tilt" && !channel.fine {
+        if option.is_some(state.tilt) {
+            FixtureSemantics {
+                pan: state.pan;
+                pan_fine: state.pan_fine;
+                tilt: state.tilt;
+                tilt_fine: state.tilt_fine;
+                dimmer: state.dimmer;
+                dimmer_fine: state.dimmer_fine;
+                error: true;
+                duplicate_function: "tilt";
+            }
+        }
+        else {
+            FixtureSemantics {
+                pan: state.pan;
+                pan_fine: state.pan_fine;
+                tilt: Some(channel.offset);
+                tilt_fine: state.tilt_fine;
+                dimmer: state.dimmer;
+                dimmer_fine: state.dimmer_fine;
+                error: false;
+                duplicate_function: state.duplicate_function;
+            }
+        }
+    }
+    else if channel.function == "tilt" && channel.fine {
+        if option.is_some(state.tilt_fine) {
+            FixtureSemantics {
+                pan: state.pan;
+                pan_fine: state.pan_fine;
+                tilt: state.tilt;
+                tilt_fine: state.tilt_fine;
+                dimmer: state.dimmer;
+                dimmer_fine: state.dimmer_fine;
+                error: true;
+                duplicate_function: "tilt";
+            }
+        }
+        else {
+            FixtureSemantics {
+                pan: state.pan;
+                pan_fine: state.pan_fine;
+                tilt: state.tilt;
+                tilt_fine: Some(channel.offset);
+                dimmer: state.dimmer;
+                dimmer_fine: state.dimmer_fine;
+                error: false;
+                duplicate_function: state.duplicate_function;
+            }
+        }
+    }
+    else if channel.function == "dimmer" && !channel.fine {
+        if option.is_some(state.dimmer) {
+            FixtureSemantics {
+                pan: state.pan;
+                pan_fine: state.pan_fine;
+                tilt: state.tilt;
+                tilt_fine: state.tilt_fine;
+                dimmer: state.dimmer;
+                dimmer_fine: state.dimmer_fine;
+                error: true;
+                duplicate_function: "dimmer";
+            }
+        }
+        else {
+            FixtureSemantics {
+                pan: state.pan;
+                pan_fine: state.pan_fine;
+                tilt: state.tilt;
+                tilt_fine: state.tilt_fine;
+                dimmer: Some(channel.offset);
+                dimmer_fine: state.dimmer_fine;
+                error: false;
+                duplicate_function: state.duplicate_function;
+            }
+        }
+    }
+    else if channel.function == "dimmer" && channel.fine {
+        if option.is_some(state.dimmer_fine) {
+            FixtureSemantics {
+                pan: state.pan;
+                pan_fine: state.pan_fine;
+                tilt: state.tilt;
+                tilt_fine: state.tilt_fine;
+                dimmer: state.dimmer;
+                dimmer_fine: state.dimmer_fine;
+                error: true;
+                duplicate_function: "dimmer";
+            }
+        }
+        else {
+            FixtureSemantics {
+                pan: state.pan;
+                pan_fine: state.pan_fine;
+                tilt: state.tilt;
+                tilt_fine: state.tilt_fine;
+                dimmer: state.dimmer;
+                dimmer_fine: Some(channel.offset);
+                error: false;
+                duplicate_function: state.duplicate_function;
+            }
+        }
+    }
+    else {
+        state
+    }
+}
+
+fn mode_matches(mode: GdtfMode, name: String) -> Bool {
+    mode.name == name
+}
+
+fn channel_matches_offset(channel: GdtfChannel, offset: I64) -> Bool {
+    channel.offset == offset
+}
+
+fn occupied_overlaps(entry: Occupied, query: OverlapQuery) -> Bool {
+    entry.universe == query.universe && query.address <= entry.end && entry.address <= query.end
+}
+
+fn profile_range_diag(fixture_id: String, label: String, minimum: F64, maximum: F64, mode: GdtfMode, offset: I64) -> List<check::Diagnostic> {
+    let channel_option = list.find_with(mode.channels, channel_matches_offset, offset);
+    if option.is_none(channel_option) {
+        [
+        ]
+    }
+    else {
+        let channel = option.value(channel_option);
+        if option.is_none(channel.minimum) || option.is_none(channel.maximum) {
+            [
+            ]
+        }
+        else {
+            let profile_minimum = option.value(channel.minimum);
+            let profile_maximum = option.value(channel.maximum);
+            if minimum < profile_minimum - 0.000000001 || maximum > profile_maximum + 0.000000001 {
+                [
+                    lighting_diag("E_LIGHTING_LIMITS", "fixture `" + fixture_id + "` " + label + " limits " + string.from_f64(minimum) + ".." + string.from_f64(maximum) + " exceed profile range " + string.from_f64(profile_minimum) + ".." + string.from_f64(profile_maximum)),
+                ]
+            }
+            else {
+                [
+                ]
+            }
+        }
+    }
+}
+
+fn check_patch_geometry(index: I64, ids: List<String>, occupied: List<Occupied>, diagnostics: List<check::Diagnostic>, fixture: FixturePatch, profile: GdtfProfile, mode: GdtfMode, semantics: FixtureSemantics) -> PatchState {
+    let id = fixture.id;
+    let universe = number.from_f64(fixture.universe);
+    let address = number.from_f64(fixture.address);
+    let footprint = mode.footprint;
+    let end = address + footprint - 1;
+    let after_footprint = if end > 512 {
+        append_diag(diagnostics, "E_LIGHTING_FOOTPRINT", "fixture `" + id + "` footprint " + string.from_i64(footprint) + " at address " + string.from_i64(address) + " crosses universe end")
+    }
+    else {
+        diagnostics
+    };
+    let query = OverlapQuery {
+        universe: universe;
+        address: address;
+        end: end;
+    };
+    let overlap = list.find_with(occupied, occupied_overlaps, query);
+    let after_overlap = if option.is_some(overlap) {
+        let other = option.value(overlap);
+        append_diag(after_footprint, "E_LIGHTING_OVERLAP", "fixture `" + id + "` overlaps fixture `" + other.id + "` in universe " + string.from_i64(universe) + " at address " + string.from_i64(address))
+    }
+    else {
+        after_footprint
+    };
+    let next_occupied = list.append(occupied, Occupied {
+        universe: universe;
+        address: address;
+        end: end;
+        id: id;
+    });
+    let limits = fixture.limits;
+    let invalid_limits = !number.is_finite(limits.min_pan) || !number.is_finite(limits.max_pan) || !number.is_finite(limits.min_tilt) || !number.is_finite(limits.max_tilt) || limits.min_pan >= limits.max_pan || limits.min_tilt >= limits.max_tilt;
+    let final_diagnostics = if invalid_limits {
+        append_diag(after_overlap, "E_LIGHTING_LIMITS", "fixture `" + id + "` has invalid pan/tilt limits (" + string.from_f64(limits.min_pan) + ".." + string.from_f64(limits.max_pan) + ", " + string.from_f64(limits.min_tilt) + ".." + string.from_f64(limits.max_tilt) + ")")
+    }
+    else {
+        let pan = profile_range_diag(id, "pan", limits.min_pan, limits.max_pan, mode, option.value(semantics.pan));
+        let tilt = profile_range_diag(id, "tilt", limits.min_tilt, limits.max_tilt, mode, option.value(semantics.tilt));
+        after_overlap + pan + tilt
+    };
+    PatchState {
+        index: index + 1;
+        ids: ids;
+        occupied: next_occupied;
+        diagnostics: final_diagnostics;
+    }
+}
+
+fn check_loaded_profile(index: I64, ids: List<String>, occupied: List<Occupied>, diagnostics: List<check::Diagnostic>, fixture: FixturePatch, profile: GdtfProfile) -> PatchState {
+    let mode_option = list.find_with(profile.modes, mode_matches, fixture.mode);
+    if option.is_none(mode_option) {
+        PatchState {
+            index: index + 1;
+            ids: ids;
+            occupied: occupied;
+            diagnostics: append_diag(diagnostics, "E_LIGHTING_MODE", "fixture `" + fixture.id + "`: invalid GDTF profile: fixture `" + profile.name + "` has no mode `" + fixture.mode + "`");
+        }
+    }
+    else {
+        let mode = option.value(mode_option);
+        let semantics = list.fold_with(mode.channels, empty_semantics(), semantics_step, mode.name);
+        if semantics.error {
+            PatchState {
+                index: index + 1;
+                ids: ids;
+                occupied: occupied;
+                diagnostics: append_diag(diagnostics, "E_LIGHTING_MODE", "fixture `" + fixture.id + "`: invalid GDTF profile: DMX mode `" + mode.name + "` has more than one " + semantics.duplicate_function + " channel");
+            }
+        }
+        else if option.is_none(semantics.pan) || option.is_none(semantics.tilt) || option.is_none(semantics.dimmer) {
+            PatchState {
+                index: index + 1;
+                ids: ids;
+                occupied: occupied;
+                diagnostics: append_diag(diagnostics, "E_LIGHTING_MODE", "fixture `" + fixture.id + "` mode `" + fixture.mode + "` lacks pan, tilt or dimmer semantics");
+            }
+        }
+        else {
+            check_patch_geometry(index, ids, occupied, diagnostics, fixture, profile, mode, semantics)
+        }
+    }
+}
+
+fn failed_profile_state(index: I64, ids: List<String>, occupied: List<Occupied>, diagnostics: List<check::Diagnostic>, fixture: FixturePatch, path: String, error: String, io_message: String) -> PatchState {
+    let message = if io_message != "" {
+        "cannot load profile `" + path + "`: " + io_message
+    }
+    else {
+        "profile `" + path + "`: " + error
+    };
+    PatchState {
+        index: index + 1;
+        ids: ids;
+        occupied: occupied;
+        diagnostics: append_diag(diagnostics, "E_LIGHTING_PROFILE", "fixture `" + fixture.id + "`: " + message);
+    }
+}
+
+fn check_fixture_profile(index: I64, ids: List<String>, occupied: List<Occupied>, diagnostics: List<check::Diagnostic>, fixture: FixturePatch, context: FixtureContext) -> PatchState {
+    let result_option = map.get(context.profiles, fixture.profile.locator);
+    if option.is_none(result_option) {
+        PatchState {
+            index: index + 1;
+            ids: ids;
+            occupied: occupied;
+            diagnostics: append_diag(diagnostics, "E_LIGHTING_PROFILE", "fixture `" + fixture.id + "`: profile `" + fixture.profile.locator + "` was not prepared");
+        }
+    }
+    else {
+        match option.value(result_option) {
+            GdtfProfileResult::Failed {
+                path, error, io_message
+            }
+            => failed_profile_state(index, ids, occupied, diagnostics, fixture, path, error, io_message), GdtfProfileResult::Loaded {
+                profile
+            }
+            => check_loaded_profile(index, ids, occupied, diagnostics, fixture, profile),
+        }
+    }
+}
+
+fn check_fixture(state: PatchState, fixture: FixturePatch, context: FixtureContext) -> PatchState {
+    let index = state.index;
+    let parse_error = parse_fixture_message(index, fixture, context);
+    if parse_error != "" {
+        PatchState {
+            index: index + 1;
+            ids: state.ids;
+            occupied: state.occupied;
+            diagnostics: append_diag(state.diagnostics, "E_LIGHTING_FIXTURE", parse_error);
+        }
+    }
+    else {
+        let duplicate = list.contains(state.ids, fixture.id);
+        let diagnostics = if duplicate {
+            append_diag(state.diagnostics, "E_LIGHTING_DUPLICATE_ID", "patch `" + context.patch + "` declares fixture `" + fixture.id + "` twice")
+        }
+        else {
+            state.diagnostics
+        };
+        let ids = if duplicate {
+            state.ids
+        }
+        else {
+            list.append(state.ids, fixture.id)
+        };
+        if fixture.profile.kind != "Gdtf" {
+            PatchState {
+                index: index + 1;
+                ids: ids;
+                occupied: state.occupied;
+                diagnostics: append_diag(diagnostics, "E_LIGHTING_PROFILE", "fixture `" + fixture.id + "` uses asset kind `" + fixture.profile.kind + "`, expected `Gdtf`");
+            }
+        }
+        else {
+            check_fixture_profile(index, ids, state.occupied, diagnostics, fixture, context)
+        }
+    }
+}
+
+fn validate_patch(descriptor: check::Descriptor, patch: Patch, _graph: check::GraphSummary, profiles: Map<GdtfProfileResult>) -> List<check::Diagnostic> {
+    let context = FixtureContext {
+        patch: descriptor.id;
+        profiles: profiles;
+    };
+    let initial = PatchState {
+        index: 0;
+        ids: [
+        ];
+        occupied: [
+        ];
+        diagnostics: [
+        ];
+    };
+    let final = list.fold_with(patch.fixtures, initial, check_fixture, context);
+    final.diagnostics
+}
+
+fn check_asset(asset: check::Asset, profiles: Map<GdtfProfileResult>) -> List<check::Diagnostic> {
+    let empty: List<check::Diagnostic> = [
+    ];
+    if asset.kind != "Gdtf" {
+        empty
+    }
+    else {
+        let result_option = map.get(profiles, asset.locator);
+        if option.is_none(result_option) {
+            [
+                lighting_diag("E_LIGHTING_ASSET", "cannot load GDTF asset `" + asset.locator + "`: profile was not prepared"),
+            ]
+        }
+        else {
+            match option.value(result_option) {
+                GdtfProfileResult::Loaded {
+                    profile
+                }
+                => empty, GdtfProfileResult::Failed {
+                    path, error, io_message
+                }
+                => [
+                    lighting_diag("E_LIGHTING_ASSET", "cannot load GDTF asset `" + path + "`: " + error),
+                ],
+            }
+        }
+    }
+}
+
+fn validate_assets(graph: check::GraphSummary, profiles: Map<GdtfProfileResult>) -> List<check::Diagnostic> {
+    list.flat_map_with(graph.assets, check_asset, profiles)
+}

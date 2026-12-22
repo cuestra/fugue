@@ -11,7 +11,47 @@ use std::path::Path;
 
 use fugue_compiler::{CompiledAsset, PackageRegistry, ValidatorDeclaration};
 use fugue_ir::{ExecutionClass, Graph, StructureValue};
+use fugue_lighting::{
+    ChannelFunction, GdtfError, GdtfMode as RustGdtfMode, GdtfProfile as RustGdtfProfile,
+};
 use fugue_pure::{EvalLimits, FugueValue, FunctionEnv, PureType, PureValue};
+
+#[derive(Clone, Debug, PartialEq, FugueValue)]
+struct GdtfChannel {
+    name: String,
+    offset: i64,
+    function: String,
+    fine: bool,
+    minimum: Option<f64>,
+    maximum: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, FugueValue)]
+struct GdtfMode {
+    name: String,
+    footprint: i64,
+    channels: Vec<GdtfChannel>,
+}
+
+#[derive(Clone, Debug, PartialEq, FugueValue)]
+struct GdtfProfile {
+    fixture_type_id: String,
+    name: String,
+    manufacturer: String,
+    modes: Vec<GdtfMode>,
+}
+
+#[derive(Clone, Debug, PartialEq, FugueValue)]
+enum GdtfProfileResult {
+    Loaded {
+        profile: GdtfProfile,
+    },
+    Failed {
+        path: String,
+        error: String,
+        io_message: String,
+    },
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, FugueValue)]
 struct SummaryStructure {
@@ -141,7 +181,7 @@ pub fn validate(
             Some(kind) => {
                 let prepared = prepared_assets
                     .entry(kind.clone())
-                    .or_insert_with(|| prepare_assets(kind, assets, asset_root));
+                    .or_insert_with(|| prepare_assets(kind, graph, assets, asset_root));
                 match prepared {
                     Ok(value) => Some(value.clone()),
                     Err(message) => {
@@ -350,10 +390,110 @@ fn normalize_schema(schema: &str) -> String {
 
 fn prepare_assets(
     kind: &str,
-    _assets: &[CompiledAsset],
-    _asset_root: &Path,
+    graph: &Graph,
+    assets: &[CompiledAsset],
+    asset_root: &Path,
 ) -> Result<PureValue, String> {
-    Err(format!("asset kind `{kind}` has no registered preparer"))
+    match kind {
+        "Gdtf" => prepare_gdtf(graph, assets, asset_root),
+        _ => Err(format!("asset kind `{kind}` has no registered preparer")),
+    }
+}
+
+fn prepare_gdtf(
+    graph: &Graph,
+    assets: &[CompiledAsset],
+    asset_root: &Path,
+) -> Result<PureValue, String> {
+    let mut locators = std::collections::BTreeSet::new();
+    for asset in assets {
+        if asset.kind == "Gdtf" {
+            locators.insert(asset.path.clone());
+        }
+    }
+    for structure in &graph.structures {
+        collect_gdtf_assets(&structure.value, &mut locators);
+    }
+    let mut result = BTreeMap::new();
+    for locator in locators {
+        let path = Path::new(&locator);
+        let resolved = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            asset_root.join(path)
+        };
+        let prepared = match fugue_lighting::fugue_gdtf::load_path(&resolved) {
+            Ok(profile) => GdtfProfileResult::Loaded {
+                profile: convert_profile(&profile),
+            },
+            Err(error) => {
+                let io_message = match &error {
+                    GdtfError::Io(message) => message.clone(),
+                    _ => String::new(),
+                };
+                GdtfProfileResult::Failed {
+                    path: resolved.to_string_lossy().into_owned(),
+                    error: error.to_string(),
+                    io_message,
+                }
+            }
+        };
+        result.insert(locator, prepared.to_pure());
+    }
+    Ok(PureValue::Map(result))
+}
+
+fn collect_gdtf_assets(value: &StructureValue, locators: &mut std::collections::BTreeSet<String>) {
+    match value {
+        StructureValue::Asset(asset) if asset.kind == "Gdtf" => {
+            locators.insert(asset.locator.clone());
+        }
+        StructureValue::Record(fields) => {
+            for value in fields.values() {
+                collect_gdtf_assets(value, locators);
+            }
+        }
+        StructureValue::List(values) => {
+            for value in values {
+                collect_gdtf_assets(value, locators);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn convert_profile(profile: &RustGdtfProfile) -> GdtfProfile {
+    GdtfProfile {
+        fixture_type_id: profile.fixture_type_id.clone(),
+        name: profile.name.clone(),
+        manufacturer: profile.manufacturer.clone(),
+        modes: profile.modes.iter().map(convert_mode).collect(),
+    }
+}
+
+fn convert_mode(mode: &RustGdtfMode) -> GdtfMode {
+    GdtfMode {
+        name: mode.name.clone(),
+        footprint: i64::from(mode.footprint),
+        channels: mode.channels.iter().map(convert_channel).collect(),
+    }
+}
+
+fn convert_channel(channel: &fugue_lighting::GdtfChannel) -> GdtfChannel {
+    GdtfChannel {
+        name: channel.name.clone(),
+        offset: i64::from(channel.offset),
+        function: match channel.function {
+            ChannelFunction::Pan => "pan",
+            ChannelFunction::Tilt => "tilt",
+            ChannelFunction::Dimmer => "dimmer",
+            ChannelFunction::Other => "other",
+        }
+        .to_owned(),
+        fine: channel.fine,
+        minimum: channel.minimum,
+        maximum: channel.maximum,
+    }
 }
 
 fn summary_value(graph: &Graph, assets: &[CompiledAsset]) -> PureValue {

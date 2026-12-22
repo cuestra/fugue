@@ -4,7 +4,7 @@ pub mod lsp;
 pub mod packages;
 pub mod semver_native;
 pub mod ui_server;
-pub mod validators;
+pub use fugue_validators as validators;
 
 // `fugue` command-line frontend.
 //
@@ -530,19 +530,6 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
     let packages = packages::load_with_modules(&file, &package_options, &modules(&registry))?;
     let output = compile_file_with_packages("fugue", file, &source, &registry, &packages);
     let lighting_asset_root = asset_root_for(&path, asset_root.as_deref());
-    let mut lighting_diagnostics = output
-        .graph
-        .as_ref()
-        .map(|graph| fugue_lighting::patch::validate_graph(graph, &lighting_asset_root))
-        .unwrap_or_default();
-    lighting_diagnostics.extend(fugue_lighting::patch::validate_assets(
-        &output
-            .assets
-            .iter()
-            .map(fugue_compiler::CompiledAsset::asset_ref)
-            .collect::<Vec<_>>(),
-        &lighting_asset_root,
-    ));
     let validator_diagnostics = output
         .graph
         .as_ref()
@@ -552,10 +539,8 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
     match command.as_str() {
         "check" => {
             render_diagnostics(&output);
-            render_lighting_diagnostics(&lighting_diagnostics);
             render_validator_diagnostics(&validator_diagnostics);
             let errors = output.has_errors()
-                || !lighting_diagnostics.is_empty()
                 || !validator_diagnostics.is_empty()
                 || (deny_warnings
                     && output
@@ -570,12 +555,8 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
         }
         "preflight" => {
             render_diagnostics(&output);
-            render_lighting_diagnostics(&lighting_diagnostics);
             render_validator_diagnostics(&validator_diagnostics);
-            if output.has_errors()
-                || !lighting_diagnostics.is_empty()
-                || !validator_diagnostics.is_empty()
-            {
+            if output.has_errors() || !validator_diagnostics.is_empty() {
                 return Ok(ExitCode::from(1));
             }
             let Some(graph) = output.graph.as_ref() else {
@@ -683,12 +664,8 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
         }
         "inspect" => {
             render_diagnostics(&output);
-            render_lighting_diagnostics(&lighting_diagnostics);
             render_validator_diagnostics(&validator_diagnostics);
-            if output.has_errors()
-                || !lighting_diagnostics.is_empty()
-                || !validator_diagnostics.is_empty()
-            {
+            if output.has_errors() || !validator_diagnostics.is_empty() {
                 return Ok(ExitCode::from(1));
             }
             print_inspect(&output, json);
@@ -696,12 +673,8 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
         }
         "build" => {
             render_diagnostics(&output);
-            render_lighting_diagnostics(&lighting_diagnostics);
             render_validator_diagnostics(&validator_diagnostics);
-            if output.has_errors()
-                || !lighting_diagnostics.is_empty()
-                || !validator_diagnostics.is_empty()
-            {
+            if output.has_errors() || !validator_diagnostics.is_empty() {
                 return Ok(ExitCode::from(1));
             }
             print_build(&output, json);
@@ -709,12 +682,8 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
         }
         "viz" => {
             render_diagnostics(&output);
-            render_lighting_diagnostics(&lighting_diagnostics);
             render_validator_diagnostics(&validator_diagnostics);
-            if output.has_errors()
-                || !lighting_diagnostics.is_empty()
-                || !validator_diagnostics.is_empty()
-            {
+            if output.has_errors() || !validator_diagnostics.is_empty() {
                 return Ok(ExitCode::from(1));
             }
             let Some(graph) = output.graph.as_ref() else {
@@ -796,12 +765,8 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
         }
         "sim" => {
             render_diagnostics(&output);
-            render_lighting_diagnostics(&lighting_diagnostics);
             render_validator_diagnostics(&validator_diagnostics);
-            if output.has_errors()
-                || !lighting_diagnostics.is_empty()
-                || !validator_diagnostics.is_empty()
-            {
+            if output.has_errors() || !validator_diagnostics.is_empty() {
                 return Ok(ExitCode::from(1));
             }
             let Some(graph) = output.graph.as_ref() else {
@@ -844,12 +809,8 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
         }
         "run" => {
             render_diagnostics(&output);
-            render_lighting_diagnostics(&lighting_diagnostics);
             render_validator_diagnostics(&validator_diagnostics);
-            if output.has_errors()
-                || !lighting_diagnostics.is_empty()
-                || !validator_diagnostics.is_empty()
-            {
+            if output.has_errors() || !validator_diagnostics.is_empty() {
                 return Ok(ExitCode::from(1));
             }
             let Some(graph) = output.graph.as_ref() else {
@@ -1049,12 +1010,6 @@ fn read_source(path: &str) -> Result<String, String> {
 fn render_diagnostics(output: &CompileOutput) {
     for diagnostic in &output.diagnostics {
         render_diagnostic(&output.source_map, diagnostic);
-    }
-}
-
-fn render_lighting_diagnostics(diagnostics: &[fugue_lighting::patch::LightingDiagnostic]) {
-    for diagnostic in diagnostics {
-        println!("{}", diagnostic);
     }
 }
 

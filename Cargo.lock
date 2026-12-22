@@ -2696,6 +2696,7 @@ dependencies = [
  "fugue-spatial",
  "fugue-ui",
  "fugue-ui-web",
+ "fugue-validators",
  "fugue-venue",
  "fugue-viz",
  "semver",
@@ -2839,6 +2840,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fugue-validators"
+version = "0.1.0"
+dependencies = [
+ "fugue-compiler",
+ "fugue-ir",
+ "fugue-lighting",
+ "fugue-pure",
+]
+
+[[package]]
 name = "fugue-venue"
 version = "0.1.0"
 dependencies = [
@@ -2846,6 +2857,7 @@ dependencies = [
  "fugue-ir",
  "fugue-lighting",
  "fugue-pure",
+ "fugue-validators",
 ]
 
 [[package]]
