@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-#[cfg(not(feature = "cpal-backend"))]
 use fugue_media::{AudioBuffer, AudioFormat, encode_wav};
 
 fn example_path(name: &str) -> String {
@@ -231,17 +230,14 @@ node foh;
 @foh music.gain <- level;
 @foh music.play <- playing;
 "#;
-    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+    let scratch = scratch_dir("audio-player-graph");
+    write_wav_frames(&scratch.join("tone.wav"), 480);
+    let root = scratch.to_str().unwrap();
     let (code, stdout, stderr) = run(
-        &[
-            "run",
-            "-",
-            "--virtual",
-            "--asset-root",
-            assets.to_str().unwrap(),
-        ],
+        &["run", "-", "--virtual", "--asset-root", root],
         Some(source),
     );
+    let _ = std::fs::remove_dir_all(&scratch);
     assert_eq!(code, 0, "stderr: {stderr}");
     assert!(stdout.contains("music [audio.player]"), "{stdout}");
     assert!(stdout.contains("asset=\"track\""), "{stdout}");
@@ -1159,8 +1155,14 @@ fn run_json_includes_outputs_and_effects() {
 
 #[test]
 fn audio_player_example_sequence_controls_gain_and_play() {
+    let scratch = scratch_dir("audio-player");
+    let assets = scratch.join("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    write_wav_frames(&assets.join("tone.wav"), 96_000);
     let path = example_path("audio-player.fugue");
-    let (code, stdout, stderr) = run(&["run", &path, "--virtual"], None);
+    let root = scratch.to_str().unwrap();
+    let (code, stdout, stderr) = run(&["run", &path, "--virtual", "--asset-root", root], None);
+    let _ = std::fs::remove_dir_all(&scratch);
     assert_eq!(code, 0, "stderr: {stderr}");
     assert!(stdout.contains("audio: players=1"), "{stdout}");
     assert!(stdout.contains("source_frames=96000"), "{stdout}");
@@ -1891,10 +1893,20 @@ fn run_sends_osc_effect_messages_to_a_loopback_sink() {
     assert_eq!(message.as_str(0), Some("universe"));
 }
 
-#[cfg(not(feature = "cpal-backend"))]
-fn write_test_wav(path: &std::path::Path) {
+fn scratch_dir(name: &str) -> PathBuf {
+    let scratch = std::env::temp_dir().join(format!(
+        "fugue-cli-{name}-{}-{}",
+        std::process::id(),
+        Instant::now().elapsed().as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    scratch
+}
+
+fn write_wav_frames(path: &std::path::Path, frames: usize) {
     let format = AudioFormat::new(48_000, 1);
-    let mut audio = AudioBuffer::silent(format, 480);
+    let mut audio = AudioBuffer::silent(format, frames);
     audio.channel_mut(0).unwrap().fill(0.25);
     std::fs::write(path, encode_wav(&audio).unwrap()).unwrap();
 }
@@ -1902,14 +1914,8 @@ fn write_test_wav(path: &std::path::Path) {
 #[cfg(not(feature = "cpal-backend"))]
 #[test]
 fn run_graph_audio_loads_an_asset_and_manages_its_lifecycle_without_a_device() {
-    let scratch = std::env::temp_dir().join(format!(
-        "fugue-cli-audio-{}-{}",
-        std::process::id(),
-        Instant::now().elapsed().as_nanos()
-    ));
-    let _ = std::fs::remove_dir_all(&scratch);
-    std::fs::create_dir_all(&scratch).unwrap();
-    write_test_wav(&scratch.join("tone.wav"));
+    let scratch = scratch_dir("audio");
+    write_wav_frames(&scratch.join("tone.wav"), 480);
     let source = r#"
 asset track: Audio = "tone.wav";
 
