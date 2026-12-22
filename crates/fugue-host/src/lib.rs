@@ -46,6 +46,66 @@ struct RunOptions {
     json: bool,
 }
 
+fn host_command(args: &[String]) -> Result<ExitCode, String> {
+    if args.first().map(String::as_str) != Some("new") {
+        return Err(
+            "`host` supports `host new DIR [--host-path PATH] [--module CRATE=MODULE]`".to_owned(),
+        );
+    }
+    let Some(directory) = args.get(1) else {
+        return Err("`host new` needs a directory".to_owned());
+    };
+    let mut host_path = "crates/fugue-host".to_owned();
+    let mut modules = Vec::new();
+    let mut index = 2;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--host-path" => {
+                index += 1;
+                host_path = args
+                    .get(index)
+                    .ok_or_else(|| "`--host-path` needs a path".to_owned())?
+                    .clone();
+            }
+            "--module" => {
+                index += 1;
+                modules.push(
+                    args.get(index)
+                        .ok_or_else(|| "`--module` needs CRATE=MODULE".to_owned())?
+                        .clone(),
+                );
+            }
+            other => return Err(format!("unknown `host new` option `{other}`")),
+        }
+        index += 1;
+    }
+    let manifest_dir = Path::new(directory);
+    std::fs::create_dir_all(manifest_dir.join("src"))
+        .map_err(|e| format!("cannot create `{directory}`: {e}"))?;
+    let project = Path::new(directory)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("fugue-host-app");
+    let mut cargo = format!(
+        "[package]\nname = \"{project}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nfugue-host = {{ path = \"{host_path}\" }}\n"
+    );
+    let mut with_calls = String::new();
+    for spec in &modules {
+        let (krate, module) = spec
+            .split_once('=')
+            .ok_or_else(|| format!("module `{spec}` must be CRATE=MODULE"))?;
+        cargo.push_str(&format!("{krate} = {{ path = \"../{krate}\" }}\n"));
+        with_calls.push_str(&format!("        .with_module({module})\n"));
+    }
+    std::fs::write(manifest_dir.join("Cargo.toml"), cargo).map_err(|e| e.to_string())?;
+    let main = format!(
+        "fn main() -> std::process::ExitCode {{\n    fugue_host::Host::new()\n{with_calls}        .run(std::env::args().skip(1))\n}}\n"
+    );
+    std::fs::write(manifest_dir.join("src/main.rs"), main).map_err(|e| e.to_string())?;
+    println!("created {}", manifest_dir.display());
+    Ok(ExitCode::SUCCESS)
+}
+
 fn run_source_tests(args: &[String], registry: &Registry) -> Result<ExitCode, String> {
     use fugue_compiler::SourceMap;
     use fugue_compiler::ast::Item;
@@ -220,6 +280,9 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
     }
     if command == "test" {
         return run_source_tests(&args[1..], &registry);
+    }
+    if command == "host" {
+        return host_command(&args[1..]);
     }
     let mut deny_warnings = false;
     let mut check = false;
@@ -2469,7 +2532,7 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue registry [--registry demo] [--json]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue test FILE... [--filter NAME] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
+        "fugue {}\n\nUsage:\n  fugue check FILE [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue registry [--registry demo] [--json]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue host new DIR [--host-path PATH] [--module CRATE=MODULE]\n  fugue test FILE... [--filter NAME] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
   fugue run FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue sim FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--sacn HOST:PORT] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue viz FILE [--output PATH] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.
 test runs pure test declarations in source files (or stdin with -).\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.
 --capability grants a host input capability declared by the source.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.
