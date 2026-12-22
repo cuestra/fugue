@@ -2587,9 +2587,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "fugue-bundle"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "semver",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fugue-cli"
 version = "0.1.0"
 dependencies = [
+ "fugue-bundle",
  "fugue-compiler",
  "fugue-demo",
  "fugue-dist",
@@ -2609,6 +2620,7 @@ dependencies = [
  "fugue-ui-web",
  "fugue-venue",
  "fugue-viz",
+ "rcgen",
  "semver",
  "serde_json",
  "tokio",
@@ -2667,6 +2679,9 @@ dependencies = [
  "fugue-sdk",
  "quinn",
  "rcgen",
+ "ring",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 
@@ -2682,6 +2697,7 @@ dependencies = [
 name = "fugue-host"
 version = "0.1.0"
 dependencies = [
+ "fugue-bundle",
  "fugue-compiler",
  "fugue-demo",
  "fugue-dist",
@@ -2702,6 +2718,7 @@ dependencies = [
  "fugue-venue",
  "fugue-viz",
  "semver",
+ "serde",
  "serde_json",
  "tokio",
  "toml 0.8.23",
