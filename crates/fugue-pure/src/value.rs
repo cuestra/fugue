@@ -208,6 +208,24 @@ impl FugueValue for u16 {
     }
 }
 
+impl FugueValue for u32 {
+    fn pure_type() -> PureType {
+        PureType::I64
+    }
+    fn to_pure(&self) -> PureValue {
+        PureValue::I64(i64::from(*self))
+    }
+    fn from_pure(value: &PureValue) -> Result<Self, ConversionError> {
+        match value {
+            PureValue::I64(number) if *number >= 0 && *number <= i64::from(u32::MAX) => {
+                Ok(*number as u32)
+            }
+            PureValue::I64(_) => Err(ConversionError::root("expected a u32-range integer")),
+            other => Err(mismatch(&Self::pure_type(), other)),
+        }
+    }
+}
+
 impl<T: FugueValue> FugueValue for Vec<T> {
     fn pure_type() -> PureType {
         PureType::List(Box::new(T::pure_type()))

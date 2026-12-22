@@ -2756,6 +2756,10 @@ dependencies = [
 [[package]]
 name = "fugue-script"
 version = "0.1.0"
+dependencies = [
+ "fugue-compiler",
+ "fugue-pure",
+]
 
 [[package]]
 name = "fugue-sdk"

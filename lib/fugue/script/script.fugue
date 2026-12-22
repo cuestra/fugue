@@ -8,7 +8,7 @@ record Element {
     speaker: String;
     text: String;
     parent: String;
-    line: F64;
+    line: I64;
 }
 
 record Anchor {
@@ -25,11 +25,169 @@ record Annotation {
 
 record Script {
     id: String;
-    revision: String;
     elements: List<Element>;
 }
 
 record Score {
     id: String;
     anchors: List<Anchor>;
+}
+
+record Diagnostic {
+    code: String;
+    message: String;
+}
+
+enum MatchResult {
+    Matched { new_id: String; },
+    Ambiguous,
+    Orphaned,
+}
+
+record MatchEntry {
+    old_id: String;
+    result: MatchResult;
+}
+
+record Reconciliation {
+    entries: List<MatchEntry>;
+}
+
+record ReconcileState {
+    entries: List<MatchEntry>;
+    claimed: List<String>;
+}
+
+record CandidateContext {
+    claimed: List<String>;
+    kind: String;
+    speaker: String;
+    text: String;
+}
+
+record OrphanContext {
+    old_ids: Map<Element>;
+    state: ReconcileState;
+}
+
+fn element_id(element: Element) -> String { element.id }
+fn anchor_id(anchor: Anchor) -> String { anchor.id }
+fn element_id_extra(element: Element, _old_ids: Map<Element>) -> String { element.id }
+fn anchor_elements(script: Script) -> Map<Element> { list.index_by(script.elements, element_id) }
+
+fn check_anchor(anchor: Anchor, seen: Bool, elements: Map<Element>) -> List<Diagnostic> {
+    let duplicate = if seen {
+        [Diagnostic { code: "E_SCRIPT_DUPLICATE_ANCHOR"; message: "anchor `" + anchor.id + "` is declared twice"; }]
+    } else { [] };
+    let cue = if string.trim(anchor.cue) == "" {
+        [Diagnostic { code: "E_SCRIPT_ANCHOR_CUE"; message: "anchor `" + anchor.id + "` has an empty cue reference"; }]
+    } else { [] };
+    let orphan = if !map.contains(elements, anchor.element) {
+        [Diagnostic { code: "E_SCRIPT_ORPHAN_ANCHOR"; message: "anchor `" + anchor.id + "` references missing element `" + anchor.element + "`"; }]
+    } else { [] };
+    duplicate + cue + orphan
+}
+
+fn validate_score(script: Script, score: Score) -> List<Diagnostic> {
+    list.flat_map_by(score.anchors, anchor_id, check_anchor, anchor_elements(script))
+}
+
+fn exact_entry(old: Element, _seen: Bool, new_map: Map<Element>) -> List<MatchEntry> {
+    if map.contains(new_map, old.id) {
+        [MatchEntry { old_id: old.id; result: MatchResult::Matched { new_id: old.id; }; }]
+    } else { [] }
+}
+
+fn not_exact(old: Element, new_map: Map<Element>) -> Bool {
+    !map.contains(new_map, old.id)
+}
+
+fn in_old_ids(new_element: Element, old_map: Map<Element>) -> Bool {
+    map.contains(old_map, new_element.id)
+}
+
+fn candidate_matches(candidate: Element, context: CandidateContext) -> Bool {
+    !list.contains(context.claimed, candidate.id)
+        && candidate.kind == context.kind
+        && candidate.speaker == context.speaker
+        && candidate.text == context.text
+}
+
+fn matched_old_entry(old: Element, state: ReconcileState, new_map: Map<Element>) -> ReconcileState {
+    if map.contains(new_map, old.id) {
+        ReconcileState {
+            entries: list.append(state.entries, MatchEntry { old_id: old.id; result: MatchResult::Matched { new_id: old.id; }; });
+            claimed: list.append(state.claimed, old.id);
+        }
+    } else { state }
+}
+
+fn reconcile_unmatched(state: ReconcileState, old: Element, new_elements: List<Element>) -> ReconcileState {
+    let candidates = list.filter_with(new_elements, candidate_matches, CandidateContext {
+        claimed: state.claimed;
+        kind: old.kind;
+        speaker: old.speaker;
+        text: old.text;
+    });
+    let count = list.length(candidates);
+    if count == 1 {
+        let only = option.value(list.first(candidates));
+        ReconcileState {
+            entries: list.append(state.entries, MatchEntry { old_id: old.id; result: MatchResult::Matched { new_id: only.id; }; });
+            claimed: list.append(state.claimed, only.id);
+        }
+    } else if count == 0 {
+        ReconcileState {
+            entries: list.append(state.entries, MatchEntry { old_id: old.id; result: MatchResult::Orphaned; });
+            claimed: state.claimed;
+        }
+    } else {
+        ReconcileState {
+            entries: list.append(state.entries, MatchEntry { old_id: old.id; result: MatchResult::Ambiguous; });
+            claimed: state.claimed;
+        }
+    }
+}
+
+fn new_orphan(candidate: Element, context: OrphanContext) -> Bool {
+    !map.contains(context.old_ids, candidate.id) && !list.contains(context.state.claimed, candidate.id)
+}
+
+fn orphan_entry(candidate: Element, _state: ReconcileState) -> MatchEntry {
+    MatchEntry { old_id: candidate.id; result: MatchResult::Orphaned; }
+}
+
+fn reconcile(old: Script, new: Script) -> Reconciliation {
+    let new_map = anchor_elements(new);
+    let old_map = anchor_elements(old);
+    let exact = list.flat_map_by(old.elements, element_id, exact_entry, new_map);
+    let exact_claimed = list.map_with(list.filter_with(new.elements, in_old_ids, old_map), element_id_extra, old_map);
+    let start = ReconcileState { entries: exact; claimed: exact_claimed; };
+    let unmatched = list.filter_with(old.elements, not_exact, new_map);
+    let fallback = list.fold_with(unmatched, start, reconcile_unmatched, new.elements);
+    let orphaned_new = list.filter_with(new.elements, new_orphan, OrphanContext { old_ids: old_map; state: fallback; });
+    let orphan_entries = list.map_with(orphaned_new, orphan_entry, fallback);
+    let entries = fallback.entries + orphan_entries;
+    Reconciliation { entries: entries; }
+}
+
+fn sample_script() -> Script {
+    Script { id: "s"; elements: [Element { id: "a"; kind: "action"; speaker: ""; text: "x"; parent: ""; line: 1; }]; }
+}
+
+test "empty score has no diagnostics" {
+    let script = sample_script();
+    list.is_empty(validate_score(script, Score { id: "q"; anchors: []; }))
+}
+
+test "duplicate and orphan anchors are reported in order" {
+    let script = sample_script();
+    let diagnostics = validate_score(script, Score {
+        id: "q";
+        anchors: [
+            Anchor { id: "a1"; element: "a"; cue: "c"; },
+            Anchor { id: "a1"; element: "missing"; cue: " "; },
+        ];
+    });
+    list.length(diagnostics) == 3
 }

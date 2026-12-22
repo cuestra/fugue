@@ -4,9 +4,13 @@
 //! and source line spans. It is data, never executable code. Annotations and
 //! scores are kept separate from the imported script.
 
-use std::collections::BTreeSet;
+use std::sync::{Mutex, OnceLock};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+use fugue_compiler::PackageRegistry;
+use fugue_compiler::pure::{EvalLimits, ExportHandle, FunctionEnv};
+use fugue_pure::FugueValue;
+
+#[derive(Clone, Debug, PartialEq, Eq, FugueValue)]
 pub struct Element {
     pub id: String,
     pub kind: String,
@@ -16,20 +20,20 @@ pub struct Element {
     pub line: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, FugueValue)]
 pub struct Script {
     pub id: String,
     pub elements: Vec<Element>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, FugueValue)]
 pub struct Anchor {
     pub id: String,
     pub element: String,
     pub cue: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, FugueValue)]
 pub struct Score {
     pub id: String,
     pub anchors: Vec<Anchor>,
@@ -147,105 +151,115 @@ pub struct Reconciliation {
     pub orphaned: Vec<String>,
 }
 
+mod typed {
+    use super::FugueValue;
+    #[derive(Clone, Debug, FugueValue)]
+    pub struct Diagnostic {
+        pub code: String,
+        pub message: String,
+    }
+    #[derive(Clone, Debug, FugueValue)]
+    pub enum MatchResult {
+        Matched { new_id: String },
+        Ambiguous,
+        Orphaned,
+    }
+    #[derive(Clone, Debug, FugueValue)]
+    pub struct MatchEntry {
+        pub old_id: String,
+        pub result: MatchResult,
+    }
+    #[derive(Clone, Debug, FugueValue)]
+    pub struct Reconciliation {
+        pub entries: Vec<MatchEntry>,
+    }
+}
+
+type ValidateHandle = ExportHandle<(Script, Score), Vec<typed::Diagnostic>>;
+type ReconcileHandle = ExportHandle<(Script, Script), typed::Reconciliation>;
+
+struct ScriptPolicy {
+    env: Mutex<FunctionEnv>,
+    limits: EvalLimits,
+    validate_score: ValidateHandle,
+    reconcile: ReconcileHandle,
+}
+
+const SOURCE: &str = include_str!("../../../lib/fugue/script/script.fugue");
+
+impl ScriptPolicy {
+    fn load() -> Result<Self, String> {
+        let mut registry = PackageRegistry::stdlib();
+        registry
+            .register_source_package("script", SOURCE)
+            .map_err(|e| e.message)?;
+        let mut env = FunctionEnv::new(&registry);
+        if let Some(error) = env.check_package("script").first() {
+            return Err(error.to_string());
+        }
+        let validate_score = env
+            .resolve_export::<(Script, Score), Vec<typed::Diagnostic>>("script", "validate_score")
+            .map_err(|e| e.to_string())?;
+        let reconcile = env
+            .resolve_export::<(Script, Script), typed::Reconciliation>("script", "reconcile")
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            env: Mutex::new(env),
+            limits: EvalLimits::default(),
+            validate_score,
+            reconcile,
+        })
+    }
+}
+
+fn policy() -> &'static ScriptPolicy {
+    static POLICY: OnceLock<ScriptPolicy> = OnceLock::new();
+    POLICY.get_or_init(|| ScriptPolicy::load().expect("bundled script package loads"))
+}
+
+fn script_code(code: &str) -> &'static str {
+    match code {
+        "E_SCRIPT_DUPLICATE_ANCHOR" => "E_SCRIPT_DUPLICATE_ANCHOR",
+        "E_SCRIPT_ANCHOR_CUE" => "E_SCRIPT_ANCHOR_CUE",
+        "E_SCRIPT_ORPHAN_ANCHOR" => "E_SCRIPT_ORPHAN_ANCHOR",
+        other => panic!("unexpected script diagnostic code `{other}`"),
+    }
+}
+
 pub fn reconcile(old: &Script, new: &Script) -> Reconciliation {
+    let policy = policy();
+    let handle = policy.reconcile.clone();
+    let mut env = policy.env.lock().expect("script policy lock");
+    let typed_reconciliation = env
+        .call_export(&handle, (old.clone(), new.clone()), &policy.limits)
+        .unwrap_or_else(|error| panic!("script reconcile failed: {error}"));
+    drop(env);
     let mut result = Reconciliation::default();
-    let mut new_ids = BTreeSet::new();
-    let mut old_ids = BTreeSet::new();
-    for element in &old.elements {
-        old_ids.insert(element.id.as_str());
-    }
-    for element in &new.elements {
-        new_ids.insert(element.id.as_str());
-    }
-    for element in &old.elements {
-        if new_ids.contains(element.id.as_str()) {
-            result
-                .matched
-                .push((element.id.clone(), element.id.clone()));
-        }
-    }
-    let mut used_new = result
-        .matched
-        .iter()
-        .map(|(_, new)| new.clone())
-        .collect::<BTreeSet<_>>();
-    let mut matched_old = result
-        .matched
-        .iter()
-        .map(|(old, _)| old.clone())
-        .collect::<BTreeSet<_>>();
-    for old_element in &old.elements {
-        if matched_old.contains(&old_element.id) {
-            continue;
-        }
-        let candidates = new
-            .elements
-            .iter()
-            .filter(|candidate| {
-                !used_new.contains(&candidate.id)
-                    && candidate.kind == old_element.kind
-                    && candidate.speaker == old_element.speaker
-                    && candidate.text == old_element.text
-            })
-            .collect::<Vec<_>>();
-        match candidates.as_slice() {
-            [only] => {
-                result
-                    .matched
-                    .push((old_element.id.clone(), only.id.clone()));
-                matched_old.insert(old_element.id.clone());
-                used_new.insert(only.id.clone());
-            }
-            [] => {
-                result.orphaned.push(old_element.id.clone());
-                matched_old.insert(old_element.id.clone());
-            }
-            _ => {
-                result.ambiguous.push(old_element.id.clone());
-                matched_old.insert(old_element.id.clone());
-            }
-        }
-    }
-    for element in &new.elements {
-        if !old_ids.contains(element.id.as_str()) && !used_new.contains(&element.id) {
-            result.orphaned.push(element.id.clone());
+    for entry in typed_reconciliation.entries {
+        match entry.result {
+            typed::MatchResult::Matched { new_id } => result.matched.push((entry.old_id, new_id)),
+            typed::MatchResult::Ambiguous => result.ambiguous.push(entry.old_id),
+            typed::MatchResult::Orphaned => result.orphaned.push(entry.old_id),
         }
     }
     result
 }
 
 pub fn validate_score(script: &Script, score: &Score) -> Vec<ScriptDiagnostic> {
-    let mut diagnostics = Vec::new();
-    let element_ids = script
-        .elements
-        .iter()
-        .map(|element| element.id.as_str())
-        .collect::<BTreeSet<_>>();
-    let mut anchor_ids = BTreeSet::new();
-    for anchor in &score.anchors {
-        if !anchor_ids.insert(anchor.id.as_str()) {
-            diagnostics.push(ScriptDiagnostic {
-                code: "E_SCRIPT_DUPLICATE_ANCHOR",
-                message: format!("anchor `{}` is declared twice", anchor.id),
-            });
-        }
-        if anchor.cue.trim().is_empty() {
-            diagnostics.push(ScriptDiagnostic {
-                code: "E_SCRIPT_ANCHOR_CUE",
-                message: format!("anchor `{}` has an empty cue reference", anchor.id),
-            });
-        }
-        if !element_ids.contains(anchor.element.as_str()) {
-            diagnostics.push(ScriptDiagnostic {
-                code: "E_SCRIPT_ORPHAN_ANCHOR",
-                message: format!(
-                    "anchor `{}` references missing element `{}`",
-                    anchor.id, anchor.element
-                ),
-            });
-        }
-    }
+    let policy = policy();
+    let handle = policy.validate_score.clone();
+    let mut env = policy.env.lock().expect("script policy lock");
+    let diagnostics = env
+        .call_export(&handle, (script.clone(), score.clone()), &policy.limits)
+        .unwrap_or_else(|error| panic!("script validation failed: {error}"));
+    drop(env);
     diagnostics
+        .into_iter()
+        .map(|item| ScriptDiagnostic {
+            code: script_code(&item.code),
+            message: item.message,
+        })
+        .collect()
 }
 
 #[cfg(test)]

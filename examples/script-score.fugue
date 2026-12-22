@@ -4,7 +4,6 @@ import script;
 
 structure show_script: script::Script = script::Script {
     id: "show-script";
-    revision: "1";
     elements: [
         script::Element {
             id: "line-1";
