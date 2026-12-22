@@ -5,4 +5,10 @@ language = "0.4"
 description = "Fugue spatial records, transforms and aim modules"
 
 [exports]
-modules = ["scene", "transform", "aim", "fixture"]
+modules = ["scene", "validation", "transform", "aim", "fixture"]
+
+[[validators]]
+name = "spatial.scene"
+schema = "spatial::Scene"
+function = "validate_scene"
+order = 10

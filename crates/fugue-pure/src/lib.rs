@@ -1524,6 +1524,7 @@ impl<'a> Checker<'a> {
             "string.is_empty" => Some("string.is_empty"),
             "string.starts_with" => Some("string.starts_with"),
             "string.ends_with" => Some("string.ends_with"),
+            "string.contains" => Some("string.contains"),
             "string.join" => Some("string.join"),
             "string.from_i64" => Some("string.from_i64"),
             "string.from_f64" => Some("string.from_f64"),
@@ -1858,7 +1859,10 @@ impl<'a> Checker<'a> {
                 span,
             });
         }
-        if builtin == "string.starts_with" || builtin == "string.ends_with" {
+        if builtin == "string.starts_with"
+            || builtin == "string.ends_with"
+            || builtin == "string.contains"
+        {
             expect_arity(2)?;
             let text = self.check_expr(&args[0].value, Some(&PureType::String))?;
             let part = self.check_expr(&args[1].value, Some(&PureType::String))?;
@@ -3619,6 +3623,10 @@ impl FunctionEnv {
             ("string.ends_with", [PureValue::String(s), PureValue::String(suffix)]) => {
                 state.work(s.len(), span)?;
                 Ok(PureValue::Bool(s.ends_with(suffix)))
+            }
+            ("string.contains", [PureValue::String(s), PureValue::String(part)]) => {
+                state.work(s.len(), span)?;
+                Ok(PureValue::Bool(s.contains(part)))
             }
             ("string.join", [PureValue::List(items), PureValue::String(sep)]) => {
                 let mut parts = Vec::with_capacity(items.len());
