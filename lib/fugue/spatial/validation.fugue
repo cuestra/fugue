@@ -1,0 +1,199 @@
+// Scene descriptor validation policy. The host supplies the typed scene
+// payload, its descriptor identity and a read-only graph summary.
+
+record CheckContext {
+    scene: String;
+    graph: check::GraphSummary;
+}
+
+record PropertyContext {
+    scene: String;
+    object: String;
+    graph: check::GraphSummary;
+}
+
+record ParentContext {
+    scene: String;
+    objects: Map<Object>;
+}
+
+record CycleContext {
+    scene: String;
+    objects: Map<Object>;
+    steps: List<Object>;
+}
+
+record CycleState {
+    current: String;
+    seen: List<String>;
+    cycle: Bool;
+    done: Bool;
+}
+
+fn scene_diag(code: String, message: String) -> List<check::Diagnostic> {
+    [
+        check::Diagnostic {
+            code: code;
+            message: message;
+        },
+    ]
+}
+
+fn object_id(object: Object) -> String {
+    object.id
+}
+fn property_name(property: Property) -> String {
+    property.name
+}
+
+fn port_matches(port: check::Port, wanted: String) -> Bool {
+    port.operator + "." + port.port == wanted
+}
+
+fn port_exists(graph: check::GraphSummary, wanted: String) -> Bool {
+    option.is_some(list.find_with(graph.ports, port_matches, wanted))
+}
+
+fn check_property(property: Property, seen: Bool, context: PropertyContext) -> List<check::Diagnostic> {
+    let prefix = "scene `" + context.scene + "` object `" + context.object + "` property `" + property.name + "`";
+    let duplicate = if seen {
+        scene_diag("E_SCENE_PROPERTY", "scene `" + context.scene + "` object `" + context.object + "` declares property `" + property.name + "` twice")
+    }
+    else {
+        [
+        ]
+    };
+    let port = if !string.contains(property.port, ".") {
+        scene_diag("E_SCENE_PORT", prefix + " port `" + property.port + "` is not an endpoint")
+    }
+    else if !port_exists(context.graph, property.port) {
+        scene_diag("E_SCENE_PORT", prefix + " names missing port `" + property.port + "`")
+    }
+    else {
+        [
+        ]
+    };
+    duplicate + port
+}
+
+fn check_object(object: Object, seen: Bool, context: CheckContext) -> List<check::Diagnostic> {
+    let duplicate = if seen {
+        scene_diag("E_SCENE_DUPLICATE_ID", "scene `" + context.scene + "` declares object `" + object.id + "` twice")
+    }
+    else {
+        [
+        ]
+    };
+    let schema = if string.trim(object.schema) == "" {
+        scene_diag("E_SCENE_SCHEMA", "scene `" + context.scene + "` object `" + object.id + "` has an empty schema")
+    }
+    else {
+        [
+        ]
+    };
+    let property_context = PropertyContext {
+        scene: context.scene;
+        object: object.id;
+        graph: context.graph;
+    };
+    let properties = list.flat_map_by(object.properties, property_name, check_property, property_context);
+    duplicate + schema + properties
+}
+
+fn check_parent(object: Object, context: ParentContext) -> List<check::Diagnostic> {
+    if object.parent != "" && !map.contains(context.objects, object.parent) {
+        scene_diag("E_SCENE_PARENT", "scene `" + context.scene + "` object `" + object.id + "` names missing parent `" + object.parent + "`")
+    }
+    else {
+        [
+        ]
+    }
+}
+
+fn step_cycle(state: CycleState, _object: Object, context: CycleContext) -> CycleState {
+    if state.done {
+        state
+    }
+    else if !map.contains(context.objects, state.current) {
+        CycleState {
+            current: state.current;
+            seen: state.seen;
+            cycle: state.cycle;
+            done: true;
+        }
+    }
+    else {
+        let parent_object = option.value(map.get(context.objects, state.current));
+        let parent = parent_object.parent;
+        if parent == "" {
+            CycleState {
+                current: state.current;
+                seen: state.seen;
+                cycle: state.cycle;
+                done: true;
+            }
+        }
+        else if list.contains(state.seen, state.current) {
+            CycleState {
+                current: state.current;
+                seen: state.seen;
+                cycle: true;
+                done: true;
+            }
+        }
+        else {
+            CycleState {
+                current: parent;
+                seen: list.append(state.seen, state.current);
+                cycle: false;
+                done: false;
+            }
+        }
+    }
+}
+
+fn check_cycle(object: Object, context: CycleContext) -> List<check::Diagnostic> {
+    let initial = CycleState {
+        current: object.id;
+        seen: [
+        ];
+        cycle: false;
+        done: false;
+    };
+    let final = list.fold_with(context.steps, initial, step_cycle, context);
+    if final.cycle {
+        scene_diag("E_SCENE_CYCLE", "scene `" + context.scene + "` object `" + object.id + "` has a cyclic parent chain")
+    }
+    else {
+        [
+        ]
+    }
+}
+
+fn validate_scene(descriptor: check::Descriptor, scene: Scene, graph: check::GraphSummary) -> List<check::Diagnostic> {
+    let scene_id = descriptor.id;
+    let context = CheckContext {
+        scene: scene_id;
+        graph: graph;
+    };
+    let objects = list.index_by(scene.objects, object_id);
+    let ordered = map.values(objects);
+    let object_diagnostics = list.flat_map_by(scene.objects, object_id, check_object, context);
+    let parent_diagnostics = list.flat_map_with(ordered, check_parent, ParentContext {
+        scene: scene_id;
+        objects: objects;
+    });
+    let steps: List<Object> = if list.is_empty(scene.objects) {
+        [
+        ]
+    }
+    else {
+        list.append(scene.objects, option.value(list.first(scene.objects)))
+    };
+    let cycle_diagnostics = list.flat_map_with(ordered, check_cycle, CycleContext {
+        scene: scene_id;
+        objects: objects;
+        steps: steps;
+    });
+    object_diagnostics + parent_diagnostics + cycle_diagnostics
+}

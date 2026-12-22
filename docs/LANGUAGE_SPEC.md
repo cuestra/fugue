@@ -529,9 +529,9 @@ variants must be covered. Missing/duplicate arms produce `E_PURE_MATCH`.
 
 String built-ins are deterministic and locale-independent: `string.length`
 returns UTF-8 byte length; `string.is_empty`, `string.starts_with`,
-`string.ends_with`, `string.join`, `string.from_i64` and `string.from_f64` are
-provided; `<`/`<=`/`>`/`>=` compare UTF-8 bytes. No slicing, normalization or
-Unicode segmentation is provided.
+`string.ends_with`, `string.contains`, `string.join`, `string.from_i64` and
+`string.from_f64` are provided; `<`/`<=`/`>`/`>=` compare UTF-8 bytes. No
+slicing, normalization or Unicode segmentation is provided.
 
 Pure tests use `test "name" { let ...; BoolExpression }`. They run on a fresh
 bounded evaluator with no graph or effects. `fugue test FILE...` reports test

@@ -92,6 +92,7 @@ fn length() -> I64 { string.length("éx") }
 fn parts() -> String { string.join(["a", "b"], "-") }
 fn prefix() -> Bool { string.starts_with("hello", "he") }
 fn suffix() -> Bool { string.ends_with("hello", "lo") }
+fn contains() -> Bool { string.contains("hello", "ell") }
 fn ordered() -> Bool { "a" < "b" }
 fn num(value: I64) -> String { string.from_i64(value) }
 fn real() -> String { string.from_f64(1.5) }
@@ -111,6 +112,10 @@ fn real() -> String { string.from_f64(1.5) }
     );
     assert_eq!(
         call(&registry, "suffix", vec![]).unwrap(),
+        PureValue::Bool(true)
+    );
+    assert_eq!(
+        call(&registry, "contains", vec![]).unwrap(),
         PureValue::Bool(true)
     );
     assert_eq!(
