@@ -858,9 +858,8 @@ fn builtin_registry(name: Option<&str>) -> Registry {
                 .expect("simulation operators register once");
             fugue_lighting::register_lighting_operators(&mut registry)
                 .expect("lighting operators register once");
-            registry
-                .register_pure(fugue_cli::semver_native::parse_function())
-                .expect("semver native pure function registers once");
+            fugue_cli::semver_native::register(&mut registry)
+                .expect("semver native module registers once");
             registry
         }
         Some(other) => panic!("validated registry `{other}` is not implemented"),

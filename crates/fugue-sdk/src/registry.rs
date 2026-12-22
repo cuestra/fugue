@@ -231,6 +231,7 @@ pub struct Registry {
     descriptors: BTreeMap<(String, String), Arc<OperatorDescriptor>>,
     asset_kinds: BTreeMap<String, AssetKindDescriptor>,
     pure_functions: BTreeMap<String, fugue_pure::NativeFunction>,
+    modules: Vec<crate::NativeModuleDescriptor>,
 }
 
 impl Default for Registry {
@@ -239,6 +240,7 @@ impl Default for Registry {
             descriptors: BTreeMap::new(),
             asset_kinds: BTreeMap::new(),
             pure_functions: BTreeMap::new(),
+            modules: Vec::new(),
         };
         registry.asset_kinds.insert(
             "Audio".to_owned(),
@@ -273,6 +275,56 @@ impl Registry {
 
     pub fn pure_function(&self, name: &str) -> Option<&fugue_pure::NativeFunction> {
         self.pure_functions.get(name)
+    }
+
+    pub fn register_module(
+        &mut self,
+        descriptor: crate::NativeModuleDescriptor,
+        register: impl FnOnce(&mut Registry) -> Result<(), crate::ModuleError>,
+    ) -> Result<(), crate::ModuleError> {
+        if self
+            .modules
+            .iter()
+            .any(|module| module.name == descriptor.name)
+        {
+            return Err(crate::ModuleError::new(format!(
+                "native module `{}` is already registered",
+                descriptor.name
+            )));
+        }
+        let before_ops = self.descriptors.len();
+        let before_pure = self.pure_functions.len();
+        register(self)?;
+        let mut provided_ops: Vec<String> = self
+            .descriptors
+            .iter()
+            .skip(before_ops)
+            .map(|((kind, version), _)| format!("{kind}@{version}"))
+            .collect();
+        provided_ops.sort();
+        let mut provided_pure: Vec<String> = self
+            .pure_functions
+            .keys()
+            .skip(before_pure)
+            .cloned()
+            .collect();
+        provided_pure.sort();
+        if provided_ops != descriptor.operators || provided_pure != descriptor.pure_functions {
+            return Err(crate::ModuleError::new(format!(
+                "native module `{}` provided interfaces do not match its descriptor",
+                descriptor.name
+            )));
+        }
+        self.modules.push(descriptor);
+        Ok(())
+    }
+
+    pub fn modules(&self) -> impl Iterator<Item = &crate::NativeModuleDescriptor> {
+        self.modules.iter()
+    }
+
+    pub fn module(&self, name: &str) -> Option<&crate::NativeModuleDescriptor> {
+        self.modules.iter().find(|module| module.name == name)
     }
 
     /// Register an asset kind supplied by a native module. Source packages can

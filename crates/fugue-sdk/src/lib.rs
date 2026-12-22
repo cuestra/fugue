@@ -16,6 +16,7 @@
 
 pub mod audio;
 pub mod builder;
+pub mod module;
 pub mod registry;
 pub mod traits;
 pub mod wire;
@@ -33,3 +34,5 @@ pub use traits::{
     OperatorError, OutputBatch, OutputError, OutputIndex, OutputPortRef, PendingEffect,
 };
 pub use wire::{Wire, WireError};
+
+pub use module::{ModuleError, NativeModule, NativeModuleDescriptor, register_module};
