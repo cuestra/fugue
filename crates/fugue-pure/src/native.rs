@@ -3,7 +3,6 @@
 use std::fmt;
 use std::sync::Arc;
 
-use fugue_ir::Duration;
 use fugue_ir::pure::{NativeRequirement, NativeSignature, PureType, PureValue};
 
 pub type NativeCallback = Arc<dyn Fn(&[PureValue]) -> Result<PureValue, String> + Send + Sync>;
@@ -120,13 +119,4 @@ impl NativeDescriptor {
             callback: Arc::new(callback),
         }
     }
-}
-
-/// Convenience helper for simple scalar signatures.
-pub fn duration_unit() -> PureType {
-    PureType::Duration
-}
-
-pub fn value_duration_bytes(_value: &Duration) -> usize {
-    0
 }

@@ -329,7 +329,11 @@ fn compile_program(
         if !checked_packages.insert(package.clone()) || !packages.has_package(package) {
             continue;
         }
-        for error in crate::pure::check_package(packages, package) {
+        let mut package_env = crate::pure::FunctionEnv::new(packages);
+        for function in registry.pure_functions() {
+            package_env.add_native(function.clone());
+        }
+        for error in package_env.check_package(package) {
             diagnostics.push(CompileDiagnostic::error(
                 error.code,
                 match &error.function {
@@ -492,7 +496,13 @@ impl<'r> Lowerer<'r> {
         Self {
             registry,
             packages,
-            pure: crate::pure::FunctionEnv::new(packages),
+            pure: {
+                let mut env = crate::pure::FunctionEnv::new(packages);
+                for function in registry.pure_functions() {
+                    env.add_native(function.clone());
+                }
+                env
+            },
             pure_names: BTreeSet::new(),
             graph: Graph::new(name),
             symbols: BTreeMap::new(),
@@ -539,6 +549,9 @@ impl<'r> Lowerer<'r> {
                 }
             }
             self.pure = crate::pure::FunctionEnv::new(&local);
+            for function in self.registry.pure_functions() {
+                self.pure.add_native(function.clone());
+            }
         }
 
         for item in &program.items {
@@ -1362,11 +1375,34 @@ impl<'r> Lowerer<'r> {
         let key = format!("{}::{}", checked.package, checked.name);
         match self.pure.closure([key.clone()]) {
             Ok(functions) => {
-                for function in functions {
+                for function in &functions {
                     if !self.graph.pure_functions.iter().any(|existing| {
                         existing.package == function.package && existing.name == function.name
                     }) {
-                        self.graph.pure_functions.push(function);
+                        self.graph.pure_functions.push(function.clone());
+                    }
+                }
+                match self.pure.required_natives_for_functions(&functions) {
+                    Ok(requirements) => {
+                        if let Some(host_only) = requirements
+                            .iter()
+                            .find(|requirement| !requirement.reactive)
+                        {
+                            self.error(
+                                "E_NATIVE_REACTIVE",
+                                format!(
+                                    "native function `{}` is host-only and cannot be used in a lifted operator",
+                                    host_only.name
+                                ),
+                                span,
+                            );
+                            return None;
+                        }
+                        self.add_native_requirements(requirements);
+                    }
+                    Err(error) => {
+                        self.error(error.code, error.message, error.span.unwrap_or(span));
+                        return None;
                     }
                 }
             }
@@ -4198,7 +4234,7 @@ impl<'r> Lowerer<'r> {
             Vec::new()
         };
         self.handler_locals = outer_locals;
-        self.graph.handlers.push(Handler {
+        let handler = Handler {
             id,
             event: symbol.endpoint,
             payload_name: handler.payload.clone(),
@@ -4206,7 +4242,61 @@ impl<'r> Lowerer<'r> {
             bindings,
             actions,
             steps,
-        });
+        };
+        let mut reactive_exprs: Vec<crate::pure::PureExpr> = handler
+            .bindings
+            .iter()
+            .map(|binding| binding.value.clone())
+            .collect();
+        fn collect_action_exprs(action: &HandlerAction, out: &mut Vec<crate::pure::PureExpr>) {
+            for (_, value) in &action.arguments {
+                if let HandlerActionValue::Expression(expr) = value {
+                    out.push(expr.clone());
+                }
+            }
+            if let HandlerActionTarget::Schedule { actions, .. } = &action.target {
+                for action in actions {
+                    collect_action_exprs(action, out);
+                }
+            }
+        }
+        fn collect_step_exprs(steps: &[HandlerStep], out: &mut Vec<crate::pure::PureExpr>) {
+            for step in steps {
+                match step {
+                    HandlerStep::Action(action) => collect_action_exprs(action, out),
+                    HandlerStep::If {
+                        condition,
+                        then_branch,
+                        else_branch,
+                    } => {
+                        out.push(condition.clone());
+                        collect_step_exprs(then_branch, out);
+                        collect_step_exprs(else_branch, out);
+                    }
+                }
+            }
+        }
+        for action in &handler.actions {
+            collect_action_exprs(action, &mut reactive_exprs);
+        }
+        collect_step_exprs(&handler.steps, &mut reactive_exprs);
+        for expr in &reactive_exprs {
+            if let Some(host_only) = self
+                .expression_native_requirements(expr)
+                .into_iter()
+                .find(|requirement| !requirement.reactive)
+            {
+                self.error(
+                    "E_NATIVE_REACTIVE",
+                    format!(
+                        "native function `{}` is host-only and cannot be called from a handler",
+                        host_only.name
+                    ),
+                    expr.span,
+                );
+            }
+        }
+        self.graph.handlers.push(handler);
     }
 
     fn lower_handler_steps(
@@ -4292,19 +4382,63 @@ impl<'r> Lowerer<'r> {
 
     fn add_pure_expression(&mut self, expr: &crate::pure::PureExpr) {
         let roots = crate::pure::function_dependencies(expr);
-        if roots.is_empty() {
-            return;
-        }
-        let Ok(functions) = self.pure.closure(roots) else {
-            return;
+        let functions = if roots.is_empty() {
+            Vec::new()
+        } else {
+            match self.pure.closure(roots) {
+                Ok(functions) => functions,
+                Err(error) => {
+                    self.error(error.code, error.message, error.span.unwrap_or(expr.span));
+                    Vec::new()
+                }
+            }
         };
-        for function in functions {
+        for function in &functions {
             if !self.graph.pure_functions.iter().any(|existing| {
                 existing.package == function.package && existing.name == function.name
             }) {
-                self.graph.pure_functions.push(function);
+                self.graph.pure_functions.push(function.clone());
             }
         }
+        let mut requirements = match self.pure.required_natives(expr) {
+            Ok(requirements) => requirements,
+            Err(error) => {
+                self.error(error.code, error.message, error.span.unwrap_or(expr.span));
+                Vec::new()
+            }
+        };
+        match self.pure.required_natives_for_functions(&functions) {
+            Ok(found) => requirements.extend(found),
+            Err(error) => self.error(error.code, error.message, error.span.unwrap_or(expr.span)),
+        }
+        self.add_native_requirements(requirements);
+    }
+
+    fn add_native_requirements(&mut self, requirements: Vec<fugue_ir::NativeRequirement>) {
+        for requirement in requirements {
+            if !self.graph.native_requirements.iter().any(|existing| {
+                existing.name == requirement.name
+                    && existing.version == requirement.version
+                    && existing.interface_digest == requirement.interface_digest
+            }) {
+                self.graph.native_requirements.push(requirement);
+            }
+        }
+    }
+
+    fn expression_native_requirements(
+        &mut self,
+        expr: &crate::pure::PureExpr,
+    ) -> Vec<fugue_ir::NativeRequirement> {
+        let mut requirements = self.pure.required_natives(expr).unwrap_or_default();
+        let roots = crate::pure::function_dependencies(expr);
+        if !roots.is_empty()
+            && let Ok(functions) = self.pure.closure(roots)
+            && let Ok(found) = self.pure.required_natives_for_functions(&functions)
+        {
+            requirements.extend(found);
+        }
+        requirements
     }
 
     fn transform_handler_expr(
