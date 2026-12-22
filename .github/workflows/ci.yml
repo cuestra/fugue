@@ -15,6 +15,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
   GIT_CONFIG_COUNT: "1"
   GIT_CONFIG_KEY_0: init.defaultObjectFormat
   GIT_CONFIG_VALUE_0: sha256
@@ -48,6 +51,8 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
+    env:
+      CARGO_BUILD_JOBS: "2"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
