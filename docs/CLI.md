@@ -580,7 +580,9 @@ trip, plus registry and package introspection output.
   timing. The implemented subset is documented in `docs/LIGHTING.md`.
 * Explicit output/capture bindings, export inference and textual delayed edges.
 * `fugue deploy` and a live REPL plus richer editor features beyond
-  diagnostics and whole-document formatting.
+  diagnostics and whole-document formatting. The milestone-18 deployment
+  command and bundle contract is specified in §9 and
+  [`docs/DISTRIBUTED.md`](DISTRIBUTED.md) §§11–16, but is not implemented yet.
 * Canonical graph artifact serialization; `build --json` is a summary.
 * Complete parser error recovery.
 * `OperatorInstance::source` metadata population; diagnostic spans are already
@@ -596,3 +598,125 @@ and interface digests before compilation or execution; `fugue.lock` version 2
 records exact native entries. Cargo remains the resolver and builder for Rust
 dependencies. `fugue host new DIR` generates a project binary using the
 standard host command surface.
+
+## 9. Deployment commands and bundles (milestone 18 contract)
+
+**Status:** specified by FUG-41; implementation is FUG-42–46. These commands
+and the bundle format are **not implemented yet**. The normative bundle,
+node-state, trust, release-policy, protocol and error-code contract is in
+[`docs/DISTRIBUTED.md`](DISTRIBUTED.md) §§11–16; this section records the
+command surface, observable results and exit behavior for the CLI.
+
+### 9.1 Commands
+
+```text
+fugue bundle build FILE --out PATH [--node NAME] [--venue FILE] [--deployment FILE] \
+  [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] \
+  [--lockfile PATH] [--locked] [--json]
+fugue bundle verify BUNDLE [--json]
+fugue node serve --config FILE
+fugue deploy ADDR --node NAME --bundle BUNDLE --ca FILE --cert FILE --key FILE \
+  --expect-spki HEX [--json]
+fugue stop ADDR --node NAME --ca FILE --cert FILE --key FILE --expect-spki HEX [--json]
+fugue rollback ADDR --node NAME --ca FILE --cert FILE --key FILE --expect-spki HEX [--json]
+fugue status ADDR --node NAME --ca FILE --cert FILE --key FILE --expect-spki HEX [--json]
+```
+
+`fugue bundle build` packages the source, discovered source packages, assets,
+venue/deployment/binding documents, `fugue.lock`, native requirements and
+validator declarations into a deterministic manifest (`fugue-bundle.json`,
+`manifest_version = 1`) with per-entry BLAKE3 digests and a `content_hash`
+(bundle identity `blake3:<content_hash>`). `--node` defaults to `default` and
+must name the single target node. It includes no compiled graph, certificates
+or private keys; see DISTRIBUTED §11 for required fields, path rules, limits,
+hash scope and signature reservation.
+
+`fugue bundle verify` checks manifest version/fields, path safety, limits,
+entry digests, `content_hash` and signature reservation without a node. It
+prints the bundle name, version and digest, or the stable error code; `--json`
+emits `{ok, code?, message?, bundle?}`.
+
+`fugue node serve` runs the deployment node from a hand-configured TOML file:
+node name, listen address, data root, TLS CA/certificate/key and per-peer
+SPKI-to-identity/role/node-scope mappings (DISTRIBUTED §13.1). Node config is
+static; trust changes require a restart. The node stays alive when a deployment
+controller disconnects and resolves an in-flight switch from its journal.
+
+`fugue deploy` opens an authenticated deployment session to `ADDR`, verifies
+the server certificate against `--expect-spki`, uploads the bundle in bounded
+chunks, then runs verify, prepare and switch. It requires the `deploy`
+permission. On success the body is the new show, started from its initial
+state, with a short switch gap; the result reports `node`, `bundle` (name,
+version, digest), `previous` and `runtime:"running"`.
+
+`fugue stop`, `fugue rollback` and `fugue status` require the `stop`,
+`rollback` and `status` permissions respectively. `stop` applies the current
+bundle's `release` policy (`stop` or `hold`; DISTRIBUTED §14) and is idempotent
+when already stopped/idle. `rollback` switches to `previous` and starts it from
+its initial state; it fails with `E_DEPLOY_NO_ROLLBACK` when there is no
+previous bundle. `status` is read-only and returns the node's runtime state,
+transaction stage, `current`/`previous`/`last_good` identities, release policy,
+health, restart count and last error (DISTRIBUTED §12.4).
+
+All controller commands accept `--json` with `{ok, ...}` on success and
+`{ok:false, code, stage, message}` on failure. Text errors use the existing
+`error[CODE]: message` form.
+
+### 9.2 Exit codes
+
+These commands follow the table in §2 with this clarification:
+
+| Code | Meaning for deployment/bundle commands |
+|---|---|
+| `0` | command completed successfully (bundle built/verified; deploy switched and started; stop/rollback/status completed) |
+| `1` | bundle validation failure, remote rejection/failure, disconnect, node fault, or failed start/rollback; stable `E_*` code in text/JSON |
+| `2` | CLI usage error, local file I/O error, invalid node configuration, or missing required TLS/connection flag |
+
+After a disconnect during switching, `fugue deploy` exits 1 with a
+disconnect code; the controller must call `fugue status` to learn whether the
+new bundle is running, the previous bundle was restored, or the node is
+faulted. A node that fails to start a bundle applies the failed bundle's
+release policy and auto-restores the previous bundle when possible.
+
+### 9.3 Deployment error codes
+
+The following stable codes are shared with DISTRIBUTED §16; the full failure
+class and node outcome for each is normative there.
+
+| Code | CLI surface |
+|---|---|
+| `E_BUNDLE_MANIFEST` | `bundle build`/`verify` and remote verify reject malformed/invalid manifest or unsupported node count |
+| `E_BUNDLE_VERSION` | unsupported manifest version/feature |
+| `E_BUNDLE_PATH` | unsafe, duplicate, colliding, reserved or unlisted path/link |
+| `E_BUNDLE_LIMIT` | manifest size, entry count, per-file or total payload limit exceeded |
+| `E_BUNDLE_INCOMPLETE` | declared entry missing/truncated or bundle incomplete |
+| `E_BUNDLE_HASH` | entry digest or manifest content hash mismatch (altered/corrupt bundle) |
+| `E_BUNDLE_SIGNATURE` | signature unsupported/invalid, or required signature absent (reserved for FUG-34) |
+| `E_BUNDLE_RUNTIME` | node runtime version does not satisfy the bundle's `runtime` requirement |
+| `E_BUNDLE_NATIVE_MISSING` | required native module not linked on node |
+| `E_BUNDLE_NATIVE_VERSION` | linked native module version mismatch |
+| `E_BUNDLE_NATIVE_DIGEST` | linked native module interface digest mismatch |
+| `E_BUNDLE_PACKAGE` | bundled package/lock missing, stale, unresolvable or mismatched |
+| `E_BUNDLE_VALIDATOR` | required validator missing/mismatched or validator run failure |
+| `E_BUNDLE_COMPILE` | bundled source/packages fail compilation or core validation on node |
+| `E_BUNDLE_PREFLIGHT` | bundled venue/binding preflight fails on node |
+| `E_BUNDLE_ASSET` | bundled asset cannot be read/verified/prepared |
+| `E_DEPLOY_TLS` | TLS handshake/certificate failure (untrusted, expired, missing) |
+| `E_DEPLOY_IDENTITY` | certificate identity unmapped, misnamed node/principal or out of node scope |
+| `E_DEPLOY_FORBIDDEN` | authenticated identity lacks permission for deploy/stop/rollback/status |
+| `E_DEPLOY_PROTOCOL` | unsupported deployment protocol version, malformed/oversized frame or wrong namespace |
+| `E_DEPLOY_BUSY` | another transaction is active or command invalid in current state |
+| `E_DEPLOY_NO_ROLLBACK` | rollback has no previous bundle target |
+| `E_DEPLOY_DISCONNECT` | connection lost before/outside a transaction or during status |
+| `E_DEPLOY_DISCONNECT_RECEIVE` | disconnect during upload/receive; staging discarded, active unchanged |
+| `E_DEPLOY_DISCONNECT_VERIFY` | disconnect during checking/verify; active unchanged |
+| `E_DEPLOY_DISCONNECT_PREPARE` | disconnect during prepare; active unchanged |
+| `E_DEPLOY_DISCONNECT_SWITCH` | disconnect during switch; sender must check status, node resolves journal |
+| `E_DEPLOY_DISCONNECT_STOP` | disconnect during stop; node reconciles journal |
+| `E_DEPLOY_DISCONNECT_ROLLBACK` | disconnect during rollback; node reconciles journal |
+| `E_DEPLOY_START` | new/target bundle fails to start; policy applied and previous auto-restored if available |
+| `E_DEPLOY_ROLLBACK` | failed restore/rollback; node faulted, pointers retained for intervention |
+| `E_DEPLOY_RUNTIME` | active show runtime fault; policy applied and restore attempted |
+| `E_DEPLOY_RELEASE` | safe/stop output command failed during release/transition; best-effort continue, health degraded |
+| `E_DEPLOY_STORAGE` | node state/bundle storage I/O or corruption; fail closed/faulted |
+| `E_NODE_CRASH` | node crashed/restarted unexpectedly; reported by status after §12.3 recovery |
