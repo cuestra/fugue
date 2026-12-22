@@ -175,3 +175,24 @@ fn large_resolution() {
     let result = policy.resolve(&p, &g, &v, Some(&d)).unwrap();
     assert_eq!(result.bindings.len(), 1000);
 }
+
+#[test]
+fn observed_parity() {
+    let mut policy = VenuePolicy::load().unwrap();
+    let (_, mut v, _, mut o) = fixture(3);
+    v.devices[0].capabilities.push("tilt".into());
+    o.devices[0].capabilities = vec!["tilt".into(), "pan".into(), "pan".into()];
+    assert!(policy.compare_observed(&v, &o).unwrap().is_empty());
+    o.venue = "other".into();
+    o.devices[0].kind = "audio".into();
+    o.devices[0].endpoint = "wrong".into();
+    o.devices[0].capabilities.clear();
+    o.devices[1].id = "unknown".into();
+    o.devices.push(o.devices[0].clone());
+    let before = v.clone();
+    assert_eq!(
+        policy.compare_observed(&v, &o).unwrap(),
+        oracle::compare_observed(&v, &o)
+    );
+    assert_eq!(v, before);
+}

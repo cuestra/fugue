@@ -113,7 +113,9 @@ impl VenuePolicy {
                     "\n",
                     include_str!("../../../lib/fugue/venue/validation.fugue"),
                     "\n",
-                    include_str!("../../../lib/fugue/venue/resolution.fugue")
+                    include_str!("../../../lib/fugue/venue/resolution.fugue"),
+                    "\n",
+                    include_str!("../../../lib/fugue/venue/observations.fugue")
                 ),
             )
             .map_err(|e| failure(format!("{e:?}")))?;
@@ -284,4 +286,20 @@ fn decode(
         bindings,
         release,
     })
+}
+
+record!(ObservedDevice, id, kind, endpoint, capabilities);
+record!(Observed, venue, devices);
+
+impl VenuePolicy {
+    pub fn compare_observed(
+        &mut self,
+        venue: &Venue,
+        observed: &Observed,
+    ) -> Result<Vec<VenueDiagnostic>, VenueDiagnostic> {
+        diagnostics(&self.call(
+            "compare_observed",
+            vec![inventory(venue)?, observed.encode()],
+        )?)
+    }
 }
