@@ -186,6 +186,12 @@ clear error before execution. Distributed nodes reject incompatible versions.
 
 ### 17 — Domain rules in packages
 
+**Status — implemented.** Scene, UI panel and lighting patch/asset validation
+policies now live in source packages, run through manifest-declared validators
+with typed descriptors and a read-only graph summary. Rust keeps GDTF file
+access, parsing and channel encoding, and the legacy Rust validators remain only
+as test-only migration oracles.
+
 **Goal:** packages own their rules, and users can replace them.
 
 * Pass structural descriptors and a read-only graph summary to pure functions.

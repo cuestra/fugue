@@ -2,12 +2,25 @@
 
 This directory is the single root for the repository's Fugue source packages:
 
+* `check/` — read-only validation context (`Descriptor`, `GraphSummary`,
+  `Diagnostic`) shared by package validators;
 * `std/` — foundational signal and time vocabulary;
 * `std/time/` — the `time::Sequence` package;
-* `spatial/` — scene records, transforms, aim and fixture semantics;
-* `lighting/` — fixture profiles, patches and the typed GDTF adapter.
+* `spatial/` — scene records, transforms, aim, fixture semantics and the scene
+  validator (`spatial::validate_scene`);
+* `lighting/` — fixture profiles, patches, typed GDTF records, the lighting
+  patch/asset validators and the fixture adapter;
+* `ui/` — panel/layout/widget descriptors and the UI panel validator;
+* `cue/`, `timeline/`, `script/`, `rehearsal/`, `venue/` — show, timeline,
+  script, rehearsal and venue policy packages.
 
-`std`, `time`, `spatial` and `lighting` remain independent packages with their
-own manifests, names and versions. The loader discovers manifested package
-directories beneath `lib/fugue`; `--package-root lib` also works for nested
-packages. The repository `fugue.lock` records the resolved source paths.
+Each package has its own `fugue.toml` manifest, name and version. Manifests may
+declare `[[validators]]` entries; the host discovers them and runs them in
+deterministic order after core Rust graph validation. Users can add house rules
+in another package or override a built-in package with `--package`. GDTF file
+access, parsing and channel encoding remain in Rust; validators receive only
+immutable typed records.
+
+The loader discovers manifested package directories beneath `lib/fugue`;
+`--package-root lib` also works for nested packages. The repository `fugue.lock`
+records the resolved source paths.
