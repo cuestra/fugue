@@ -491,3 +491,26 @@ remain future work. The implemented subset is covered by
 `crates/fugue-runtime/tests/events.rs`, `examples/events.fugue`,
 `examples/timer-event.fugue`, `examples/effect-action.fugue` and
 `examples/stateful-counter.fugue`.
+
+## 15. Stateful handlers and module state
+
+Module state is no longer a host-driven source input. Each state declaration
+has a private cell per module instance with an elaboration initial value;
+scalar state also owns its observable output slot. Only handler state actions
+of that instance may update it. Updates are staged during the handler tag and
+become committed state with that tag's commit. A fault or failed handler
+evaluation discards the tag, so neither state nor inputs/effects change.
+
+Handler microsteps run after the event tag that triggered them, in handler
+source order, before later causes on the same instant. Declared event priority
+is lowered from the event source into the source operator parameter
+`priority`; host and UI writes into that source carry it. Handler causes
+inherit their event's priority. The executor still orders causes by descending
+priority, origin and sequence, with no special case for particular names.
+
+Pure expressions in handlers reuse the bounded pure evaluator. The reactive
+profile starts at 10,000 steps, depth 16, 1,000 collection elements and 65,536
+bytes per handler; exhaustion returns `E_PURE_BUDGET` with the handler and span
+and commits nothing. Lifted pure calls over scalar signals run as pointwise
+operators; failures fault and discard the tag, and the graph carries the
+checked functions and sources needed to replay them.

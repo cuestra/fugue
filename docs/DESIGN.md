@@ -219,7 +219,9 @@ Use unit tests, property tests, virtual-time simulation and integration tests wi
 10. Browser UI, headless interaction tests, script anchors and rehearsal presets; integrate agent tools and benchmark generation.
 11. [Implement rehearsal policy in Fugue](MILESTONE_11.md) using typed pure functions, bounded evaluation and collections. Verify parity with the Rust helpers.
 12. [Implement venue policy in Fugue](MILESTONE_12.md) with bounded inventory validation, binding resolution and observed comparison. Keep patch I/O and resource enforcement native.
-13. Optional video, spatial media, score following, sandboxed plugins, decentralised progress and live edits only after profiling and semantic review.
+13. Milestones 13–17 are proposed in the [roadmap](ROADMAP.md): stateful behaviour, a typed Rust boundary, library language features, Cargo-backed packages and domain rules in Fugue. Self-compilation is not a goal.
+
+Later: optional video, spatial media, score following, sandboxed plugins, decentralised progress and live edits only after profiling and semantic review.
 
 Each milestone is a testable vertical slice, not a calendar commitment. Prefer the Rust SDK before the parser so the runtime can be evaluated independently of syntax.
 

@@ -366,6 +366,44 @@ package never silently falls back to an imperative implementation. Package
 loading errors, signature mismatches and evaluation failures are surfaced to
 the caller.
 
+### 14.2 Stateful module handlers
+
+A module `state` declaration is a private cell per module instance, not a graph
+input. Its initial value is an elaboration constant. State supports scalars and
+records with scalar or record fields; it cannot hold `Action`, assets, functions
+or handles. A scalar state may feed a module output and is observed at its
+committed value. Hosts, UI commands and scheduled inputs cannot write module
+state.
+
+A module handler may declare immutable `let` bindings and read committed module
+state, its bound event payload, elaboration constants and pure package
+functions. Pure calls evaluate left to right; only the selected conditional
+branch evaluates. Reading graph signals, clocks, randomness or effects stays
+`E_PURE_EFFECT`/`E_PURE_TYPE`. A handler snapshots state when its microstep
+begins; updates are staged and commit atomically with the handler microstep,
+and a handler may update each state variable at most once on an executed path.
+A failed evaluation, type error or exhausted budget commits no state and queues
+no action, effect or schedule.
+
+Handlers support guarded action blocks: `if`, `else if` and `else` with pure
+`Bool` conditions and action statements. Every branch is type-, target- and
+capability-checked; only the selected branch evaluates its arguments and
+queues actions. `do name;` can execute an elaboration-time `Action` value.
+Runtime code cannot construct action targets or action plans.
+
+Events and handlers keep the §5 order: higher declared `priority` first (the
+`priority` named argument on an event source, default 0), then stable origin,
+then sequence. A handler caused by an event runs in the following microstep,
+before later causes on the same instant; multiple handlers on one event run in
+source order, each seeing prior commits. Cancellation removes pending
+uncommitted actions only and never rolls back committed state or effects.
+
+A pure package function called with scalar signals as `let y = f(x)` lowers to
+a pointwise pure operator. It runs on dirty tags with the same staging and
+commit, faults the whole tag on error or budget failure, and requires the
+checked function and exact source digest in the graph so replay and deployment
+fail closed when missing or changed.
+
 ## 15. Testing and temporal verification library
 
 Tests run against fresh instances of the production executor with injected clocks, transport, randomness and virtual device adapters. Physical I/O is denied by default. Test discovery may use metadata or a generic registration API; the following `test`, `scenario` and assertion forms are illustrative test DSL conveniences, not core keywords.
