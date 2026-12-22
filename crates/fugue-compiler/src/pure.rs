@@ -1317,6 +1317,10 @@ impl<'a> Checker<'a> {
             });
         }
         let builtin = match name.as_str() {
+            "list.index_by" => Some("list.index_by"),
+            "list.filter_map_with" => Some("list.filter_map_with"),
+            "map.values" => Some("map.values"),
+            "map.insert" => Some("map.insert"),
             "list.length" => Some("list.length"),
             "list.is_empty" => Some("list.is_empty"),
             "list.append" => Some("list.append"),
@@ -1484,6 +1488,37 @@ impl<'a> Checker<'a> {
                     None,
                 )
             }
+            "map.values" | "map.insert" => {
+                let insert = builtin == "map.insert";
+                expect_arity(if insert { 3 } else { 1 })?;
+                let map = self.check_expr(&args[0].value, None)?;
+                let PureType::Map(inner) = &map.ty else {
+                    return Err(self.error("E_PURE_TYPE", "expected Map", span));
+                };
+                let ty = if insert {
+                    map.ty.clone()
+                } else {
+                    PureType::List(inner.clone())
+                };
+                let mut values = vec![];
+                if insert {
+                    for (arg, expected) in
+                        [(&args[1], &PureType::String), (&args[2], inner.as_ref())]
+                    {
+                        let value = self.check_expr(&arg.value, Some(expected))?;
+                        if &value.ty != expected {
+                            return Err(self.error(
+                                "E_PURE_TYPE",
+                                "invalid map insertion",
+                                arg.span,
+                            ));
+                        }
+                        values.push(value);
+                    }
+                }
+                values.insert(0, map);
+                (CallTarget::Builtin(builtin), values, ty, None)
+            }
             "map.get" | "map.contains" => {
                 expect_arity(2)?;
                 let map = self.check_expr(&args[0].value, None)?;
@@ -1527,9 +1562,20 @@ impl<'a> Checker<'a> {
                 };
                 (CallTarget::Builtin(builtin), vec![value], ty, None)
             }
-            "list.fold_with" | "list.filter_with" | "list.find_with" => {
+            "list.index_by"
+            | "list.filter_map_with"
+            | "list.fold_with"
+            | "list.filter_with"
+            | "list.find_with" => {
                 let is_fold = builtin == "list.fold_with";
-                expect_arity(if is_fold { 4 } else { 3 })?;
+                let index = builtin == "list.index_by";
+                expect_arity(if index {
+                    2
+                } else if is_fold {
+                    4
+                } else {
+                    3
+                })?;
                 let list = self.check_expr(&args[0].value, None)?;
                 let PureType::List(element) = &list.ty else {
                     return Err(self.error("E_PURE_TYPE", "list traversal expects a list", span));
@@ -1566,7 +1612,13 @@ impl<'a> Checker<'a> {
                     }
                     e
                 })?;
-                let expected_arity = if is_fold { 3 } else { 2 };
+                let expected_arity = if index {
+                    1
+                } else if is_fold {
+                    3
+                } else {
+                    2
+                };
                 if target_fn.params.len() != expected_arity {
                     return Err(self.error(
                         "E_PURE_CALL",
@@ -1577,88 +1629,126 @@ impl<'a> Checker<'a> {
                     ));
                 }
                 let helper_param = |index: usize| -> PureType { target_fn.params[index].1.clone() };
-                let extra = self.check_expr(
-                    &args[extra_index].value,
-                    Some(&helper_param(expected_arity - 1)),
-                )?;
-                if extra.ty != helper_param(expected_arity - 1) {
-                    return Err(self.error(
-                        "E_PURE_TYPE",
-                        "collection extra argument has the wrong type",
-                        args[extra_index].span,
-                    ));
-                }
-                if is_fold {
-                    let initial = self.check_expr(&args[1].value, Some(&helper_param(0)))?;
-                    if initial.ty != helper_param(0) {
+                if index {
+                    if **element != helper_param(0) || target_fn.return_type != PureType::String {
                         return Err(self.error(
                             "E_PURE_TYPE",
-                            "fold initial value has the wrong type",
-                            args[1].span,
+                            "index helper must map an element to String",
+                            span,
                         ));
                     }
-                    if **element != helper_param(1) {
-                        return Err(self.error(
-                            "E_PURE_TYPE",
-                            format!(
-                                "collection element is {} but helper expects {}",
-                                element.name(),
-                                helper_param(1).name()
-                            ),
-                            args[0].span,
-                        ));
-                    }
-                    if target_fn.return_type != helper_param(0) {
-                        return Err(self.error(
-                            "E_PURE_TYPE",
-                            format!(
-                                "fold helper returns {} but accumulator is {}",
-                                target_fn.return_type.name(),
-                                helper_param(0).name()
-                            ),
-                            args[function_index].span,
-                        ));
-                    }
-                    (
-                        CallTarget::Builtin("list.fold_with"),
-                        vec![list, initial, extra],
-                        target_fn.return_type.clone(),
-                        Some(function_index),
-                    )
-                } else {
-                    let expected_element = helper_param(0);
-                    if **element != expected_element {
-                        return Err(self.error(
-                            "E_PURE_TYPE",
-                            format!(
-                                "collection element is {} but helper expects {}",
-                                element.name(),
-                                expected_element.name()
-                            ),
-                            args[0].span,
-                        ));
-                    }
-                    if target_fn.return_type != PureType::Bool {
-                        return Err(self.error(
-                            "E_PURE_TYPE",
-                            format!(
-                                "collection predicate returns {} but must return Bool",
-                                target_fn.return_type.name()
-                            ),
-                            args[function_index].span,
-                        ));
-                    }
-                    let ty = if builtin == "list.filter_with" {
-                        list.ty.clone()
-                    } else {
-                        PureType::Option(element.clone())
-                    };
+                    let ty = PureType::Map(element.clone());
                     (
                         CallTarget::Builtin(builtin),
-                        vec![list, extra],
+                        vec![list],
                         ty,
                         Some(function_index),
                     )
+                } else {
+                    let extra = self.check_expr(
+                        &args[extra_index].value,
+                        Some(&helper_param(expected_arity - 1)),
+                    )?;
+                    if extra.ty != helper_param(expected_arity - 1) {
+                        return Err(self.error(
+                            "E_PURE_TYPE",
+                            "collection extra argument has the wrong type",
+                            args[extra_index].span,
+                        ));
+                    }
+                    if builtin == "list.filter_map_with" {
+                        let PureType::Option(inner) = &target_fn.return_type else {
+                            return Err(self.error(
+                                "E_PURE_TYPE",
+                                "filter_map helper must return Option",
+                                span,
+                            ));
+                        };
+                        if **element != helper_param(0) {
+                            return Err(self.error(
+                                "E_PURE_TYPE",
+                                "wrong filter_map element",
+                                span,
+                            ));
+                        }
+                        (
+                            CallTarget::Builtin(builtin),
+                            vec![list, extra],
+                            PureType::List(inner.clone()),
+                            Some(function_index),
+                        )
+                    } else if is_fold {
+                        let initial = self.check_expr(&args[1].value, Some(&helper_param(0)))?;
+                        if initial.ty != helper_param(0) {
+                            return Err(self.error(
+                                "E_PURE_TYPE",
+                                "fold initial value has the wrong type",
+                                args[1].span,
+                            ));
+                        }
+                        if **element != helper_param(1) {
+                            return Err(self.error(
+                                "E_PURE_TYPE",
+                                format!(
+                                    "collection element is {} but helper expects {}",
+                                    element.name(),
+                                    helper_param(1).name()
+                                ),
+                                args[0].span,
+                            ));
+                        }
+                        if target_fn.return_type != helper_param(0) {
+                            return Err(self.error(
+                                "E_PURE_TYPE",
+                                format!(
+                                    "fold helper returns {} but accumulator is {}",
+                                    target_fn.return_type.name(),
+                                    helper_param(0).name()
+                                ),
+                                args[function_index].span,
+                            ));
+                        }
+                        (
+                            CallTarget::Builtin("list.fold_with"),
+                            vec![list, initial, extra],
+                            target_fn.return_type.clone(),
+                            Some(function_index),
+                        )
+                    } else {
+                        let expected_element = helper_param(0);
+                        if **element != expected_element {
+                            return Err(self.error(
+                                "E_PURE_TYPE",
+                                format!(
+                                    "collection element is {} but helper expects {}",
+                                    element.name(),
+                                    expected_element.name()
+                                ),
+                                args[0].span,
+                            ));
+                        }
+                        if target_fn.return_type != PureType::Bool {
+                            return Err(self.error(
+                                "E_PURE_TYPE",
+                                format!(
+                                    "collection predicate returns {} but must return Bool",
+                                    target_fn.return_type.name()
+                                ),
+                                args[function_index].span,
+                            ));
+                        }
+                        let ty = if builtin == "list.filter_with" {
+                            list.ty.clone()
+                        } else {
+                            PureType::Option(element.clone())
+                        };
+                        (
+                            CallTarget::Builtin(builtin),
+                            vec![list, extra],
+                            ty,
+                            Some(function_index),
+                        )
+                    }
                 }
             }
             _ => {
@@ -2287,6 +2377,49 @@ impl FunctionEnv {
                 let mut result = list.clone();
                 result.push((*value).clone());
                 state.check_collection(result.len(), span)?;
+                Ok(PureValue::List(result))
+            }
+            ("map.insert", [PureValue::Map(map), PureValue::String(key), value]) => {
+                state.work(map.len() + 1, span)?;
+                state.check_collection(map.len() + usize::from(!map.contains_key(key)), span)?;
+                let mut result = map.clone();
+                result.insert(key.clone(), (*value).clone());
+                Ok(PureValue::Map(result))
+            }
+            ("map.values", [PureValue::Map(map)]) => {
+                state.work(map.len(), span)?;
+                Ok(PureValue::List(map.values().cloned().collect()))
+            }
+            ("list.index_by", [PureValue::List(items), PureValue::String(function)]) => {
+                let mut result = BTreeMap::new();
+                for item in items {
+                    state.work(1, span)?;
+                    let PureValue::String(key) =
+                        self.eval_function(function, &[Arc::new(item.clone())], state, span)?
+                    else {
+                        return Err(state.error("E_PURE_TYPE", "expected String key", span));
+                    };
+                    result.insert(key, item.clone());
+                }
+                Ok(PureValue::Map(result))
+            }
+            ("list.filter_map_with", [PureValue::List(items), PureValue::String(function), _]) => {
+                let mut result = Vec::new();
+                for item in items {
+                    state.work(1, span)?;
+                    let PureValue::Option(value) = self.eval_function(
+                        function,
+                        &[Arc::new(item.clone()), args[2].clone()],
+                        state,
+                        span,
+                    )?
+                    else {
+                        return Err(state.error("E_PURE_TYPE", "expected Option result", span));
+                    };
+                    if let Some(value) = value {
+                        result.push(*value);
+                    }
+                }
                 Ok(PureValue::List(result))
             }
             ("map.get", [PureValue::Map(map), PureValue::String(key)]) => {
@@ -3077,6 +3210,25 @@ fn count(values: List<F64>) -> I64 { list.length(values) }
         assert_eq!(
             call_function(&r, "testpkg", "twice", vec![m], &limits).unwrap(),
             PureValue::Bool(true)
+        );
+    }
+
+    #[test]
+    fn map_insertion_replaces_without_mutating_the_source() {
+        let r = package(
+            r#"fn replace(m: Map<F64>) -> List<F64> {
+ let updated = map.insert(map.insert(m, "b", 2.0), "a", 3.0);
+ map.values(updated) + map.values(m)
+ }"#,
+        );
+        let m = PureValue::Map(BTreeMap::from([("a".into(), PureValue::F64(1.0))]));
+        assert_eq!(
+            call(&r, "testpkg", "replace", vec![m]).unwrap(),
+            PureValue::List(vec![
+                PureValue::F64(3.0),
+                PureValue::F64(2.0),
+                PureValue::F64(1.0)
+            ])
         );
     }
 }

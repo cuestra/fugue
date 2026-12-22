@@ -296,6 +296,10 @@ list.filter_with(List<T>, String, U) -> List<T>          // helper (T, U) -> Boo
 list.find_with(List<T>, String, U) -> Option<T>          // helper (T, U) -> Bool
 list.fold_with(List<T>, A, String, U) -> A               // helper (A, T, U) -> A
 map.get(Map<T>, String) -> Option<T>
+list.index_by(List<T>, key) -> Map<T>                    // last value per String key wins
+list.filter_map_with(List<T>, helper, A) -> List<U>      // keep Some(U) in input order
+map.values(Map<T>) -> List<T>                            // ascending key order
+map.insert(Map<T>, String, T) -> Map<T>
 map.contains(Map<T>, String) -> Bool
 option.is_some(Option<T>) -> Bool
 option.is_none(Option<T>) -> Bool

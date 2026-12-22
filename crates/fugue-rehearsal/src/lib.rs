@@ -1058,7 +1058,7 @@ mod fugue_policy_tests {
                 .collect(),
             ..preset()
         };
-        for count in [0usize, 8, 106, 107] {
+        for count in [0usize, 8, 106, 107, 1000] {
             let preset = make_preset(count);
             let current = preset
                 .signals
