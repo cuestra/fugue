@@ -40,10 +40,14 @@ a connection to an output port becomes the module output. Module ports, duplicat
 names and input/parameter arity are validated.
 
 Module body `let`, `signal`, `state` and `on` declarations are expanded. A
-module state declaration lowers to a private host-driven signal cell with its
-initial value; a module handler can update it with `state.emit(constant)`. More
-general state expressions, conditional/stateful operator bodies and module
-placement propagation remain deferred.
+module state declaration is a private scalar or record cell per instance,
+initialized at elaboration; host inputs and UI commands cannot write it. Handlers
+can read committed state, event payloads, elaboration constants and pure
+functions, compute `let` bindings and update whole state values with
+`state.emit(expression)`. Guarded `if`/`else if`/`else` action blocks check every
+branch but evaluate only the selected one; `do name;` dispatches an elaborated
+`Action`. Atomic failure leaves state and actions untouched. Conditional/stateful
+operator bodies and module placement propagation remain deferred.
 
 ### Constructors and lists
 
@@ -145,11 +149,16 @@ on changed(value) {
 ```
 
 `demo.changes` emits one event when its input value changes. The optional
-handler binding captures the event payload; an action value may be the payload
-or an elaboration-time constant. The handler runs after the event's tag
-commits and writes the host input `out` in a following microstep. Payload slots
-retain the last value like signals, but a tag that does not write the event port
-is `NoChange`, not a second occurrence.
+handler binding captures the event payload; handler expressions may also use
+state, `let` locals, elaboration constants and pure package functions. The
+handler runs after the event's tag commits and writes the host input `out` in a
+following microstep. Payload slots retain the last value like signals, but a tag
+that does not write the event port is `NoChange`, not a second occurrence.
+
+Event sources accept an integer `priority` named argument (higher runs first,
+default 0). `host::event(priority: N)` is a capability-gated host event input
+used by UI commands; repeated equal `Unit` commands are distinct occurrences.
+Handlers triggered by one event run in source order in separate microsteps.
 
 `time::every` is a second event source:
 
@@ -221,7 +230,8 @@ module Sequence(steps: List<Step>) {
 ```
 
 `expand` is elaboration-time only: it clones the body once per list element,
-with a scoped `__stepN` identity suffix and an optional numeric index constant.
+with a scoped `__stepN` identity suffix and an optional `F64` numeric index
+constant.
 Each `time::Step` supplies `at: Duration` and `action: Action` fields. The
 constructor call `time::Step(0s, => { ... })` is positional only; use
 `time::Step { at: 0s; action: => { ... }; }` when field names are needed. Both
@@ -251,9 +261,11 @@ The action lowers to a finite `HandlerActionTarget::Effect` plan with an effect
 label, fixed payload and typed captures. The runtime resolves constants or the
 event payload after commit and queues an ordinary `EffectRecord`; it does not
 call a native closure. `audio.player` also exposes `play()` and `pause()`.
-Both handler and sequence effect actions are supported. Non-constant general
-action expressions remain deferred. `examples/effect-action.fugue` is the
-executable example.
+Both handler and sequence effect actions are supported. `let y = f(x)` with a
+checked pure package function `f` and scalar signals lifts to a pointwise pure
+operator; the graph carries the checked function and source digest so replay and
+deployment fail closed. `examples/effect-action.fugue` is the executable
+example.
 
 ### Structural descriptors
 
@@ -348,16 +360,18 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - `examples/sequence-cancel.fugue` stops before later steps and leaves no trace
   of the cancelled actions;
 - `examples/stateful-counter.fugue` runs a one-shot timer through module state;
+- `examples/cue-console.fugue` drives the interactive `cue::Player` through
+  authorized UI commands and host events;
+- `tests/handlers.rs` checks atomic budget boundaries and records timings;
 - existing control, audio and CLI tests remain green.
 
 ## Deferred
 
-- general state expressions, conditional/stateful operator bodies and placement
-  propagation;
+- conditional/stateful operator bodies and placement propagation;
 - package digests, registry-backed artifact discovery and resolving multiple
   versions of one package name in a single compilation;
 - generic constructors from arbitrary packages;
-- non-constant general handler expressions, record defaults and optional
-  fields, and runtime records/actions;
+- record defaults and optional fields, runtime records as graph ports,
+  auto-follow state updates, and runtime action values;
 - `Stream`/UI/spatial package libraries;
 - native package manifests and registry-backed package artifacts.

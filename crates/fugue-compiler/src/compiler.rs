@@ -1159,11 +1159,12 @@ impl<'r> Lowerer<'r> {
         };
         if let Some(locals) = handled_locals {
             let uses_local = expression_uses_local(expr, &locals);
-            if !uses_local && !expression_contains_call(expr) {
-                if let Some((value, value_span)) = self.constant_value(expr) {
-                    let schema = value.schema();
-                    return Some((HandlerActionValue::Constant(value), schema, value_span));
-                }
+            if !uses_local
+                && !expression_contains_call(expr)
+                && let Some((value, value_span)) = self.constant_value(expr)
+            {
+                let schema = value.schema();
+                return Some((HandlerActionValue::Constant(value), schema, value_span));
             }
             let transformed = self.transform_handler_expr(expr, &locals);
             return match self.pure.check_expression(
@@ -1501,9 +1502,7 @@ impl<'r> Lowerer<'r> {
         placement: Option<&str>,
         span: Span,
     ) -> Option<Symbol> {
-        let Some((priority, args)) = self.split_priority(args, span) else {
-            return None;
-        };
+        let (priority, args) = self.split_priority(args, span)?;
         if args.len() != 1 {
             self.error(
                 "E_EVENT_PERIOD",
@@ -1586,9 +1585,7 @@ impl<'r> Lowerer<'r> {
         placement: Option<&str>,
         span: Span,
     ) -> Option<Symbol> {
-        let Some((priority, args)) = self.split_priority(args, span) else {
-            return None;
-        };
+        let (priority, args) = self.split_priority(args, span)?;
         if args.len() != 1 {
             self.error(
                 "E_EVENT_PERIOD",

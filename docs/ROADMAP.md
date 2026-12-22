@@ -66,7 +66,7 @@ by lines of Fugue added.
 
 ### 13 — Stateful behaviour in Fugue
 
-**Plan:** [MILESTONE_13.md](MILESTONE_13.md).
+**Plan:** [MILESTONE_13.md](MILESTONE_13.md). **Status — implemented.**
 
 **Goal:** an operator can run a cue list whose logic is entirely in a package.
 

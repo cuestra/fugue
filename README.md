@@ -91,7 +91,7 @@ docs/MILESTONE_9.md    venue inventory, typed bindings, ownership, preflight and
 docs/MILESTONE_10.md   browser UI, headless interaction, scripts, rehearsal and agent tooling plan
 docs/MILESTONE_11.md   pure Fugue functions, bounded evaluation and rehearsal policy migration
 docs/MILESTONE_12.md   venue policy, binding resolution and observed inventory in Fugue
-docs/MILESTONE_13.md   proposed stateful show logic, handler computation and interactive cue playback
+docs/MILESTONE_13.md   stateful show logic, handler computation and interactive cue playback
 docs/ROADMAP.md        proposed roadmap: show logic in Fugue, Rust and Cargo interop
 docs/LIGHTING.md       implemented fixture profiles, patches, GDTF subset and sACN output
 docs/CLI.md            implemented text subset, CLI commands, diagnostics and deferrals

@@ -1,6 +1,6 @@
 # Milestone 13 — Stateful show logic in Fugue
 
-**Status — proposed.** This is the first milestone of the
+**Status — implemented.** This is the first milestone of the
 [roadmap](ROADMAP.md). It lets module handlers compute from their own state and
 an event payload, choose between a finite set of authorized actions, and lift
 pure functions over signals. The demonstration is an interactive cue player
@@ -10,7 +10,8 @@ server.
 **Not in this milestone:** typed Rust/Fugue conversions and native pure
 function calls (milestone 14), integer literals, enums, `match`, extra string
 built-ins and a Fugue test runner (milestone 15). The cue player uses stable
-string IDs and scalar flags so it does not need those features.
+string IDs and scalar flags (with `F64` cue indices) so it does not need those
+features.
 
 ## 1. Goals
 
@@ -236,3 +237,59 @@ scheduling package become simpler.
 Left out deliberately: recursion, user-defined generics, dynamic topology,
 runtime records as graph ports, cross-node state transfer, timeline seek/loop,
 live editing and pause/seek of media players.
+
+## 9. Implementation record
+
+| Step | Delivered |
+|---|---|
+| 13.1 | Specification in LANGUAGE_SPEC.md §14.2 and SEMANTICS.md §15; existing event, cue and timeline fixtures kept as regressions |
+| 13.2 | Shared `fugue-pure` evaluator used by compiler and runtime; handler `let` bindings, pure calls and expression action values; `Graph.pure_functions` carries checked bodies |
+| 13.3 | Private module state cells with scalar and record support; atomic staged state commit; host/UI writes to state rejected; `Graph.states` |
+| 13.4 | Handler `if`/`else if`/`else` guarded action blocks, elaboration `Action` dispatch, whole-branch checking and selected-branch evaluation |
+| 13.5 | Declared event priorities on host events, `time::after` and `time::every`; source-ordered handler causes; capability-gated `host::event` inputs |
+| 13.6 | Pure function lifting over scalar signals, pointwise graph operators, source-digest graph artifacts, tag-faulting failures |
+| 13.7 | Interactive `cue::Player` (`go`, `next`, `back`, `jump`, `cancel`, `auto_follow`), `examples/cue-console.fugue`, `input` UI widget, timeline reuse of `time::Sequence` |
+| 13.8 | Budget boundary and atomic-failure tests, release timing harness, documentation |
+
+### Execution and limits
+
+A handler evaluates top-level bindings and pure guards in a bounded `fugue-pure`
+environment. Module state is private to the instance and commits with the
+handler tag; the event tag that caused the handler remains committed if the
+handler fails, but no state, effect, input write or schedule from the failed
+handler is kept. `E_HANDLER_FAULT` records the diagnostic and the executor stays
+usable. The reactive profile is 10,000 steps, depth 16, 1,000 collection items,
+65,536 allocated bytes and at most 256 selected actions per handler. The
+expanded handler precheck skips causes that select no actions, so guarded cue
+lists do not consume microsteps for non-matching branches.
+
+Handler expressions type-check every branch; unselected branches do not
+evaluate calls or argument expressions. Guarded handlers lower to
+`HandlerStep` programs; flat handlers keep the earlier action representation.
+`expand` indices are `F64` elaboration constants so guards can compare selected
+cue indices without introducing integer literals. Timeline players now wrap
+`time::Sequence`; the cue player still schedules auto-follow through
+`time::schedule_after` and uses last-command-wins scope cancellation.
+
+### Verification and measured costs
+
+Run `cargo test -p fugue-cli` and `cargo test --workspace`. Handler budget
+boundaries and atomic rollback are covered by `crates/fugue-cli/tests/handlers.rs`.
+Run the ignored release timing harness with:
+
+```sh
+cargo test --release -p fugue-cli --test handlers handler_timings -- --ignored --nocapture
+```
+
+One Linux release run measured 10,000 handler events (a double pure call, state
+arithmetic, two state/output writes and a string local) at 30.7 ms total,
+3.07 µs per event. The timing includes the handler precheck and its committed
+handler microstep on one thread; wall-clock timings are host dependent. The
+budget boundary fixture passes at its smallest sufficient step limit and fails
+below it without changing committed state, input outputs or diagnostics.
+
+### Deferred
+
+Recursion, user-defined generics, runtime records as graph ports, cross-node
+state transfer, timeline seek/loop, live editing, auto-follow updating the
+player's own transport state, and pause/seek of media players.

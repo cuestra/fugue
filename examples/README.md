@@ -26,8 +26,9 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `venue-a.fugue`, `venue-b.fugue` | Two configured venue inventories with different fixture addresses for the same production. |
 | `deployment-a.fugue` | Explicit revision-pinned role bindings for the `house-a` venue. |
 | `observed-a.fugue` | A matching observed inventory snapshot used by preflight mismatch checks. |
-| `cue-list.fugue` | A `cue::Player` GO/cancel cue list scheduling two auto-follow actions. |
-| `timeline.fugue` | A `timeline::Player` crossing two scheduled timeline events. |
+| `cue-list.fugue` | A `cue::Player` with auto-follow scheduling two actions from GO and cancel. |
+| `cue-console.fugue` | An interactive `cue::Player` with GO/Next/Back/Jump/Cancel UI controls and authorized host events. |
+| `timeline.fugue` | A `timeline::Player` sharing `time::Sequence` to cross two scheduled events. |
 | `script-score.fugue` | A normalized script element and stable score anchor. |
 | `rehearsal.fugue` | An authored virtual rehearsal entry preset. |
 | `ui-control.fugue` | A runnable slider/indicator panel for `fugue run --serve-ui` and authorized UI commands. |

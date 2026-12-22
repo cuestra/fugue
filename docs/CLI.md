@@ -291,9 +291,11 @@ Behavior:
 * `--serve-ui` serves a live HTML panel from the graph's `ui::Panel` structure
   over HTTP at `--ui-bind HOST:PORT` (default `127.0.0.1:8787`); the printed URL
   contains a session token. `GET /api/snapshot` returns bound committed values
-  and `POST /api/command` accepts authorized UI commands. The server never
-  grants capabilities by itself; the process must be started with the matching
-  `--capability` grant. It runs for the requested `--advance`/schedule duration;
+  and `POST /api/command` accepts authorized UI commands, including `input`
+  text widgets for string payloads. The server never grants capabilities by
+  itself; the process must be started with the matching `--capability` grant.
+  It runs for the requested `--advance`/schedule duration; `examples/cue-console.fugue`
+  provides GO/Next/Back/Jump/Cancel controls for `cue::Player`;
 * `--venue FILE` resolves `lighting::BoundFixture` roles against a configured
   venue; `--deployment FILE` selects explicit role-to-resource bindings and
   revision pins. Bound fixture effects require a resolved venue and use the
@@ -460,17 +462,18 @@ faithfully.
 | `record Name { field: Type; ... }` | elaboration-time record type; usable in `List<T>` and record constructors |
 | `structure name: Type = constructor;` | elaboration-time structural descriptor lowered to `Graph.structures`; included in the revision |
 | `let a = => { ... };` | elaboration-time action value; use `do a;` in a handler |
-| `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period)` is periodic and `time::after(delay)` is one-shot; `T` must be a supported scalar |
-| `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; body `state`, `on` handlers and `expand` blocks are expanded |
+| `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period, priority?)` is periodic, `time::after(delay, priority?)` is one-shot and `host::event(priority?)` is a capability-gated host event input; `T` must be a supported scalar |
+| `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; private scalar/record `state`, `on` handlers and `expand` blocks are expanded |
 | `expand (index, item) in list` | elaboration-time unroll of a finite `List<Step>`; items and fields are type-checked |
 | `time::Sequence { steps: [...]; start: Event<Unit>; stop: Event<Unit>; }` | source `lib/fugue/std/time` module over `List<Step>`; each `start` schedules the steps relative to that event and `stop` cancels pending steps |
 | `--package NAME=FILE\|DIR` | source package modules are available after `import NAME`; directory packages read `fugue.toml`, `[exports].modules` and `[dependencies]` |
 | `fugue lock` / `fugue.lock` | resolves package versions and relative sources; `--locked` requires an exact match |
 | `=> { <input>.emit(literal); }` | captured as a finite action plan; sequences and handlers both lower host input writes |
-| `on event[(payload)] { <input>.emit(value); }` | lowered to `Graph.handlers`; `value` may be a literal or the captured event payload |
+| `on event[(payload)] { ... }` | handlers support `let` pure bindings, expressions, `if`/`else` guarded action blocks and state/payload writes; every branch is checked and only the selected branch evaluates |
 | `on event { <operator>.<action>(...); }` | lowered to a typed effect action plan when the operator descriptor exposes the action; it runs after the event tag commits |
 | `list` literals | elaboration-time values for `expand` and constructors; not runtime values |
-| other constructor/action targets, general state expressions, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |
+| `let y = f(x)` with a pure package function `f` and scalar signal `x` | lifted to a pointwise pure operator with checked source-digest graph artifact |
+| other constructor/action targets, `scene` | parsed or diagnosed as unsupported; see `docs/CORE.md` |
 | `deploy { bind; observe; }` | `E_UNSUPPORTED_DEPLOY` |
 | units other than `ms`/`s` | `E_UNSUPPORTED_UNIT` |
 | `output(...)`, capture and export | not lowered; exports remain empty in v1 |
@@ -545,7 +548,9 @@ trip, plus registry and package introspection output.
   resampling; the current graph path is one effect-driven player. Canonical
   assets in `Graph` remain A.7 work in `docs/AUDIO_GRAPH.md`. Sequence actions
   beyond deterministic input writes and finite effect plans (fades, dynamic
-  targets, pause and seek) remain deferred.
+  targets, pause and seek) remain deferred. Runtime records as graph ports,
+  cross-node state transfer, recursion and user-defined generics remain
+  deferred by milestone 13.
 * Spatial scene bind/observe, camera framing/stale-delta protocols, full
   GDTF/MVR interchange, measured fixture feedback and hardware-in-the-loop
   timing. The implemented subset is documented in `docs/LIGHTING.md`.

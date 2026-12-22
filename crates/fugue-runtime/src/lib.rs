@@ -26,5 +26,6 @@ pub use core_ops::{
 };
 pub use error::{ExecError, RuntimeDiagnostic};
 pub use executor::{CommitRecord, EffectRecord, Executor, ExecutorLimits, RemoteUpdate};
+pub use fugue_pure::EvalLimits;
 pub use scheduler::Scheduler;
 pub use trace::{Trace, TraceCause, TraceEvent};

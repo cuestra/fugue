@@ -71,6 +71,8 @@ pub struct ExecutorLimits {
     pub max_microsteps_per_instant: u32,
     /// Operator evaluations permitted inside one tag.
     pub max_operator_evaluations_per_tag: u32,
+    /// Actions a single handler invocation may select.
+    pub max_handler_actions: u32,
 }
 
 impl Default for ExecutorLimits {
@@ -78,6 +80,7 @@ impl Default for ExecutorLimits {
         Self {
             max_microsteps_per_instant: 32,
             max_operator_evaluations_per_tag: 10_000,
+            max_handler_actions: 256,
         }
     }
 }
@@ -270,6 +273,8 @@ impl Slots {
     }
 }
 
+pub type PendingAction = (i64, u64, Option<String>, Vec<HandlerAction>, i32);
+
 pub struct Executor {
     graph: Graph,
     ops: Vec<OpSlot>,
@@ -322,7 +327,7 @@ pub struct Executor {
     pending_inputs: Vec<(i64, u64, usize, Value, i32)>,
     /// Timestamped action batches waiting for their instant:
     /// (instant, sequence, scope, actions).
-    pending_actions: Vec<(i64, u64, Option<String>, Vec<HandlerAction>, i32)>,
+    pending_actions: Vec<PendingAction>,
     dirty_queue: Vec<usize>,
     // observable state
     epoch: Epoch,
@@ -832,6 +837,12 @@ impl Executor {
 
     pub fn limits_mut(&mut self) -> &mut ExecutorLimits {
         &mut self.limits
+    }
+
+    /// Mutable reactive handler evaluation limits. Tests lower these to check
+    /// exact boundaries; hosts normally use the documented defaults.
+    pub fn handler_limits_mut(&mut self) -> &mut EvalLimits {
+        &mut self.handler_limits
     }
 
     pub fn graph(&self) -> &Graph {
@@ -1795,10 +1806,27 @@ impl Executor {
         });
 
         for cause in &causes {
-            if let CauseKind::Handler { handler, payload } = &cause.kind
-                && !self.handler_will_act(*handler, payload.as_ref())?
-            {
-                continue;
+            if let CauseKind::Handler { handler, payload } = &cause.kind {
+                match self.handler_will_act(*handler, payload.as_ref()) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(error) => {
+                        if let ExecError::HandlerFault {
+                            handler: id,
+                            source,
+                        } = &error
+                        {
+                            self.push_diagnostic(RuntimeDiagnostic {
+                                severity: Severity::Error,
+                                code: "E_HANDLER_FAULT",
+                                message: format!("handler `{id}` failed: {source}"),
+                                operator: None,
+                                tag: Some(self.tag),
+                            });
+                        }
+                        return Err(error);
+                    }
+                }
             }
             if self.microsteps_used >= self.limits.max_microsteps_per_instant {
                 return Err(ExecError::MicrostepLimit {
@@ -1828,7 +1856,19 @@ impl Executor {
         cause: &Cause,
     ) -> Result<(), ExecError> {
         let tag = Tag::new(self.epoch, logical_ns, microstep);
-        self.begin_cause(tag, cause)?;
+        if let Err(error) = self.begin_cause(tag, cause) {
+            if let ExecError::HandlerFault { handler, source } = &error {
+                self.push_diagnostic(RuntimeDiagnostic {
+                    severity: Severity::Error,
+                    code: "E_HANDLER_FAULT",
+                    message: format!("handler `{handler}` failed: {source}"),
+                    operator: None,
+                    tag: Some(tag),
+                });
+            }
+            self.discard_pending();
+            return Err(error);
+        }
         self.commit()
     }
 
@@ -1890,6 +1930,21 @@ impl Executor {
                 } else {
                     self.select_handler_steps(&steps, &locals, &id)?
                 };
+                if selected_actions.len() > self.limits.max_handler_actions as usize {
+                    return Err(ExecError::HandlerFault {
+                        handler: id,
+                        source: PureError {
+                            code: "E_HANDLER_BUDGET",
+                            message: format!(
+                                "handler selected {} actions, exceeding limit {}",
+                                selected_actions.len(),
+                                self.limits.max_handler_actions
+                            ),
+                            function: None,
+                            span: None,
+                        },
+                    });
+                }
                 let state_updates =
                     self.resolve_state_actions(&selected_actions, payload.as_ref(), &locals, &id)?;
                 let non_state: Vec<HandlerAction> = selected_actions
