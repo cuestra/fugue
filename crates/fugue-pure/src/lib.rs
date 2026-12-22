@@ -6,6 +6,10 @@ use std::sync::Arc;
 use crate::ast::{BinaryOp, Expr, Literal, TypeExpr, UnaryOp};
 use fugue_ir::Duration;
 pub use fugue_ir::Span;
+mod value;
+pub use fugue_derive::FugueValue;
+pub use value::{ConversionError, FugueValue, pure_types_compatible};
+
 pub use fugue_ir::ast;
 pub use fugue_ir::pure::{
     CheckedFunction, EvalLimits, PureCallTarget, PureError, PureExpr, PureKind, PureType, PureValue,

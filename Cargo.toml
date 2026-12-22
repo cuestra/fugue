@@ -9,6 +9,7 @@ rust-version = "1.97.1"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
+fugue-derive = { path = "crates/fugue-derive" }
 fugue-ir = { path = "crates/fugue-ir" }
 fugue-pure = { path = "crates/fugue-pure" }
 fugue-sdk = { path = "crates/fugue-sdk" }

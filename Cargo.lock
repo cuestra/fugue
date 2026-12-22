@@ -2646,6 +2646,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fugue-derive"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "fugue-dist"
 version = "0.1.0"
 dependencies = [
@@ -2713,6 +2722,7 @@ dependencies = [
 name = "fugue-pure"
 version = "0.1.0"
 dependencies = [
+ "fugue-derive",
  "fugue-ir",
 ]
 
