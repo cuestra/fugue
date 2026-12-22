@@ -467,6 +467,7 @@ faithfully.
 | `record Name { field: Type; ... }` | elaboration-time record type; usable in `List<T>` and record constructors |
 | `structure name: Type = constructor;` | elaboration-time structural descriptor lowered to `Graph.structures`; included in the revision |
 | `let a = => { ... };` | elaboration-time action value; use `do a;` in a handler |
+| `test "name" { ... }` and `fugue test FILE...` | runs pure Bool test blocks with `--filter`, reporting name/spans; no graph or effects are created |
 | native pure calls such as `semver::parse(text)` | resolved against host-registered `NativeDescriptor` signatures; host-only by default, reactive-safe opt-in, graph requirements checked before run/replay |
 | `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period, priority?)` is periodic, `time::after(delay, priority?)` is one-shot and `host::event(priority?)` is a capability-gated host event input; `T` must be a supported scalar |
 | `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; private scalar/record `state`, `on` handlers and `expand` blocks are expanded |

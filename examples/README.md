@@ -16,6 +16,7 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `sequence-cancel.fugue` | A `time::Sequence` stopped at 1s: later steps never run or enter the trace. |
 | `stateful-counter.fugue` | A `time::after` one-shot driving a module state cell. |
 | `native-semver.fugue` | A pure function calling the registered crates.io `semver::parse` native function. |
+| `pure-tests.fugue` | Pure test declarations run with `fugue test`. |
 | `scalar-math.fugue` | Scalar arithmetic expressions and native `math.atan2` lowering to pure operators. |
 | `scene-structure.fugue` | A generic structural descriptor with nested records and a list. |
 | `spatial-transform.fugue` | Nested 2D transforms and `Aim2D` written in `lib/fugue/spatial`. |
@@ -82,7 +83,7 @@ local UDP sinks. `audio-player.fugue` uses the graph-driven audio path; build
 with `--features cpal-backend` to hear it. `events.fugue` runs a payload-carrying
 event and `on(value)` handler; `--input level=0.5` changes the source value.
 `timer-event.fugue` fires `time::every(500ms)` and needs `--advance` so virtual
-time reaches its ticks. `effect-action.fugue` turns `fixture.set(level: 255)`
+time reaches its ticks. `effect-action.fugue` turns `fixture.set(level: 255.0)`
 into a typed effect plan rather than a host-input write. `sequence-action.fugue`
 applies those effect plans at relative sequence times. `sequence-cancel.fugue`
 stops before later steps; cancelled actions do not appear in the effects or

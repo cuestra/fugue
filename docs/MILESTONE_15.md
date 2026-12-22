@@ -1,6 +1,6 @@
 # Milestone 15 — A practical language for libraries
 
-**Status — proposed.** This is the third milestone of the
+**Status — implemented.** This is the third milestone of the
 [roadmap](ROADMAP.md). It adds the small language features library rules
 actually need — integers, enums with `match`, a minimal string set and a
 source-level test runner — then proves them by moving script validation and
@@ -273,3 +273,22 @@ I/O, automatic Rust API import and compiler self-hosting.
 2. Split `fugue-pure` before any new language code lands.
 3. Add integer literals/conversions, then enums/match, then strings, keeping
    each feature paired with a library consumer.
+
+## 9. Implementation record
+
+| Step | Delivered |
+|---|---|
+| 15.1 | LANGUAGE_SPEC §14.4 and SEMANTICS §17; frozen pure/script expectations |
+| 15.2 | Extracted value, native and expression-walk modules from the pure runtime; public re-exports preserved |
+| 15.3 | Integer-shaped literals become `I64`; `number.from_f64`/`number.to_f64` with checked arithmetic diagnostics |
+| 15.4 | Named-field/unit enums, constructors, pattern binding and exhaustive `match` checking/evaluation |
+| 15.5 | UTF-8 string literals, byte length/order, prefix/suffix, join and deterministic `i64`/`f64` formatting |
+| 15.6 | `#[derive(FugueValue)]` enum support with variant/field conversion paths |
+| 15.7 | `test "name" { ... }` declarations and `fugue test` with filter, failure spans and exit codes |
+| 15.8 | Script validation/reconciliation moved into `lib/fugue/script` with `MatchResult` enums and typed Rust wrappers |
+| 15.9 | Documentation, package tests and workspace verification |
+
+### Notes and deliberate limits
+
+The pure runtime was split into `value.rs`, `native.rs`, `walk.rs` and the evaluator/checker module; checker/evaluator separation remains follow-up.
+`fugue test` evaluates files and stdin (directory traversal and `--list` remain follow-up). Script `Element.line` is `I64` and Rust `u32` converts with range checking; the unused package `Script.revision` field was removed. The Rust wrapper keeps the public `Reconciliation`/`ScriptDiagnostic` API and panic-on-missing-bundled-package behavior; existing Rust tests and package `test` declarations both pass. Existing `F64` examples/source that used integer-shaped values were migrated to `.0` (lighting fixture fields and effect-action level); `Element.line` and package script tests use `I64`. String built-ins use UTF-8 byte semantics and Rust decimal formatting with explicit NaN/infinity spellings. Enum derive supports unit and named-field variants only.

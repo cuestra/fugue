@@ -21,8 +21,8 @@ node lighting;
 
 @lighting let fixture = lighting::Fixture {
     profile: spot;
-    universe: 1;
-    address: 101;
+    universe: 1.0;
+    address: 101.0;
     mode: "Standard";
     pan: aim.yaw;
     tilt: tilt;
@@ -34,8 +34,8 @@ structure rig: lighting::Patch = lighting::Patch {
         lighting::FixturePatch {
             id: "spot";
             profile: spot;
-            universe: 1;
-            address: 101;
+            universe: 1.0;
+            address: 101.0;
             mode: "Standard";
             limits: lighting::PanTiltLimits {
                 min_pan: 0.0;

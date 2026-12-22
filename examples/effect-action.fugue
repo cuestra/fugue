@@ -12,5 +12,5 @@ event go: Event<F64> = demo.changes(level);
 let fixture = demo.command();
 
 on go {
-    fixture.set(level: 255);
+    fixture.set(level: 255.0);
 }

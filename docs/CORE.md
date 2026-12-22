@@ -360,6 +360,9 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - `examples/sequence-cancel.fugue` stops before later steps and leaves no trace
   of the cancelled actions;
 - `examples/stateful-counter.fugue` runs a one-shot timer through module state;
+- `examples/pure-tests.fugue` runs pure tests through `fugue test`; integer
+  literals, enums/`match`, string built-ins and script package validation and
+  reconciliation use the shared bounded evaluator;
 - `examples/native-semver.fugue` calls a registered native pure function wrapping
   the crates.io `semver` crate; typed `FugueValue` conversions and export handles
   replace the venue/rehearsal handwritten adapters;

@@ -93,7 +93,7 @@ docs/MILESTONE_11.md   pure Fugue functions, bounded evaluation and rehearsal po
 docs/MILESTONE_12.md   venue policy, binding resolution and observed inventory in Fugue
 docs/MILESTONE_13.md   stateful show logic, handler computation and interactive cue playback
 docs/MILESTONE_14.md   typed Rust/Fugue values, export handles and native pure functions
-docs/MILESTONE_15.md   proposed integers, enums, strings, fugue test and script policy migration
+docs/MILESTONE_15.md   integers, enums, strings, fugue test and script policy migration
 docs/ROADMAP.md        proposed roadmap: show logic in Fugue, Rust and Cargo interop
 docs/LIGHTING.md       implemented fixture profiles, patches, GDTF subset and sACN output
 docs/CLI.md            implemented text subset, CLI commands, diagnostics and deferrals
