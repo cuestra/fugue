@@ -5,7 +5,9 @@
 //! commands using the same capability/revision/expiry checks as the runtime
 //! boundary.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::collections::BTreeSet;
 
 use fugue_ir::{Graph, Structure, StructureValue, Value};
 
@@ -178,6 +180,7 @@ pub fn extract_panel(graph: &Graph) -> Result<Panel, UiDiagnostic> {
     })
 }
 
+#[cfg(test)]
 pub fn validate_panel(panel: &Panel) -> Vec<UiDiagnostic> {
     let mut diagnostics = Vec::new();
     if panel.id.trim().is_empty() {
