@@ -101,15 +101,31 @@ fn reference_diagnostics() {
 #[test]
 #[ignore = "manual release benchmark"]
 fn venue_timings() {
+    use std::{hint::black_box, time::Instant};
+    fn measure<T>(mut f: impl FnMut() -> T) -> std::time::Duration {
+        let t = Instant::now();
+        for _ in 0..20 {
+            black_box(f());
+        }
+        t.elapsed() / 20
+    }
+    println!("cold {:?}", measure(|| VenuePolicy::load().unwrap()));
+    let mut policy = VenuePolicy::load().unwrap();
     for n in [0, 8, 100, 500, 1000] {
         let (p, v, d, o) = fixture(n);
         let g = Graph::new("show");
-        let start = std::time::Instant::now();
-        for _ in 0..20 {
-            std::hint::black_box(oracle::resolve(&p, &g, &v, Some(&d)).unwrap());
-            std::hint::black_box(oracle::compare_observed(&v, &o));
-        }
-        println!("{n} reference resolve + compare {:?}", start.elapsed() / 20);
+        let baseline = measure(|| {
+            (
+                oracle::resolve(&p, &g, &v, Some(&d)).unwrap(),
+                oracle::compare_observed(&v, &o),
+            )
+        });
+        let validation = measure(|| policy.validate_inventory(&v, &p).unwrap());
+        let resolve = measure(|| policy.resolve(&p, &g, &v, Some(&d)).unwrap());
+        let compare = measure(|| policy.compare_observed(&v, &o).unwrap());
+        println!(
+            "{n} reference combined {baseline:?}, validation {validation:?}, resolve {resolve:?}, compare {compare:?}"
+        );
     }
 }
 #[test]
@@ -167,13 +183,29 @@ fn resolution_parity() {
 }
 
 #[test]
-fn large_resolution() {
-    let mut policy = VenuePolicy::load().unwrap();
-    let (p, v, d, _) = fixture(1000);
+fn deterministic_scaling() {
+    use fugue_compiler::pure::EvalLimits;
     let g = Graph::new("show");
-    policy.validate_inventory(&v, &p).unwrap();
-    let result = policy.resolve(&p, &g, &v, Some(&d)).unwrap();
-    assert_eq!(result.bindings.len(), 1000);
+    for n in [0, 8, 100, 500, 1000] {
+        let (p, v, d, o) = fixture(n);
+        let mut policy = VenuePolicy::load().unwrap().with_limits(EvalLimits {
+            max_steps: 1000 + 95 * n,
+            max_bytes: 16384 + 6500 * n,
+            ..Default::default()
+        });
+        let expected = oracle::resolve(&p, &g, &v, Some(&d)).unwrap();
+        for _ in 0..2 {
+            assert_eq!(policy.resolve(&p, &g, &v, Some(&d)).unwrap(), expected);
+            assert_eq!(
+                policy.compare_observed(&v, &o).unwrap(),
+                oracle::compare_observed(&v, &o)
+            );
+        }
+        assert_eq!(
+            policy.resolve(&p, &g, &v, None),
+            oracle::resolve(&p, &g, &v, None)
+        );
+    }
 }
 
 #[test]
