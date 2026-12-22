@@ -1,0 +1,97 @@
+// UI panel descriptor validation policy.
+
+record IdState {
+    seen: List<String>;
+    diagnostics: List<check::Diagnostic>;
+}
+
+fn check_diag(code: String, message: String) -> List<check::Diagnostic> {
+    [
+        check::Diagnostic {
+            code: code;
+            message: message;
+        },
+    ]
+}
+
+fn push_diag(state: IdState, code: String, message: String) -> IdState {
+    IdState {
+        seen: state.seen;
+        diagnostics: list.append(state.diagnostics, check::Diagnostic {
+            code: code;
+            message: message;
+        });
+    }
+}
+
+fn check_entity_id(state: IdState, id: String, empty_code: String, empty_message: String) -> IdState {
+    if string.trim(id) == "" {
+        push_diag(state, empty_code, empty_message)
+    }
+    else if list.contains(state.seen, id) {
+        push_diag(state, "E_UI_DUPLICATE_ID", "UI id `" + id + "` is declared twice")
+    }
+    else {
+        IdState {
+            seen: list.append(state.seen, id);
+            diagnostics: state.diagnostics;
+        }
+    }
+}
+
+fn kind_ok(kind: String) -> Bool {
+    kind == "text" || kind == "button" || kind == "slider" || kind == "toggle" || kind == "indicator" || kind == "input"
+}
+
+fn interactive(kind: String) -> Bool {
+    kind == "button" || kind == "slider" || kind == "toggle" || kind == "input"
+}
+
+fn check_widget(state: IdState, widget: Widget, _panel: String) -> IdState {
+    let with_id = check_entity_id(state, widget.id, "E_UI_WIDGET", "widget id is empty");
+    let with_kind = if !kind_ok(widget.kind) {
+        push_diag(with_id, "E_UI_WIDGET_KIND", "widget `" + widget.id + "` has unknown kind `" + widget.kind + "`")
+    }
+    else {
+        with_id
+    };
+    let with_range = if widget.kind == "slider" && (!number.is_finite(widget.min) || !number.is_finite(widget.max) || widget.min >= widget.max) {
+        push_diag(with_kind, "E_UI_WIDGET_RANGE", "slider `" + widget.id + "` has an invalid range")
+    }
+    else {
+        with_kind
+    };
+    if interactive(widget.kind) && (string.trim(widget.command) == "" || string.trim(widget.capability) == "") {
+        push_diag(with_range, "E_UI_WIDGET_COMMAND", "interactive widget `" + widget.id + "` needs a command and capability")
+    }
+    else {
+        with_range
+    }
+}
+
+fn check_column(state: IdState, column: Column, panel: String) -> IdState {
+    let with_id = check_entity_id(state, column.id, "E_UI_LAYOUT", "column id is empty");
+    list.fold_with(column.widgets, with_id, check_widget, panel)
+}
+
+fn check_row(state: IdState, row: Row, panel: String) -> IdState {
+    let with_id = check_entity_id(state, row.id, "E_UI_LAYOUT", "row id is empty");
+    list.fold_with(row.columns, with_id, check_column, panel)
+}
+
+fn validate_panel(_descriptor: check::Descriptor, panel: Panel, _graph: check::GraphSummary) -> List<check::Diagnostic> {
+    let diagnostics = if string.trim(panel.id) == "" {
+        check_diag("E_UI_PANEL", "panel id is empty")
+    }
+    else {
+        [
+        ]
+    };
+    let initial = IdState {
+        seen: [
+        ];
+        diagnostics: diagnostics;
+    };
+    let final = list.fold_with(panel.rows, initial, check_row, panel.id);
+    final.diagnostics
+}

@@ -5,4 +5,10 @@ language = "0.4"
 description = "Fugue panel, layout and widget descriptors"
 
 [exports]
-modules = ["panel"]
+modules = ["panel", "validation"]
+
+[[validators]]
+name = "ui.panel"
+schema = "ui::Panel"
+function = "validate_panel"
+order = 30

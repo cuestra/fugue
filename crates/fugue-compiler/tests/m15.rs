@@ -23,6 +23,7 @@ fn sum() -> I64 { 2 + 3 * 4 }
 fn convert(value: F64) -> I64 { number.from_f64(value) }
 fn widen(value: I64) -> F64 { number.to_f64(value) }
 fn bad_convert() -> I64 { number.from_f64(1.5) }
+fn finite(value: F64) -> Bool { number.is_finite(value) }
 "#,
     );
     assert_eq!(call(&registry, "sum", vec![]).unwrap(), PureValue::I64(14));
@@ -37,6 +38,14 @@ fn bad_convert() -> I64 { number.from_f64(1.5) }
     assert_eq!(
         call(&registry, "bad_convert", vec![]).unwrap_err().code,
         "E_PURE_ARITHMETIC"
+    );
+    assert_eq!(
+        call(&registry, "finite", vec![PureValue::F64(1.5)]).unwrap(),
+        PureValue::Bool(true)
+    );
+    assert_eq!(
+        call(&registry, "finite", vec![PureValue::F64(f64::INFINITY)]).unwrap(),
+        PureValue::Bool(false)
     );
     let error = pure::check_package(&package("fn wrong() -> F64 { 1 }"), "m15");
     assert!(error.iter().any(|e| e.code == "E_PURE_TYPE"), "{error:?}");
