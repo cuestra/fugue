@@ -249,6 +249,7 @@ pub enum PureKind {
 pub struct CheckedFunction {
     pub package: String,
     pub name: String,
+    pub source_digest: u64,
     pub span: Span,
     pub params: Vec<(String, PureType)>,
     pub return_type: PureType,

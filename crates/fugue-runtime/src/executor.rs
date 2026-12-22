@@ -213,6 +213,7 @@ struct OpSlot {
     /// Position in `Graph::operators`, for looking the instance back up.
     instance_position: usize,
     externally_driven: bool,
+    pure_lift: Option<String>,
     /// Set for clock-triggered stateful operators.
     clock: Option<fugue_ir::ClockId>,
     /// `None` for host-driven inputs: there is no operator to evaluate.
@@ -424,7 +425,21 @@ impl Executor {
                 _ => None,
             };
 
-            let operator = if instance.externally_driven {
+            let pure_lift =
+                if !instance.externally_driven && instance.kind == fugue_sdk::builder::PURE_KIND {
+                    match instance.params.string("function") {
+                        Some(key) => Some(key.to_owned()),
+                        None => {
+                            return Err(ExecError::ContractMismatch {
+                                operator: instance.id.clone(),
+                                detail: "pure lift has no function key".to_owned(),
+                            });
+                        }
+                    }
+                } else {
+                    None
+                };
+            let operator = if instance.externally_driven || pure_lift.is_some() {
                 None
             } else {
                 let factory = match core_ops::builtin(&instance.kind) {
@@ -481,6 +496,7 @@ impl Executor {
                 version: instance.version.clone(),
                 instance_position: instance_index,
                 externally_driven: instance.externally_driven,
+                pure_lift,
                 clock,
                 operator,
                 inputs: InputIndex::new(inputs),
@@ -712,7 +728,31 @@ impl Executor {
         }
 
         let op_count = ops.len();
-        let pure_env = FunctionEnv::from_checked(graph.pure_functions.clone());
+        let mut pure_env = FunctionEnv::from_checked(graph.pure_functions.clone());
+        for op in &ops {
+            if let Some(key) = &op.pure_lift {
+                match pure_env.checked_function(key) {
+                    Ok(checked) => {
+                        if checked.params.len() != op.inputs.len() || op.outputs.len() != 1 {
+                            return Err(ExecError::ContractMismatch {
+                                operator: op.id.clone(),
+                                detail: format!(
+                                    "pure function `{key}` signature does not match lifted ports"
+                                ),
+                            });
+                        }
+                    }
+                    Err(error) => {
+                        return Err(ExecError::ContractMismatch {
+                            operator: op.id.clone(),
+                            detail: format!(
+                                "pure function `{key}` is missing or unreadable: {error}"
+                            ),
+                        });
+                    }
+                }
+            }
+        }
         let state_values = graph
             .states
             .iter()
@@ -2174,6 +2214,33 @@ impl Executor {
             }
         }
 
+        if let Some(key) = self.ops[index].pure_lift.clone() {
+            let mut args = Vec::with_capacity(self.ops[index].inputs.len());
+            for value in &self.input_values {
+                let Some(value) = value else {
+                    return Ok(());
+                };
+                args.push(value_to_pure(value));
+            }
+            let id = self.ops[index].id.clone();
+            let result = self
+                .pure_env
+                .call_checked_key(&key, args, &self.handler_limits)
+                .map_err(|error| ExecError::OperatorFault {
+                    operator: id.clone(),
+                    tag,
+                    source: fugue_sdk::OperatorError::new(error.to_string()),
+                })?;
+            let value = pure_to_value(result).map_err(|message| ExecError::OperatorFault {
+                operator: id.clone(),
+                tag,
+                source: fugue_sdk::OperatorError::new(message),
+            })?;
+            let base = self.ops[index].output_base;
+            self.slots.staged[base] = Some(value);
+            self.slots.staged_dirty[base] = true;
+            return Ok(());
+        }
         let Self {
             ops,
             slots,

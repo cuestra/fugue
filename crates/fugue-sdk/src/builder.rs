@@ -32,6 +32,9 @@ use crate::wire::Wire;
 /// Kind used for a host-driven input port. Synthesized by the builder rather
 /// than looked up, because the deployment that drives it lives outside this
 /// process (an OSC listener, a test harness, a remote node's send operator).
+/// Kind of a pure-function lift operator.
+pub const PURE_KIND: &str = "fugue.core.pure";
+
 pub const SOURCE_KIND: &str = "fugue.core.source";
 /// Kind used for a compile-time scalar promoted into an expression.
 pub const CONSTANT_KIND: &str = "fugue.core.constant";

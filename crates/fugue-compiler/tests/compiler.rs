@@ -425,6 +425,46 @@ let array = ConfigArray {
 }
 
 #[test]
+fn pure_functions_lift_over_scalar_signals_with_source_digests() {
+    let source = r#"
+fn double(value: F64) -> F64 { value * 2.0 }
+signal x: Signal<F64> = 1.0;
+let y = double(x);
+let out = test.inc1(y);
+"#;
+    let output = compile("lift", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    let lift = graph
+        .operator(&fugue_ir::OperatorId::new("y"))
+        .expect("lifted operator");
+    assert_eq!(lift.kind, fugue_sdk::builder::PURE_KIND);
+    assert_eq!(lift.params.string("function"), Some("__program::double"));
+    assert!(graph.pure_functions.iter().any(|f| f.name == "double"));
+    let digest = graph.pure_functions[0].source_digest;
+
+    let changed = r#"
+fn double(value: F64) -> F64 { value * 3.0 }
+signal x: Signal<F64> = 1.0;
+let y = double(x);
+let out = test.inc1(y);
+"#;
+    let output = compile("lift", changed, &registry());
+    let graph = output.graph.unwrap();
+    assert_ne!(graph.pure_functions[0].source_digest, digest);
+
+    let bad = r#"
+fn make(value: F64) -> Status { Status { active: true; } }
+record Status { active: Bool; }
+signal x: Signal<F64> = 1.0;
+let y = make(x);
+"#;
+    let output = compile("lift-record", bad, &registry());
+    assert!(output.has_errors());
+    assert!(output.diagnostics.iter().any(|d| d.code == "E_PURE_TYPE"));
+}
+
+#[test]
 fn handler_locals_and_pure_calls_lower_to_checked_expressions() {
     let source = r#"
 fn double(value: F64) -> F64 { value * 2.0 }

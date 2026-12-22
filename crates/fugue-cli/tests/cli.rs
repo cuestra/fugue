@@ -976,6 +976,33 @@ let k = Keeper { go: go; };
 }
 
 #[test]
+fn lifted_pure_functions_execute_and_fault_tags() {
+    let source = r#"
+fn double(value: F64) -> F64 { value * 2.0 }
+signal x: Signal<F64> = 1.0;
+let y = double(x);
+let out = demo.clamp(y);
+"#;
+    let (code, stdout, stderr) = run(&["run", "-", "--input", "x=3.0", "--virtual"], Some(source));
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("y.out = 6"), "{stdout}");
+
+    let bad = r#"
+fn bad(value: F64) -> F64 {
+    let x: Option<F64> = None;
+    option.value(x)
+}
+signal x: Signal<F64> = 1.0;
+let y = bad(x);
+"#;
+    let (code, stdout, stderr) = run(&["run", "-", "--virtual"], Some(bad));
+    assert_ne!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let combined = format!("{stdout}{stderr}");
+    assert!(combined.contains("E_PURE_OPTION"), "{combined}");
+    assert!(combined.contains("faulted"), "{combined}");
+}
+
+#[test]
 fn one_shot_timer_updates_stateful_module_and_output() {
     let path = example_path("stateful-counter.fugue");
     let (code, stdout, stderr) = run(&["run", &path, "--virtual"], None);

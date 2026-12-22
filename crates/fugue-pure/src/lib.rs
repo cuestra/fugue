@@ -476,9 +476,24 @@ impl FunctionEnv {
             ));
         }
         self.checking.pop();
+        let source_name = self
+            .sources
+            .get(&definition.package)
+            .map(|source| source.as_ref())
+            .unwrap_or("__program");
+        let digest_input = if self.sources.contains_key(&definition.package) {
+            source_name.to_owned()
+        } else {
+            format!(
+                "{source_name}:{}:{}:{:?}",
+                definition.package, definition.name, definition.body
+            )
+        };
+        let source_digest = fnv1a64(digest_input.as_bytes());
         let checked = CheckedFunction {
             package: definition.package.clone(),
             name: definition.name.clone(),
+            source_digest,
             span: definition.span,
             params,
             return_type,
@@ -2101,6 +2116,67 @@ impl FunctionEnv {
         Ok(result)
     }
 
+    /// Evaluate a checked function by exact key, using graph-carried
+    /// definitions. Used by lifted pure operators.
+    pub fn call_checked_key(
+        &mut self,
+        key: &str,
+        args: Vec<PureValue>,
+        limits: &EvalLimits,
+    ) -> Result<PureValue, PureError> {
+        let checked = self.check_function(key)?;
+        if checked.params.len() != args.len() {
+            return Err(PureError {
+                code: "E_PURE_CALL",
+                message: format!(
+                    "function `{}` expects {} arguments, got {}",
+                    checked.name,
+                    checked.params.len(),
+                    args.len()
+                ),
+                function: Some(key.to_owned()),
+                span: Some(checked.span),
+            });
+        }
+        let mut locals = BTreeMap::new();
+        let mut total_bytes = 0usize;
+        for ((name, ty), value) in checked.params.iter().zip(args) {
+            if let Err((code, message)) = self.validate_host_value(&value, ty, limits) {
+                return Err(PureError {
+                    code,
+                    message: format!("argument `{name}` {message}"),
+                    function: Some(key.to_owned()),
+                    span: Some(checked.span),
+                });
+            }
+            total_bytes = total_bytes.saturating_add(value_bytes(&value));
+            if total_bytes > limits.max_bytes {
+                return Err(PureError {
+                    code: "E_PURE_BUDGET",
+                    message: format!(
+                        "arguments total {total_bytes} bytes, exceeding byte limit {}",
+                        limits.max_bytes
+                    ),
+                    function: Some(key.to_owned()),
+                    span: Some(checked.span),
+                });
+            }
+            locals.insert(name.clone(), Arc::new(value));
+        }
+        if limits.max_depth == 0 {
+            return Err(PureError {
+                code: "E_PURE_BUDGET",
+                message: format!("call depth exceeds limit {}", limits.max_depth),
+                function: Some(key.to_owned()),
+                span: Some(checked.span),
+            });
+        }
+        let mut state = EvalState::new(limits.clone());
+        state.depth = 1;
+        state.functions.push(key.to_owned());
+        self.eval_expr(&checked.body, &mut locals, &mut state)
+    }
+
     pub fn call(
         &mut self,
         package: &str,
@@ -2746,6 +2822,15 @@ pub fn call_function<R: PureRegistry + ?Sized>(
     limits: &EvalLimits,
 ) -> Result<PureValue, PureError> {
     FunctionEnv::new(registry).call(package, name, args, limits)
+}
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
 }
 
 /// Collect package function keys referenced by a checked expression.

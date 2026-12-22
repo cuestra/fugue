@@ -10,7 +10,7 @@ use fugue_ir::{
     StructureValue, Trigger, TypeSchema, Value,
 };
 use fugue_sdk::Registry;
-use fugue_sdk::builder::{CLOCK_EVENT_KIND, CONSTANT_KIND, CORE_VERSION, SOURCE_KIND};
+use fugue_sdk::builder::{CLOCK_EVENT_KIND, CONSTANT_KIND, CORE_VERSION, PURE_KIND, SOURCE_KIND};
 
 use crate::ast::{
     Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl as AstClock, Connection,
@@ -1242,6 +1242,184 @@ impl<'r> Lowerer<'r> {
         Some((priority, rest))
     }
 
+    fn expression_references_runtime(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Path { segments, .. } => segments
+                .first()
+                .is_some_and(|name| self.symbols.contains_key(name)),
+            Expr::Literal { .. } | Expr::Action { .. } => false,
+            Expr::Call { args, .. } => args
+                .iter()
+                .any(|arg| self.expression_references_runtime(&arg.value)),
+            Expr::Unary { value, .. } => self.expression_references_runtime(value),
+            Expr::Binary { left, right, .. } => {
+                self.expression_references_runtime(left)
+                    || self.expression_references_runtime(right)
+            }
+            Expr::Tuple { values, .. } | Expr::List { values, .. } => values
+                .iter()
+                .any(|value| self.expression_references_runtime(value)),
+            Expr::Construct { fields, .. } => fields
+                .iter()
+                .any(|field| self.expression_references_runtime(&field.value)),
+            Expr::If {
+                condition,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.expression_references_runtime(condition)
+                    || self.expression_references_runtime(then_branch)
+                    || self.expression_references_runtime(else_branch)
+            }
+            Expr::Block {
+                bindings, result, ..
+            } => {
+                bindings
+                    .iter()
+                    .any(|binding| self.expression_references_runtime(&binding.value))
+                    || self.expression_references_runtime(result)
+            }
+        }
+    }
+
+    fn lower_pure_lift(
+        &mut self,
+        path: &str,
+        expr: &Expr,
+        id: &OperatorId,
+        placement: Option<&str>,
+        span: Span,
+    ) -> Option<Symbol> {
+        let Expr::Call { args, .. } = expr else {
+            return None;
+        };
+        if let Some(node) = placement
+            && !self.nodes.contains(node)
+        {
+            self.error(
+                "E_UNKNOWN_NODE",
+                format!("placement names undeclared node `{node}`"),
+                span,
+            );
+            return None;
+        }
+        let (package, name) = path.rsplit_once("::").unwrap_or(("__program", path));
+        let checked = match self.pure.check_export(package, name) {
+            Ok(checked) => checked,
+            Err(error) => {
+                self.error(error.code, error.message, error.span.unwrap_or(span));
+                return None;
+            }
+        };
+        if args.len() != checked.params.len() {
+            self.error(
+                "E_PURE_CALL",
+                format!(
+                    "function `{path}` expects {} arguments, got {}",
+                    checked.params.len(),
+                    args.len()
+                ),
+                span,
+            );
+            return None;
+        }
+        let Some(return_schema) = schema_from_pure_type(&checked.return_type) else {
+            self.error(
+                "E_PURE_TYPE",
+                format!(
+                    "lifted function `{path}` must return a scalar signal element, found {}",
+                    checked.return_type.name()
+                ),
+                span,
+            );
+            return None;
+        };
+        let mut ports = Vec::new();
+        for (param_name, param_type) in &checked.params {
+            let Some(element) = schema_from_pure_type(param_type) else {
+                self.error(
+                    "E_PURE_TYPE",
+                    format!(
+                        "lifted function `{path}` parameter `{param_name}` must be scalar, found {}",
+                        param_type.name()
+                    ),
+                    span,
+                );
+                return None;
+            };
+            ports.push(PortSchema {
+                name: param_name.clone(),
+                direction: Direction::Input,
+                schema: TypeSchema::Signal(Box::new(element)),
+            });
+        }
+        ports.push(PortSchema::output(
+            "out",
+            TypeSchema::Signal(Box::new(return_schema.clone())),
+        ));
+        let key = format!("{}::{}", checked.package, checked.name);
+        match self.pure.closure([key.clone()]) {
+            Ok(functions) => {
+                for function in functions {
+                    if !self.graph.pure_functions.iter().any(|existing| {
+                        existing.package == function.package && existing.name == function.name
+                    }) {
+                        self.graph.pure_functions.push(function);
+                    }
+                }
+            }
+            Err(error) => {
+                self.error(error.code, error.message, error.span.unwrap_or(span));
+                return None;
+            }
+        }
+        if !self
+            .graph
+            .pure_functions
+            .iter()
+            .any(|f| format!("{}::{}", f.package, f.name) == key)
+        {
+            self.error(
+                "E_PURE_UNKNOWN",
+                format!("lifted function `{path}` has no checked body to attach"),
+                span,
+            );
+            return None;
+        }
+        self.graph.operators.push(OperatorInstance {
+            id: id.clone(),
+            kind: PURE_KIND.to_owned(),
+            version: CORE_VERSION.to_owned(),
+            params: ParamMap::new().with("function", key),
+            ports: ports.clone(),
+            execution: ExecutionClass::Pure,
+            capabilities: Vec::new(),
+            placement: placement.map(NodeName::new),
+            externally_driven: false,
+            label: None,
+            source: None,
+        });
+        for (arg, port) in args.iter().zip(ports.iter()) {
+            if arg.name.is_some() {
+                self.error(
+                    "E_PURE_CALL",
+                    "pure function calls use positional arguments only",
+                    arg.span,
+                );
+                continue;
+            }
+            let Some(source) = self.lower_expr(&arg.value) else {
+                continue;
+            };
+            self.connect_argument(id, port, source, arg.span);
+        }
+        Some(Symbol {
+            endpoint: Endpoint::new(id.clone(), "out"),
+            schema: TypeSchema::Signal(Box::new(return_schema)),
+        })
+    }
+
     fn lower_host_event(
         &mut self,
         name: &str,
@@ -2442,8 +2620,24 @@ impl<'r> Lowerer<'r> {
                     }
                     return;
                 }
-                if self.pure_target(&binding.expr).is_some() {
-                    if let Some((value, _)) = self.constant_value(&binding.expr) {
+                if let Some(path) = self.pure_target(&binding.expr) {
+                    let runtime = match &binding.expr {
+                        Expr::Call { args, .. } => args
+                            .iter()
+                            .any(|arg| self.expression_references_runtime(&arg.value)),
+                        _ => false,
+                    };
+                    if runtime {
+                        if let Some(symbol) = self.lower_pure_lift(
+                            &path,
+                            &binding.expr,
+                            &binding_id,
+                            binding.placement.as_deref(),
+                            binding.span,
+                        ) {
+                            self.symbols.insert(binding.name.clone(), symbol);
+                        }
+                    } else if let Some((value, _)) = self.constant_value(&binding.expr) {
                         self.elab_values
                             .insert(binding.name.clone(), ElabValue::Scalar(value));
                     }
