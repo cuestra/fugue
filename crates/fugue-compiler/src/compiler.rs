@@ -3964,6 +3964,7 @@ impl<'r> Lowerer<'r> {
 
     fn literal_value(&mut self, literal: &Literal, span: Span) -> Option<Value> {
         match literal {
+            Literal::Integer(value) => Some(Value::I64(*value)),
             Literal::String(value) => Some(Value::String(value.clone())),
             Literal::Bool(value) => Some(Value::Bool(*value)),
             Literal::Unit => Some(Value::Unit),
@@ -4724,17 +4725,18 @@ fn value_to_literal(value: &Value) -> Option<Literal> {
             unit: None,
         }),
         Value::String(value) => Some(Literal::String(value.clone())),
+        Value::I64(value) => Some(Literal::Integer(*value)),
         Value::Duration(duration) => Some(Literal::Number {
             value: duration.as_nanos() as f64 / 1_000_000_000.0,
             unit: Some("s".to_owned()),
         }),
-        Value::I64(_) => None,
     }
 }
 
 fn pure_type_from_literal(literal: &Literal) -> crate::pure::PureType {
     use crate::pure::PureType;
     match literal {
+        Literal::Integer(_) => crate::pure::PureType::I64,
         Literal::Number { unit: Some(_), .. } => PureType::Duration,
         Literal::Number { .. } => PureType::F64,
         Literal::String(_) => PureType::String,

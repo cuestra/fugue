@@ -550,6 +550,7 @@ impl<'a> Checker<'a> {
         match expr {
             Expr::Literal { value, span } => {
                 let (ty, value) = match value {
+                    Literal::Integer(value) => (PureType::I64, PureValue::I64(*value)),
                     Literal::String(value) => (PureType::String, PureValue::String(value.clone())),
                     Literal::Bool(value) => (PureType::Bool, PureValue::Bool(*value)),
                     Literal::Unit => (PureType::Unit, PureValue::Unit),
@@ -1190,6 +1191,8 @@ impl<'a> Checker<'a> {
             "list.group_by" => Some("list.group_by"),
             "map.keys" => Some("map.keys"),
             "string.trim" => Some("string.trim"),
+            "number.from_f64" => Some("number.from_f64"),
+            "number.to_f64" => Some("number.to_f64"),
             "list.index_by" => Some("list.index_by"),
             "list.filter_map_with" => Some("list.filter_map_with"),
             "map.values" => Some("map.values"),
@@ -1487,6 +1490,36 @@ impl<'a> Checker<'a> {
                 kind: PureKind::Call {
                     target: PureCallTarget::Builtin(builtin),
                     args: values,
+                },
+                span,
+            });
+        }
+        if builtin == "number.from_f64" {
+            expect_arity(1)?;
+            let value = self.check_expr(&args[0].value, Some(&PureType::F64))?;
+            if value.ty != PureType::F64 {
+                return Err(self.error("E_PURE_TYPE", "expected F64", span));
+            }
+            return Ok(PureExpr {
+                ty: PureType::I64,
+                kind: PureKind::Call {
+                    target: PureCallTarget::Builtin("number.from_f64"),
+                    args: vec![value],
+                },
+                span,
+            });
+        }
+        if builtin == "number.to_f64" {
+            expect_arity(1)?;
+            let value = self.check_expr(&args[0].value, Some(&PureType::I64))?;
+            if value.ty != PureType::I64 {
+                return Err(self.error("E_PURE_TYPE", "expected I64", span));
+            }
+            return Ok(PureExpr {
+                ty: PureType::F64,
+                kind: PureKind::Call {
+                    target: PureCallTarget::Builtin("number.to_f64"),
+                    args: vec![value],
                 },
                 span,
             });
@@ -2974,6 +3007,21 @@ impl FunctionEnv {
     ) -> Result<PureValue, PureError> {
         let values = args.iter().map(Arc::as_ref).collect::<Vec<_>>();
         match (name, values.as_slice()) {
+            ("number.from_f64", [PureValue::F64(number)]) => {
+                if !number.is_finite()
+                    || number.fract() != 0.0
+                    || *number < i64::MIN as f64
+                    || *number > i64::MAX as f64
+                {
+                    return Err(state.error(
+                        "E_PURE_ARITHMETIC",
+                        "number.from_f64 requires a finite integral F64 in I64 range",
+                        span,
+                    ));
+                }
+                Ok(PureValue::I64(*number as i64))
+            }
+            ("number.to_f64", [PureValue::I64(number)]) => Ok(PureValue::F64(*number as f64)),
             ("string.trim", [PureValue::String(s)]) => {
                 state.work(s.len(), span)?;
                 Ok(PureValue::String(s.trim().into()))

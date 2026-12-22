@@ -1015,13 +1015,30 @@ impl Parser {
     fn parse_primary(&mut self) -> Result<Expr, ParseError> {
         let start = self.peek().span;
         match &self.peek().kind {
-            TokenKind::Number { value, unit, .. } => {
+            TokenKind::Number {
+                value, raw, unit, ..
+            } => {
                 let value = *value;
+                let raw = raw.clone();
                 let unit = unit.clone();
                 let span = self.peek().span;
                 self.position += 1;
+                let literal = if unit.is_none() && !raw.contains('.') {
+                    match raw.parse::<i64>() {
+                        Ok(value) => Literal::Integer(value),
+                        Err(_) => {
+                            return Err(ParseError {
+                                code: "E_PARSE",
+                                span,
+                                message: format!("integer literal `{raw}` is out of range"),
+                            });
+                        }
+                    }
+                } else {
+                    Literal::Number { value, unit }
+                };
                 Ok(Expr::Literal {
-                    value: Literal::Number { value, unit },
+                    value: literal,
                     span,
                 })
             }

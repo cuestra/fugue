@@ -264,6 +264,7 @@ pub enum TypeExpr {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Literal {
+    Integer(i64),
     Number { value: f64, unit: Option<String> },
     String(String),
     Bool(bool),
