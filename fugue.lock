@@ -2,6 +2,12 @@ lock_version = 1
 
 [[package]]
 dependencies = []
+name = "check"
+source = "lib/fugue/check"
+version = "0.1.0"
+
+[[package]]
+dependencies = []
 name = "cue"
 source = "lib/fugue/cue"
 version = "0.1.0"

@@ -54,6 +54,17 @@ enum ConstructorKind {
     TimeSchedule,
 }
 
+/// One validator declared by a source package manifest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValidatorDeclaration {
+    pub package: String,
+    pub name: String,
+    pub function: String,
+    pub schema: Option<String>,
+    pub asset: Option<String>,
+    pub order: i64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PackageRegistry {
     packages: BTreeSet<String>,
@@ -63,6 +74,7 @@ pub struct PackageRegistry {
     pub(crate) sources: BTreeMap<String, std::sync::Arc<str>>,
     source_functions: Vec<(String, FunctionDecl)>,
     source_enums: Vec<(String, crate::ast::EnumDecl)>,
+    validators: Vec<ValidatorDeclaration>,
     revision: u64,
 }
 
@@ -120,6 +132,8 @@ impl PackageRegistry {
         self.source_records.retain(|(package, _)| package != name);
         self.source_functions.retain(|(package, _)| package != name);
         self.source_enums.retain(|(package, _)| package != name);
+        self.validators
+            .retain(|validator| validator.package != name);
         for item in parsed.items {
             match item {
                 Item::Enum(declaration) => self.source_enums.push((name.to_owned(), declaration)),
@@ -154,6 +168,21 @@ impl PackageRegistry {
         self.source_functions
             .iter()
             .map(|(package, function)| (package.as_str(), function))
+    }
+
+    /// Replace the validator declarations registered for one package.
+    pub fn set_validators(&mut self, package: &str, validators: Vec<ValidatorDeclaration>) {
+        self.validators
+            .retain(|validator| validator.package != package);
+        self.validators
+            .extend(validators.into_iter().map(|mut validator| {
+                validator.package = package.to_owned();
+                validator
+            }));
+    }
+
+    pub fn validators(&self) -> &[ValidatorDeclaration] {
+        &self.validators
     }
 
     pub fn register_time_constructors(&mut self) {

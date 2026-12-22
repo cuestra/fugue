@@ -21,11 +21,31 @@ fn repo(path: &str) -> String {
 }
 
 fn run(args: &[&str]) -> (i32, String, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_fugue"))
+    run_with_stdin(args, None)
+}
+
+fn run_with_stdin(args: &[&str], stdin: Option<&str>) -> (i32, String, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fugue"));
+    command
         .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .expect("run fugue");
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().expect("spawn fugue");
+    if let Some(input) = stdin {
+        use std::io::Write;
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .expect("write stdin");
+    }
+    let output = child.wait_with_output().expect("run fugue");
     (
         output.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -43,12 +63,8 @@ fn diagnostic_lines(text: &str) -> Vec<&str> {
 fn scene_validator_fixture_is_frozen() {
     let path = fixture("scene.fugue");
     let library = repo("lib");
-    let (code, stdout, stderr) = run(&[
-        "check",
-        path.to_str().unwrap(),
-        "--package-root",
-        &library,
-    ]);
+    let (code, stdout, stderr) =
+        run(&["check", path.to_str().unwrap(), "--package-root", &library]);
     assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
     assert_eq!(
         diagnostic_lines(&stdout),
@@ -83,6 +99,52 @@ fn ui_validator_fixture_is_frozen() {
             "error[E_UI_WIDGET_COMMAND]: interactive widget `level` needs a command and capability",
             "error[E_UI_WIDGET_KIND]: widget `mystery` has unknown kind `knob`",
         ]
+    );
+}
+
+#[test]
+fn package_declared_validator_runs() {
+    let library = repo("lib");
+    let house = fixture("house");
+    let source = "node foh;\n@foh signal level: Signal<F64> = 0.0;\n";
+    let (code, stdout, stderr) = run_with_stdin(
+        &[
+            "check",
+            "-",
+            "--package-root",
+            &library,
+            "--package",
+            &format!("house={}", house.display()),
+        ],
+        Some(source),
+    );
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(
+        diagnostic_lines(&stdout),
+        vec!["error[E_HOUSE_RULE]: house validator saw graph `fugue`"]
+    );
+}
+
+#[test]
+fn invalid_validator_declaration_fails_closed() {
+    let library = repo("lib");
+    let package = fixture("badvalidator");
+    let source = "node foh;\n@foh signal level: Signal<F64> = 0.0;\n";
+    let (code, stdout, stderr) = run_with_stdin(
+        &[
+            "check",
+            "-",
+            "--package-root",
+            &library,
+            "--package",
+            &format!("badvalidator={}", package.display()),
+        ],
+        Some(source),
+    );
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        stdout.contains("E_VALIDATOR_MISSING"),
+        "stdout: {stdout}\nstderr: {stderr}"
     );
 }
 

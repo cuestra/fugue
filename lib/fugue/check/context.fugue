@@ -1,0 +1,46 @@
+// Read-only validation context shared by host-invoked package validators.
+
+record Diagnostic {
+    code: String;
+    message: String;
+}
+
+record Descriptor {
+    id: String;
+    schema: String;
+}
+
+record Structure {
+    id: String;
+    schema: String;
+}
+
+record Operator {
+    id: String;
+    kind: String;
+    version: String;
+    execution: String;
+}
+
+record Port {
+    operator: String;
+    port: String;
+    direction: String;
+    ty: String;
+}
+
+record Asset {
+    name: String;
+    kind: String;
+    locator: String;
+}
+
+record GraphSummary {
+    name: String;
+    structures: List<Structure>;
+    operators: List<Operator>;
+    ports: List<Port>;
+    inputs: List<String>;
+    exports: List<String>;
+    assets: List<Asset>;
+}

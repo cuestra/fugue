@@ -1,0 +1,3 @@
+record Descriptor {
+    id: String;
+}

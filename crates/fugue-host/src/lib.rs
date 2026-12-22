@@ -4,6 +4,7 @@ pub mod lsp;
 pub mod packages;
 pub mod semver_native;
 pub mod ui_server;
+pub mod validators;
 
 // `fugue` command-line frontend.
 //
@@ -547,15 +548,22 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
             .collect::<Vec<_>>(),
         &lighting_asset_root,
     ));
+    let validator_diagnostics = output
+        .graph
+        .as_ref()
+        .map(|graph| validators::validate(&packages, graph, &output.assets, &lighting_asset_root))
+        .unwrap_or_default();
 
     match command.as_str() {
         "check" => {
             render_diagnostics(&output);
             render_scene_diagnostics(&scene_diagnostics);
             render_lighting_diagnostics(&lighting_diagnostics);
+            render_validator_diagnostics(&validator_diagnostics);
             let errors = output.has_errors()
                 || !scene_diagnostics.is_empty()
                 || !lighting_diagnostics.is_empty()
+                || !validator_diagnostics.is_empty()
                 || (deny_warnings
                     && output
                         .diagnostics
@@ -571,9 +579,11 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
             render_diagnostics(&output);
             render_scene_diagnostics(&scene_diagnostics);
             render_lighting_diagnostics(&lighting_diagnostics);
+            render_validator_diagnostics(&validator_diagnostics);
             if output.has_errors()
                 || !scene_diagnostics.is_empty()
                 || !lighting_diagnostics.is_empty()
+                || !validator_diagnostics.is_empty()
             {
                 return Ok(ExitCode::from(1));
             }
@@ -684,9 +694,11 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
             render_diagnostics(&output);
             render_scene_diagnostics(&scene_diagnostics);
             render_lighting_diagnostics(&lighting_diagnostics);
+            render_validator_diagnostics(&validator_diagnostics);
             if output.has_errors()
                 || !scene_diagnostics.is_empty()
                 || !lighting_diagnostics.is_empty()
+                || !validator_diagnostics.is_empty()
             {
                 return Ok(ExitCode::from(1));
             }
@@ -697,9 +709,11 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
             render_diagnostics(&output);
             render_scene_diagnostics(&scene_diagnostics);
             render_lighting_diagnostics(&lighting_diagnostics);
+            render_validator_diagnostics(&validator_diagnostics);
             if output.has_errors()
                 || !scene_diagnostics.is_empty()
                 || !lighting_diagnostics.is_empty()
+                || !validator_diagnostics.is_empty()
             {
                 return Ok(ExitCode::from(1));
             }
@@ -710,9 +724,11 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
             render_diagnostics(&output);
             render_scene_diagnostics(&scene_diagnostics);
             render_lighting_diagnostics(&lighting_diagnostics);
+            render_validator_diagnostics(&validator_diagnostics);
             if output.has_errors()
                 || !scene_diagnostics.is_empty()
                 || !lighting_diagnostics.is_empty()
+                || !validator_diagnostics.is_empty()
             {
                 return Ok(ExitCode::from(1));
             }
@@ -764,6 +780,12 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
         }
         "ui" => {
             render_diagnostics(&output);
+            if !validator_diagnostics.is_empty() {
+                for diagnostic in &validator_diagnostics {
+                    eprintln!("{diagnostic}");
+                }
+                return Ok(ExitCode::from(1));
+            }
             if output.has_errors() {
                 return Ok(ExitCode::from(1));
             }
@@ -798,9 +820,11 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
             render_diagnostics(&output);
             render_scene_diagnostics(&scene_diagnostics);
             render_lighting_diagnostics(&lighting_diagnostics);
+            render_validator_diagnostics(&validator_diagnostics);
             if output.has_errors()
                 || !scene_diagnostics.is_empty()
                 || !lighting_diagnostics.is_empty()
+                || !validator_diagnostics.is_empty()
             {
                 return Ok(ExitCode::from(1));
             }
@@ -846,9 +870,11 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
             render_diagnostics(&output);
             render_scene_diagnostics(&scene_diagnostics);
             render_lighting_diagnostics(&lighting_diagnostics);
+            render_validator_diagnostics(&validator_diagnostics);
             if output.has_errors()
                 || !scene_diagnostics.is_empty()
                 || !lighting_diagnostics.is_empty()
+                || !validator_diagnostics.is_empty()
             {
                 return Ok(ExitCode::from(1));
             }
@@ -1061,6 +1087,12 @@ fn render_scene_diagnostics(diagnostics: &[fugue_scene::SceneDiagnostic]) {
 fn render_lighting_diagnostics(diagnostics: &[fugue_lighting::patch::LightingDiagnostic]) {
     for diagnostic in diagnostics {
         println!("{}", diagnostic);
+    }
+}
+
+fn render_validator_diagnostics(diagnostics: &[validators::ValidationDiagnostic]) {
+    for diagnostic in diagnostics {
+        println!("{diagnostic}");
     }
 }
 

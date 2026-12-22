@@ -9,9 +9,8 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
-use fugue_compiler::PackageRegistry;
 use fugue_compiler::ast::Item;
-use fugue_compiler::parse;
+use fugue_compiler::{PackageRegistry, ValidatorDeclaration, parse};
 use fugue_sdk::NativeModuleDescriptor;
 use semver::{Version, VersionReq};
 use toml::Value;
@@ -38,6 +37,7 @@ struct Candidate {
     modules: Vec<String>,
     dependencies: BTreeMap<String, VersionReq>,
     native: BTreeMap<String, VersionReq>,
+    validators: Vec<ValidatorDeclaration>,
 }
 
 struct Resolution {
@@ -84,6 +84,7 @@ pub fn load_with_modules(
         registry
             .register_source_package(&candidate.name, &source)
             .map_err(|error| format!("package `{}`: {error}", candidate.name))?;
+        registry.set_validators(&candidate.name, candidate.validators.clone());
     }
     Ok(registry)
 }
@@ -368,6 +369,7 @@ fn add_package_dir(
             modules,
             dependencies: manifest.dependencies,
             native: manifest.native,
+            validators: manifest.validators,
         },
         explicit,
     )
@@ -394,6 +396,7 @@ fn add_file_package(
             modules: module_names(&[file.to_path_buf()])?,
             dependencies: BTreeMap::new(),
             native: BTreeMap::new(),
+            validators: Vec::new(),
         },
         true,
     )
@@ -424,6 +427,7 @@ struct Manifest {
     modules: Vec<String>,
     dependencies: BTreeMap<String, VersionReq>,
     native: BTreeMap<String, VersionReq>,
+    validators: Vec<ValidatorDeclaration>,
 }
 
 fn load_manifest(directory: &Path) -> Result<Manifest, String> {
@@ -531,13 +535,90 @@ fn load_manifest(directory: &Path) -> Result<Manifest, String> {
         })
         .transpose()?
         .unwrap_or_default();
+    let validators = parse_validators(&value, &path, &name)?;
     Ok(Manifest {
         name,
         version,
         modules,
         dependencies,
         native,
+        validators,
     })
+}
+
+fn parse_validators(
+    manifest: &Value,
+    path: &Path,
+    package: &str,
+) -> Result<Vec<ValidatorDeclaration>, String> {
+    let Some(entries) = manifest.get("validators") else {
+        return Ok(Vec::new());
+    };
+    let entries = entries.as_array().ok_or_else(|| {
+        format!(
+            "`{}` [[validators]] must be an array of tables",
+            path.display()
+        )
+    })?;
+    let mut validators = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let table = entry
+            .as_table()
+            .ok_or_else(|| format!("`{}` validators[{index}] must be a table", path.display()))?;
+        let required = |field: &str| -> Result<String, String> {
+            let value = table.get(field).and_then(Value::as_str).ok_or_else(|| {
+                format!(
+                    "`{}` validators[{index}] needs a string `{field}`",
+                    path.display()
+                )
+            })?;
+            if value.trim().is_empty() {
+                return Err(format!(
+                    "`{}` validators[{index}].{field} must not be empty",
+                    path.display()
+                ));
+            }
+            Ok(value.to_owned())
+        };
+        let optional = |field: &str| -> Result<Option<String>, String> {
+            match table.get(field) {
+                None => Ok(None),
+                Some(value) => {
+                    let value = value.as_str().ok_or_else(|| {
+                        format!(
+                            "`{}` validators[{index}].{field} must be a string",
+                            path.display()
+                        )
+                    })?;
+                    if value.trim().is_empty() {
+                        return Err(format!(
+                            "`{}` validators[{index}].{field} must not be empty",
+                            path.display()
+                        ));
+                    }
+                    Ok(Some(value.to_owned()))
+                }
+            }
+        };
+        let order = match table.get("order") {
+            None => 100,
+            Some(value) => value.as_integer().ok_or_else(|| {
+                format!(
+                    "`{}` validators[{index}].order must be an integer",
+                    path.display()
+                )
+            })?,
+        };
+        validators.push(ValidatorDeclaration {
+            package: package.to_owned(),
+            name: required("name")?,
+            function: required("function")?,
+            schema: optional("schema")?,
+            asset: optional("asset")?,
+            order,
+        });
+    }
+    Ok(validators)
 }
 
 fn package_files(directory: &Path, modules: &[String]) -> Result<Vec<PathBuf>, String> {
