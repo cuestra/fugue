@@ -696,6 +696,41 @@ on changed(value) {
 }
 
 #[test]
+fn simultaneous_event_priority_and_handler_source_order_are_deterministic() {
+    let high_go = r#"
+signal out: Signal<F64> = 0.0;
+event go: Event<Unit> = time::after(delay: 0s, priority: 10);
+event cancel: Event<Unit> = time::after(delay: 0s, priority: 0);
+on go { out.emit(1.0); }
+on cancel { out.emit(2.0); }
+"#;
+    let (code, stdout, stderr) = run(&["run", "-", "--virtual"], Some(high_go));
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("out.out = 2"), "{stdout}");
+
+    let high_cancel = r#"
+signal out: Signal<F64> = 0.0;
+event go: Event<Unit> = time::after(delay: 0s, priority: 0);
+event cancel: Event<Unit> = time::after(delay: 0s, priority: 10);
+on go { out.emit(1.0); }
+on cancel { out.emit(2.0); }
+"#;
+    let (code, stdout, stderr) = run(&["run", "-", "--virtual"], Some(high_cancel));
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("out.out = 1"), "{stdout}");
+
+    let source_order = r#"
+signal out: Signal<F64> = 0.0;
+event go: Event<Unit> = time::after(0s);
+on go { out.emit(1.0); }
+on go { out.emit(2.0); }
+"#;
+    let (code, stdout, stderr) = run(&["run", "-", "--virtual"], Some(source_order));
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("out.out = 2"), "{stdout}");
+}
+
+#[test]
 fn handler_guards_select_actions_and_skip_unselected_branches() {
     let source = r#"
 fn bad() -> F64 {

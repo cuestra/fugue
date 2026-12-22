@@ -1211,6 +1211,111 @@ impl<'r> Lowerer<'r> {
         Some((HandlerActionValue::Constant(value), schema, value_span))
     }
 
+    fn split_priority(&mut self, args: &[Arg], span: Span) -> Option<(i64, Vec<Arg>)> {
+        let mut priority = 0i64;
+        let mut rest = Vec::new();
+        for arg in args {
+            if arg.name.as_deref() == Some("priority") {
+                match self.constant_value(&arg.value) {
+                    Some((Value::I64(value), _)) => priority = value,
+                    Some((Value::F64(value), _))
+                        if value.fract() == 0.0
+                            && value >= i64::MIN as f64
+                            && value <= i64::MAX as f64 =>
+                    {
+                        priority = value as i64;
+                    }
+                    _ => {
+                        self.error(
+                            "E_EVENT_PRIORITY",
+                            "`priority` must be an integer constant",
+                            arg.span,
+                        );
+                        return None;
+                    }
+                }
+            } else {
+                rest.push(arg.clone());
+            }
+        }
+        let _ = span;
+        Some((priority, rest))
+    }
+
+    fn lower_host_event(
+        &mut self,
+        name: &str,
+        args: &[Arg],
+        placement: Option<&str>,
+        schema: TypeSchema,
+        span: Span,
+    ) -> Option<Symbol> {
+        for arg in args {
+            if arg.name.as_deref() != Some("priority") {
+                self.error(
+                    "E_EVENT_ARGUMENT",
+                    "`host::event` accepts only the named argument `priority`",
+                    arg.span,
+                );
+                return None;
+            }
+        }
+        let priority = {
+            let mut value = 0i64;
+            for arg in args {
+                if arg.name.as_deref() != Some("priority") {
+                    continue;
+                }
+                match self.constant_value(&arg.value) {
+                    Some((Value::I64(number), _)) => value = number,
+                    Some((Value::F64(number), _))
+                        if number.fract() == 0.0
+                            && number >= i64::MIN as f64
+                            && number <= i64::MAX as f64 =>
+                    {
+                        value = number as i64;
+                    }
+                    _ => {
+                        self.error(
+                            "E_EVENT_PRIORITY",
+                            "`priority` must be an integer constant",
+                            arg.span,
+                        );
+                        return None;
+                    }
+                }
+            }
+            value
+        };
+        if let Some(node) = placement
+            && !self.nodes.contains(node)
+        {
+            self.error(
+                "E_UNKNOWN_NODE",
+                format!("placement names undeclared node `{node}`"),
+                span,
+            );
+            return None;
+        }
+        let id = OperatorId::new(name);
+        let endpoint = Endpoint::new(id.clone(), "out");
+        self.graph.operators.push(OperatorInstance {
+            id,
+            kind: SOURCE_KIND.to_owned(),
+            version: CORE_VERSION.to_owned(),
+            params: ParamMap::new().with("priority", priority),
+            ports: vec![PortSchema::output("out", schema.clone())],
+            execution: ExecutionClass::Pure,
+            capabilities: Vec::new(),
+            placement: placement.map(NodeName::new),
+            externally_driven: true,
+            label: None,
+            source: None,
+        });
+        self.graph.inputs.push(endpoint.clone());
+        Some(Symbol { endpoint, schema })
+    }
+
     fn lower_time_every(
         &mut self,
         name: &str,
@@ -1218,6 +1323,9 @@ impl<'r> Lowerer<'r> {
         placement: Option<&str>,
         span: Span,
     ) -> Option<Symbol> {
+        let Some((priority, args)) = self.split_priority(args, span) else {
+            return None;
+        };
         if args.len() != 1 {
             self.error(
                 "E_EVENT_PERIOD",
@@ -1277,7 +1385,9 @@ impl<'r> Lowerer<'r> {
             id,
             kind: CLOCK_EVENT_KIND.to_owned(),
             version: CORE_VERSION.to_owned(),
-            params: ParamMap::new().with("period", period),
+            params: ParamMap::new()
+                .with("period", period)
+                .with("priority", priority),
             ports: vec![PortSchema::output("out", schema.clone())],
             execution: ExecutionClass::Stateful {
                 trigger: Trigger::OnClock(clock),
@@ -1298,6 +1408,9 @@ impl<'r> Lowerer<'r> {
         placement: Option<&str>,
         span: Span,
     ) -> Option<Symbol> {
+        let Some((priority, args)) = self.split_priority(args, span) else {
+            return None;
+        };
         if args.len() != 1 {
             self.error(
                 "E_EVENT_PERIOD",
@@ -1341,7 +1454,7 @@ impl<'r> Lowerer<'r> {
             id,
             kind: SOURCE_KIND.to_owned(),
             version: CORE_VERSION.to_owned(),
-            params: ParamMap::new(),
+            params: ParamMap::new().with("priority", priority),
             ports: vec![PortSchema::output("out", schema.clone())],
             execution: ExecutionClass::Pure,
             capabilities: Vec::new(),
@@ -2504,6 +2617,31 @@ impl<'r> Lowerer<'r> {
                         "an event source must be typed Event<T>",
                         ty.span(),
                     );
+                    return;
+                }
+                if let Expr::Call { callee, args, span } = &binding.expr
+                    && let Expr::Path { segments, .. } = callee.as_ref()
+                    && self.apply_use_path(&segments.join("::")) == "host::event"
+                {
+                    let name = self.scoped_id(&binding.name);
+                    if let Some(symbol) = self.lower_host_event(
+                        &name,
+                        args,
+                        binding.placement.as_deref(),
+                        schema.clone(),
+                        *span,
+                    ) {
+                        if let Some(capability) = &binding.capability
+                            && !self.apply_input_capability(
+                                &symbol.endpoint,
+                                capability,
+                                binding.span,
+                            )
+                        {
+                            return;
+                        }
+                        self.symbols.insert(binding.name.clone(), symbol);
+                    }
                     return;
                 }
                 if let Expr::Call { callee, args, span } = &binding.expr

@@ -172,27 +172,32 @@ impl Cause {
         }
     }
 
-    fn tick(clock: fugue_ir::ClockId) -> Self {
+    fn tick(clock: fugue_ir::ClockId, priority: i32) -> Self {
         Self {
-            priority: 0,
+            priority,
             origin: fugue_ir::OriginId::new(format!("clock:{clock}")),
             sequence: 0,
             kind: CauseKind::Tick { clock },
         }
     }
 
-    fn handler(id: &HandlerId, handler: usize, sequence: u64, payload: Option<Value>) -> Self {
+    fn handler(handler: usize, sequence: u64, priority: i32, payload: Option<Value>) -> Self {
         Self {
-            priority: 0,
-            origin: fugue_ir::OriginId::new(format!("handler:{id}")),
+            priority,
+            origin: fugue_ir::OriginId::new("handler"),
             sequence,
             kind: CauseKind::Handler { handler, payload },
         }
     }
 
-    fn scheduled_action(sequence: u64, scope: Option<String>, actions: Vec<HandlerAction>) -> Self {
+    fn scheduled_action(
+        sequence: u64,
+        scope: Option<String>,
+        actions: Vec<HandlerAction>,
+        priority: i32,
+    ) -> Self {
         Self {
-            priority: 0,
+            priority,
             origin: fugue_ir::OriginId::new("schedule"),
             sequence,
             kind: CauseKind::ScheduledAction { scope, actions },
@@ -316,7 +321,7 @@ pub struct Executor {
     pending_inputs: Vec<(i64, u64, usize, Value, i32)>,
     /// Timestamped action batches waiting for their instant:
     /// (instant, sequence, scope, actions).
-    pending_actions: Vec<(i64, u64, Option<String>, Vec<HandlerAction>)>,
+    pending_actions: Vec<(i64, u64, Option<String>, Vec<HandlerAction>, i32)>,
     dirty_queue: Vec<usize>,
     // observable state
     epoch: Epoch,
@@ -1417,9 +1422,31 @@ impl Executor {
         }
         self.validate_scheduled_action(&action)?;
         self.host_sequence += 1;
-        self.pending_actions
-            .push((at.as_nanos(), self.host_sequence, None, vec![action]));
+        let priority = self.action_priority(&action);
+        self.pending_actions.push((
+            at.as_nanos(),
+            self.host_sequence,
+            None,
+            vec![action],
+            priority,
+        ));
         Ok(())
+    }
+
+    fn action_priority(&self, action: &HandlerAction) -> i32 {
+        match &action.target {
+            HandlerActionTarget::Input { endpoint } => self
+                .slot_of_endpoint
+                .get(endpoint)
+                .map(|slot| self.priority_of_slot[*slot])
+                .unwrap_or(0),
+            HandlerActionTarget::Schedule { actions, .. } => actions
+                .iter()
+                .map(|a| self.action_priority(a))
+                .max()
+                .unwrap_or(0),
+            _ => 0,
+        }
     }
 
     fn validate_scheduled_action(&self, action: &HandlerAction) -> Result<(), ExecError> {
@@ -1606,10 +1633,25 @@ impl Executor {
             }
             let mut k = start.div_euclid(period_ns) + 1;
             while k * period_ns <= target {
+                let priority =
+                    self.graph
+                        .operators
+                        .iter()
+                        .find(|op| {
+                            matches!(
+                                &op.execution,
+                                ExecutionClass::Stateful {
+                                    trigger: fugue_ir::Trigger::OnClock(id)
+                                } if id == &clock.id
+                            )
+                        })
+                        .and_then(|op| op.params.i64("priority"))
+                        .unwrap_or(0)
+                        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
                 causes_at
                     .entry(k * period_ns)
                     .or_default()
-                    .push(Cause::tick(clock.id.clone()));
+                    .push(Cause::tick(clock.id.clone(), priority));
                 k += 1;
             }
         }
@@ -1647,11 +1689,12 @@ impl Executor {
                 }
             }
             let pending_actions = std::mem::take(&mut self.pending_actions);
-            for (at_ns, sequence, scope, actions) in pending_actions {
+            for (at_ns, sequence, scope, actions, priority) in pending_actions {
                 if at_ns <= instant {
-                    causes.push(Cause::scheduled_action(sequence, scope, actions));
+                    causes.push(Cause::scheduled_action(sequence, scope, actions, priority));
                 } else {
-                    self.pending_actions.push((at_ns, sequence, scope, actions));
+                    self.pending_actions
+                        .push((at_ns, sequence, scope, actions, priority));
                 }
             }
             self.run_causes(instant, causes)?;
@@ -1810,7 +1853,8 @@ impl Executor {
                     .collect();
                 let resolved =
                     self.resolve_handler_actions(&non_state, payload.as_ref(), &locals, &id)?;
-                let mut slots = self.apply_actions(&resolved, payload.as_ref(), &id, None)?;
+                let mut slots =
+                    self.apply_actions(&resolved, payload.as_ref(), &id, None, cause.priority)?;
                 for (state, value) in state_updates {
                     self.state_staged.insert(state.clone(), value);
                     if let Some(Some(slot)) = self.state_slots.get(&state).copied() {
@@ -1826,7 +1870,8 @@ impl Executor {
             }
             CauseKind::ScheduledAction { scope, actions } => {
                 let id = HandlerId::new("schedule");
-                let slots = self.apply_actions(actions, None, &id, scope.as_deref())?;
+                let slots =
+                    self.apply_actions(actions, None, &id, scope.as_deref(), cause.priority)?;
                 self.mark_dirty_from_slots(&slots);
             }
         }
@@ -2006,6 +2051,7 @@ impl Executor {
         event_payload: Option<&Value>,
         handler: &HandlerId,
         inherited_scope: Option<&str>,
+        cause_priority: i32,
     ) -> Result<Vec<usize>, ExecError> {
         let mut slots = Vec::new();
         for action in actions {
@@ -2078,11 +2124,13 @@ impl Executor {
                         self.host_sequence,
                         Some(scope),
                         nested.clone(),
+                        cause_priority,
                     ));
                 }
                 HandlerActionTarget::CancelScope { scope } => {
-                    self.pending_actions
-                        .retain(|(_, _, pending_scope, _)| pending_scope.as_deref() != Some(scope));
+                    self.pending_actions.retain(|(_, _, pending_scope, _, _)| {
+                        pending_scope.as_deref() != Some(scope)
+                    });
                 }
                 HandlerActionTarget::State { state } => {
                     return Err(ExecError::HandlerTarget {
@@ -2231,10 +2279,18 @@ impl Executor {
         for index in triggered {
             self.handler_sequence = self.handler_sequence.saturating_add(1);
             let payload = self.slots.committed[self.handlers[index].event_slot].clone();
+            let event_priority = self.producer_op_of_slot[self.handlers[index].event_slot]
+                .and_then(|producer| {
+                    let instance = &self.graph.operators[self.ops[producer].instance_position];
+                    instance.params.i64("priority")
+                })
+                .unwrap_or(0)
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                as i32;
             causes.push(Cause::handler(
-                &self.handlers[index].id,
                 index,
                 self.handler_sequence,
+                event_priority,
                 payload,
             ));
         }
@@ -2391,12 +2447,17 @@ impl Executor {
                             ),
                         });
                     }
-                    Cause::tick(clock.clone())
+                    Cause::tick(clock.clone(), 0)
                 }
                 TraceCause::Action { scope, actions } => Cause::scheduled_action(
                     u64::from(tag.microstep),
                     scope.clone(),
                     actions.clone(),
+                    actions
+                        .iter()
+                        .map(|action| self.action_priority(action))
+                        .max()
+                        .unwrap_or(0),
                 ),
             };
 

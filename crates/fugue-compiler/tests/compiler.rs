@@ -451,6 +451,33 @@ on changed(value) {
 }
 
 #[test]
+fn event_priority_and_host_event_sources_lower() {
+    let source = r#"
+event go: Event<Unit> = host::event(priority: 10) capability "cue.go";
+event tick: Event<Unit> = time::every(period: 1s, priority: 4);
+event later: Event<Unit> = time::after(delay: 2s, priority: 2);
+signal out: Signal<F64> = 0.0;
+on go { out.emit(1.0); }
+on tick { out.emit(2.0); }
+on later { out.emit(3.0); }
+"#;
+    let output = compile("priority", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert!(graph.inputs.contains(&fugue_ir::Endpoint::new("go", "out")));
+    let priority = |id: &str| {
+        graph
+            .operator(&fugue_ir::OperatorId::new(id))
+            .and_then(|op| op.params.i64("priority"))
+    };
+    assert_eq!(priority("go"), Some(10));
+    assert_eq!(priority("tick"), Some(4));
+    assert_eq!(priority("later"), Some(2));
+    let go = graph.operator(&fugue_ir::OperatorId::new("go")).unwrap();
+    assert_eq!(go.capabilities, vec!["cue.go".to_owned()]);
+}
+
+#[test]
 fn guarded_handler_blocks_lower_and_check_every_branch() {
     let source = r#"
 signal level: Signal<F64> = 0.0;
