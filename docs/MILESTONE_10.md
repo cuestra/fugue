@@ -28,7 +28,7 @@ commands and agent execution of check/simulate/test remain follow-up work.
 * a full Cuestra editor or organization-scoped collaboration/RBAC;
 * replaying historical physical effects during rehearsal;
 * sandboxed untrusted native plugins or WASM operator isolation;
-* video/spatial-media production features (milestone 11).
+* video/spatial-media production features (milestone 12).
 
 ## 1. Goals
 

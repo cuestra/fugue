@@ -192,4 +192,63 @@ mod tests {
             Some(&(Some(0.25), 0.5))
         );
     }
+
+    #[test]
+    fn compatibility_reports_both_errors_in_stable_order() {
+        let errors = compatibility(&preset(), "other", "9", "other-house", "9").unwrap_err();
+        assert_eq!(errors.len(), 2);
+        assert_eq!(errors[0].code, "E_REHEARSAL_PRODUCTION");
+        assert_eq!(errors[1].code, "E_REHEARSAL_VENUE");
+    }
+
+    #[test]
+    fn compatibility_precedes_live_only_check() {
+        let mut live = preset();
+        live.virtual_only = false;
+        let error = restore_virtual(&live, "wrong", "1", "house", "2").unwrap_err();
+        assert_eq!(error[0].code, "E_REHEARSAL_PRODUCTION");
+        let error = restore_virtual(&live, "show", "1", "house", "2").unwrap_err();
+        assert_eq!(error[0].code, "E_REHEARSAL_LIVE_PRESET");
+    }
+
+    #[test]
+    fn missing_observation_is_distinct_from_zero_and_unrelated_ports_are_ignored() {
+        let mut current = BTreeMap::new();
+        current.insert("other".to_owned(), 0.0);
+        let report = reconcile_live(&preset(), "show", "1", "house", "2", &current);
+        assert_eq!(report.differences.get("level.out"), Some(&(None, 0.5)));
+        assert!(!report.differences.contains_key("other"));
+    }
+
+    #[test]
+    fn duplicate_requested_ports_keep_last_difference() {
+        let mut duplicate = preset();
+        duplicate.signals = vec![
+            SignalValue {
+                port: "level.out".to_owned(),
+                value: 0.25,
+            },
+            SignalValue {
+                port: "level.out".to_owned(),
+                value: 0.5,
+            },
+        ];
+        let state = restore_virtual(&duplicate, "show", "1", "house", "2").unwrap();
+        assert_eq!(state.signals.get("level.out"), Some(&0.5));
+
+        let mut current = BTreeMap::new();
+        current.insert("level.out".to_owned(), 0.25);
+        let report = reconcile_live(&duplicate, "show", "1", "house", "2", &current);
+        assert_eq!(
+            report.differences.get("level.out"),
+            Some(&(Some(0.25), 0.5))
+        );
+
+        let matching = BTreeMap::from([("level.out".to_owned(), 0.5)]);
+        let report = reconcile_live(&duplicate, "show", "1", "house", "2", &matching);
+        assert_eq!(
+            report.differences.get("level.out"),
+            Some(&(Some(0.5), 0.25))
+        );
+    }
 }

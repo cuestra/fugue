@@ -217,7 +217,8 @@ Use unit tests, property tests, virtual-time simulation and integration tests wi
 8. Add calibrated GDTF fixture binding, authorized interactive inputs and hybrid visualization; demonstrate the same desired state driving a virtual fixture and sACN hardware.
 9. Venue inventory, typed bindings, resource ownership, virtual venue and preflight; add cue list/timeline libraries and editor projections.
 10. Browser UI, headless interaction tests, script anchors and rehearsal presets; integrate agent tools and benchmark generation.
-11. Optional video, spatial media, score following, sandboxed plugins, decentralised progress and live edits only after profiling and semantic review.
+11. [Implement rehearsal policy in Fugue](MILESTONE_11.md) using typed pure functions, bounded evaluation and collections. Verify parity with the Rust helpers.
+12. Optional video, spatial media, score following, sandboxed plugins, decentralised progress and live edits only after profiling and semantic review.
 
 Each milestone is a testable vertical slice, not a calendar commitment. Prefer the Rust SDK before the parser so the runtime can be evaluated independently of syntax.
 

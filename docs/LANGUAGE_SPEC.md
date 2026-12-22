@@ -256,6 +256,23 @@ Modules expose typed inputs, outputs, state and capability requirements. `expand
 
 Packages publish versioned schemas, operator signatures, execution classes, capabilities, documentation, examples and optional editor projections and validators. The canonical IR retains typed structural values and stable references alongside the execution graph. Semantic descriptors contribute to the revision digest; purely presentational metadata does not. Editors may inspect arbitrary programs but only edit supported structures through validated semantic transactions. No universal source/graph round trip is promised.
 
+### 14.1 Pure package functions
+
+Source packages may declare first-order pure functions. The initial grammar is:
+
+```text
+fn name(a: Type, b: Type) -> Type {
+    let local = expr;
+    if condition { expr } else { expr }
+}
+```
+
+Function parameters are typed and positional; calls evaluate arguments left to right. Local bindings are immutable and lexically scoped. `if` evaluates only the selected branch. A function may call other named package functions but MUST NOT access graph state, operators, clocks, randomness, device handles or effects. Direct and mutual recursion are rejected in the initial profile. Type errors, mismatched branches, unresolved calls and recursion are compile-time diagnostics with source spans.
+
+Pure functions are evaluated by one bounded host evaluator used by elaboration and host invocation. Evaluation has explicit limits for steps, call depth, collection size and allocated value size; exhaustion is an error and never returns partial output. Package function bodies participate in package/cache invalidation. Built-in immutable collection operations cover list traversal/folding/filtering, map lookup, option/result construction and access, and deterministic list construction. No runtime collection update creates graph topology.
+
+A host resolves a package export and passes typed immutable values on each call. Evaluation runs off the real-time executor thread. A host validates the complete result before applying any state change; a failed or missing package never silently falls back to an imperative implementation.
+
 ## 15. Testing and temporal verification library
 
 Tests run against fresh instances of the production executor with injected clocks, transport, randomness and virtual device adapters. Physical I/O is denied by default. Test discovery may use metadata or a generic registration API; the following `test`, `scenario` and assertion forms are illustrative test DSL conveniences, not core keywords.
