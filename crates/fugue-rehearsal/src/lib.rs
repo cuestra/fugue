@@ -893,7 +893,7 @@ mod fugue_policy_tests {
                     current
                 )
                 .unwrap(),
-            reconcile_live(
+            oracle::reconcile_live(
                 preset,
                 production,
                 production_version,
@@ -1046,10 +1046,8 @@ mod fugue_policy_tests {
         assert_eq!(adapter, before);
     }
 
-    #[test]
-    fn default_budgets_cover_the_supported_preset_envelope() {
-        let policy = FuguePolicy::load().unwrap();
-        let make_preset = |count: usize| EntryPreset {
+    fn make_preset(count: usize) -> EntryPreset {
+        EntryPreset {
             signals: (0..count)
                 .map(|index| SignalValue {
                     port: format!("port.{index:04}"),
@@ -1057,14 +1055,88 @@ mod fugue_policy_tests {
                 })
                 .collect(),
             ..preset()
-        };
+        }
+    }
+
+    fn differing(preset: &EntryPreset) -> BTreeMap<String, f64> {
+        preset
+            .signals
+            .iter()
+            .map(|s| (s.port.clone(), s.value + 1.0))
+            .collect()
+    }
+
+    #[test]
+    fn reconciliation_stays_within_linear_work_and_storage_budgets() {
+        for count in [100, 250, 500, 1000] {
+            let policy = FuguePolicy::load().unwrap().with_limits(EvalLimits {
+                max_steps: 500 + 60 * count,
+                max_bytes: 8192 + 2500 * count,
+                ..Default::default()
+            });
+            let mut input = make_preset(count);
+            let observed = differing(&input);
+            // Alternate missing, equal and duplicate ports in a reproducible order.
+            for (i, signal) in input.signals.iter_mut().enumerate() {
+                match i % 5 {
+                    0 => signal.port = format!("missing.{i}"),
+                    1 => signal.value += 1.0,
+                    2 => signal.port = "port.0003".into(),
+                    _ => {}
+                }
+            }
+            for _ in 0..2 {
+                assert_parity(&policy, &input, "show", "1", "house", "2", &observed);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "manual release timing, no machine-dependent CI threshold"]
+    fn rehearsal_timings() {
+        use std::{hint::black_box, time::Instant};
+        fn measure(n: u32, mut f: impl FnMut()) -> std::time::Duration {
+            let start = Instant::now();
+            for _ in 0..n {
+                f();
+            }
+            start.elapsed() / n
+        }
+        println!(
+            "cold {:?}",
+            measure(100, || {
+                black_box(FuguePolicy::load().unwrap());
+            })
+        );
+        let policy = FuguePolicy::load().unwrap();
+        for count in [0, 8, 106, 250, 500, 1000] {
+            let p = make_preset(count);
+            let current = differing(&p);
+            let n = if count <= 8 { 1000 } else { 50 };
+            let restore = measure(n, || {
+                black_box(
+                    policy
+                        .restore_virtual(&p, "show", "1", "house", "2")
+                        .unwrap(),
+                );
+            });
+            let live = measure(n, || {
+                black_box(
+                    policy
+                        .reconcile_live(&p, "show", "1", "house", "2", &current)
+                        .unwrap(),
+                );
+            });
+            println!("{count} restore {restore:?} live {live:?}");
+        }
+    }
+
+    #[test]
+    fn default_budgets_cover_the_supported_preset_envelope() {
+        let policy = FuguePolicy::load().unwrap();
         for count in [0usize, 8, 106, 107, 1000] {
             let preset = make_preset(count);
-            let current = preset
-                .signals
-                .iter()
-                .map(|signal| (signal.port.clone(), signal.value + 1.0))
-                .collect::<BTreeMap<_, _>>();
+            let current = differing(&preset);
             let state = policy
                 .restore_virtual(&preset, "show", "1", "house", "2")
                 .unwrap();
@@ -1075,11 +1147,7 @@ mod fugue_policy_tests {
             assert_eq!(report.differences.len(), count);
         }
         let too_large = make_preset(policy.limits().max_collection + 1);
-        let current = too_large
-            .signals
-            .iter()
-            .map(|signal| (signal.port.clone(), signal.value + 1.0))
-            .collect::<BTreeMap<_, _>>();
+        let current = differing(&too_large);
         let errors = policy
             .reconcile_live(&too_large, "show", "1", "house", "2", &current)
             .unwrap_err();

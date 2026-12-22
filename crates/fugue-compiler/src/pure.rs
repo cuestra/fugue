@@ -311,7 +311,7 @@ pub struct CheckedFunction {
     pub span: Span,
     pub params: Vec<(String, PureType)>,
     pub return_type: PureType,
-    body: TypedExpr,
+    body: Arc<TypedExpr>,
 }
 
 #[derive(Default)]
@@ -679,7 +679,7 @@ impl FunctionEnv {
             span: definition.span,
             params,
             return_type,
-            body,
+            body: Arc::new(body),
         };
         self.checked.insert(key.to_owned(), checked.clone());
         Ok(checked)

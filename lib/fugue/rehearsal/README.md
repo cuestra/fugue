@@ -48,25 +48,26 @@ oracle.
 ## Limits and measured costs
 
 Default evaluator limits are 100,000 steps, call depth 64, 10,000 collection
-or map elements and 8,388,608 allocated value bytes. With those defaults the
-supported rehearsal envelope is up to 106 requested signals when every port
-differs; 107 signals in that worst case exceeds the byte budget and returns
-`E_PURE_BUDGET`. Empty presets, an 8-signal typical preset and the 106-signal
-envelope are covered by tests.
+or map elements and 8,388,608 allocated value bytes. Tests cover up to
+1,000 short, distinct port names with every value differing. This is a tested
+workload. The actual limit depends on name lengths, observations and policy
+work. A separate regression test compares repeated runs with the Rust oracle
+under step and byte budgets proportional to the signal count.
 
-Measured on Linux in a release build (`cargo test -p fugue-rehearsal --release`),
-averaged over 1,000 runs for cold loading and empty/typical calls, and 20 runs
-for the 106-signal envelope:
+Run the manual benchmark with
+`cargo test -p fugue-rehearsal --release rehearsal_timings -- --ignored --nocapture`.
+A Linux development run averaged 207 µs for 100 cold policy loads. Warm calls
+used 1,000 iterations for 0 and 8 signals and 50 for each larger size. Live
+measurements include the conversion of the observed map. Results vary by host.
 
-| Case | Input size | Average time |
-|---|---|---|
-| Cold `FuguePolicy::load()` (parse, check, signature validation) | empty preset package | 273 µs |
-| Warm restore, empty preset | 0 signals | 21 µs |
-| Warm live reconciliation, empty preset | 0 signals | 18 µs |
-| Warm restore, typical preset | 8 signals | 120 µs |
-| Warm live reconciliation, typical preset | 8 signals, all differing | 205 µs |
-| Warm restore, maximum supported preset | 106 signals | 8.7 ms |
-| Warm live reconciliation, maximum supported preset | 106 signals, all differing | 18.0 ms |
+| Signals | Virtual restore | Live comparison, all differing |
+|---:|---:|---:|
+| 0 | 5.1 µs | 4.9 µs |
+| 8 | 13.9 µs | 27.4 µs |
+| 106 | 134 µs | 281 µs |
+| 250 | 321 µs | 672 µs |
+| 500 | 557 µs | 1.38 ms |
+| 1,000 | 1.24 ms | 3.08 ms |
 
 Restoration and live comparison retain the Rust `BTreeMap`/`Vec` public types
 and diagnostics; comparison against the `oracle` module covers the full

@@ -97,9 +97,9 @@ outside the acceptance criteria for this milestone.
 
 Pure functions are parsed and type-checked by `fugue-compiler::pure`, with a
 typed checked-expression representation and one bounded evaluator shared by
-host invocation. Collection, map, option and result built-ins are immutable and
-separate from graph operators. `PackageRegistry::revision()` and
-`FunctionEnv::sync` invalidate checked snapshots when package source changes.
+graph elaboration and host invocation. Collection, map, option and result built-ins are immutable and
+separate from graph operators. `FunctionEnv::sync` compares exact source snapshots across the registry,
+including dependencies. Revision counters alone cannot identify source content.
 
 `lib/fugue/rehearsal/preset.fugue` implements compatibility, virtual
 restoration and live reconciliation. `fugue_rehearsal::FuguePolicy` checks the
@@ -108,13 +108,21 @@ package exports and adapts the existing Rust types and diagnostic messages;
 tests. The host integration test loads the package through
 `fugue_cli::packages::load` and invokes all three exports.
 
-Supported envelope under the default limits (100,000 steps, depth 64, 10,000
-collection elements, 8,388,608 allocated bytes) is 106 requested signals in the
-worst case where every observed value differs; 107 signals returns
-`E_REHEARSAL_EVAL` with `E_PURE_BUDGET`. Release-build timings measured on the
-development Linux host (1,000 cold/empty/typical iterations and 20 maximum
-iterations) were: cold package policy load 273 µs; empty restore 21 µs and live
-comparison 18 µs; 8-signal restore 120 µs and live comparison 205 µs; 106-signal
-restore 8.7 ms and live comparison 18.0 ms. See
-[lib/fugue/rehearsal/README.md](../lib/fugue/rehearsal/README.md) for the full
-loading, failure-handling and cost notes.
+## 7. Evaluator hardening and elaboration
+
+| Step | Delivered | Regression check |
+|---|---|---|
+| 11.7 | Checked integer arithmetic with source diagnostics | Zero division, overflow including minimum integer negation, debug and release |
+| 11.8 | Exact source comparison on registry sync | Equal revision counters with different dependency bodies |
+| 11.9 | Shared immutable arguments and local bindings | Reading a shared map twice under a single payload budget |
+| 11.10 | Ordered map construction, insertion, values and filtered mapping | Last requested value on restore, last differing value on comparison |
+| 11.11 | Statically resolved helper paths and branch-local bindings | Formatter round trip, invalid callback and out-of-scope local |
+| 11.12 | Shared host evaluator for scalar graph constants | Host parity, aliases, module parameters, no extra operators, dynamic input rejection |
+| 11.13 | Shared checked bodies, reference comparisons and release timings | Mixed cases up to 1,000 signals under proportional work and byte limits |
+
+The default limits cover 1,000 distinct short port names with every value
+differing. Long names, larger maps and different policies can consume the
+budget sooner. CI checks deterministic results and budget growth without a
+wall-clock threshold. The ordered index uses tree lookups, so measured scaling
+is not a strict linear complexity guarantee. See the
+[rehearsal measurements](../lib/fugue/rehearsal/README.md#limits-and-measured-costs).
