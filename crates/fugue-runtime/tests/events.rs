@@ -118,6 +118,7 @@ fn a_committed_event_runs_its_handler_in_a_following_microstep() {
         id: HandlerId::new("on-change"),
         event: Endpoint::new("changed", "out"),
         payload_name: None,
+        state_vars: Vec::new(),
         bindings: Vec::new(),
         actions: vec![
             HandlerAction {
@@ -201,6 +202,7 @@ fn a_handler_can_schedule_a_batch_and_replay_it() {
         id: HandlerId::new("on-change"),
         event: Endpoint::new("changed", "out"),
         payload_name: None,
+        state_vars: Vec::new(),
         bindings: Vec::new(),
         actions: vec![HandlerAction {
             target: HandlerActionTarget::Schedule {

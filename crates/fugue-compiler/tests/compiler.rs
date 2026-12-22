@@ -627,6 +627,63 @@ let out = test.inc1(counter.result);
 }
 
 #[test]
+fn module_state_is_private_and_supports_records() {
+    let source = r#"
+record Status { active: Bool; label: F64; }
+module Keeper {
+    input go: Event<F64>;
+    signal out: Signal<F64> = 0.0;
+    state status: Status = Status { active: false; label: 0.0; };
+    output result: Signal<F64>;
+    result <- out;
+    on go(name) {
+        status.emit(Status { active: true; label: status.label + name; });
+        out.emit(status.label + name);
+    }
+}
+signal level: Signal<F64> = 0.0;
+event go: Event<F64> = test.changes(level);
+let k = Keeper { go: go; };
+"#;
+    let output = compile("record-state", source, &event_registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert_eq!(graph.states.len(), 1);
+    assert!(matches!(
+        graph.states[0].ty,
+        fugue_ir::pure::PureType::Record(_)
+    ));
+    assert!(graph.states[0].endpoint.is_none());
+    assert!(
+        !graph
+            .inputs
+            .iter()
+            .any(|input| input.operator.as_str().contains("status"))
+    );
+
+    let source = r#"
+module Counter {
+    input tick: Event<Unit>;
+    state count: F64 = 0.0;
+    on tick { count.emit(count + 1.0); }
+}
+event go: Event<Unit> = time::after(1s);
+let c = Counter { tick: go; };
+"#;
+    let output = compile("private-state", source, &registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert_eq!(graph.states.len(), 1);
+    assert!(graph.states[0].endpoint.is_some());
+    assert!(
+        !graph
+            .inputs
+            .iter()
+            .any(|input| input.operator.as_str() == "c__count")
+    );
+}
+
+#[test]
 fn time_every_lowers_to_a_clock_event_source() {
     let source = r#"
 event beat: Event<Unit> = time::every(500ms);

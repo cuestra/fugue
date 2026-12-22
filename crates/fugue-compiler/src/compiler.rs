@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use fugue_ir::{
     AssetRef, ClockDecl, ClockId, Consistency, Direction, Duration, Edge, EdgeId, Endpoint,
     ExecutionClass, Graph, Handler, HandlerAction, HandlerActionTarget, HandlerActionValue,
-    HandlerBinding, HandlerId, ModuleName, NodeName, OperatorId, OperatorInstance, ParamMap,
-    ParamValue, PortSchema, QueuePolicy, Severity, Structure, StructureValue, Trigger, TypeSchema,
-    Value,
+    HandlerBinding, HandlerId, HandlerStateVar, ModuleName, NodeName, OperatorId, OperatorInstance,
+    ParamMap, ParamValue, PortSchema, QueuePolicy, Severity, Structure, StructureValue, Trigger,
+    TypeSchema, Value,
 };
 use fugue_sdk::Registry;
 use fugue_sdk::builder::{CLOCK_EVENT_KIND, CONSTANT_KIND, CORE_VERSION, SOURCE_KIND};
@@ -148,12 +148,6 @@ impl PackageRegistry {
         self.source_functions
             .iter()
             .map(|(package, function)| (package.as_str(), function))
-    }
-
-    pub(crate) fn record_decls(&self) -> impl Iterator<Item = (&str, &RecordDecl)> {
-        self.source_records
-            .iter()
-            .map(|(package, record)| (package.as_str(), record))
     }
 
     pub fn register_time_constructors(&mut self) {
@@ -456,6 +450,12 @@ impl ActionSite {
     }
 }
 
+#[derive(Clone, Debug)]
+struct ModuleStateInfo {
+    id: String,
+    ty: crate::pure::PureType,
+}
+
 struct Lowerer<'r> {
     registry: &'r Registry,
     packages: &'r PackageRegistry,
@@ -484,6 +484,7 @@ struct Lowerer<'r> {
     next_generated: u64,
     next_handler: u64,
     handler_locals: Option<BTreeMap<String, crate::pure::PureType>>,
+    module_states: BTreeMap<String, ModuleStateInfo>,
 }
 
 impl<'r> Lowerer<'r> {
@@ -516,11 +517,16 @@ impl<'r> Lowerer<'r> {
             next_generated: 1,
             next_handler: 1,
             handler_locals: None,
+            module_states: BTreeMap::new(),
         }
     }
 
     fn lower_program(&mut self, program: &Program) {
-        if program.items.iter().any(|i| matches!(i, Item::Function(_))) {
+        if program
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Function(_) | Item::Record(_)))
+        {
             let mut local = self.packages.clone();
             for item in &program.items {
                 match item {
@@ -867,6 +873,57 @@ impl<'r> Lowerer<'r> {
         }
         if segments.len() >= 2 && segments.last().map(String::as_str) == Some("emit") {
             let target = segments[..segments.len() - 1].join(".");
+            if let Some(state) = self.module_states.get(&target).cloned() {
+                if args.len() != 1 {
+                    self.error(
+                        site.action_code(),
+                        "`emit` takes exactly one value argument",
+                        *span,
+                    );
+                    return None;
+                }
+                let arg = &args[0];
+                if arg.name.as_deref().is_some_and(|name| name != "value") {
+                    self.error(
+                        site.action_code(),
+                        "`emit` accepts only the named argument `value`",
+                        arg.span,
+                    );
+                    return None;
+                }
+                if site != ActionSite::Handler || self.handler_locals.is_none() {
+                    self.error(
+                        site.action_code(),
+                        "module state can only be updated by module handlers",
+                        *span,
+                    );
+                    return None;
+                }
+                let locals = self.handler_locals.clone().unwrap_or_default();
+                let transformed = self.transform_handler_expr(&arg.value, &locals);
+                return match self.pure.check_expression(
+                    "__handler",
+                    "handler",
+                    locals,
+                    &transformed,
+                    Some(&state.ty),
+                ) {
+                    Ok(checked) => {
+                        self.add_pure_expression(&checked);
+                        return Some(HandlerAction {
+                            target: HandlerActionTarget::State { state: state.id },
+                            arguments: vec![(
+                                "value".to_owned(),
+                                HandlerActionValue::Expression(checked),
+                            )],
+                        });
+                    }
+                    Err(error) => {
+                        self.error(error.code, error.message, error.span.unwrap_or(arg.span));
+                        None
+                    }
+                };
+            }
             let endpoint = self
                 .graph
                 .inputs
@@ -1739,7 +1796,7 @@ impl<'r> Lowerer<'r> {
     }
 
     fn lower_module_state(&mut self, name: &str, ty: &TypeExpr, expr: &Expr, span: Span) {
-        if self.symbols.contains_key(name) {
+        if self.symbols.contains_key(name) || self.module_states.contains_key(name) {
             self.error(
                 "E_DUPLICATE_BINDING",
                 format!("module state `{name}` is declared twice"),
@@ -1747,60 +1804,118 @@ impl<'r> Lowerer<'r> {
             );
             return;
         }
-        let Some(schema) = self.type_schema(ty) else {
-            return;
+        let pure_ty = match self.pure.resolve_source_type("__handler", ty) {
+            Ok(ty) => ty,
+            Err(error) => {
+                self.error(error.code, error.message, error.span.unwrap_or(ty.span()));
+                return;
+            }
         };
-        if !schema.is_scalar() {
+        if !self.state_type_supported(&pure_ty, &mut BTreeSet::new()) {
             self.error(
                 "E_UNSUPPORTED_STATE_TYPE",
-                "module state must be a scalar type in v1",
+                "module state must be a scalar or a record of scalar fields in v1",
                 ty.span(),
             );
             return;
         }
-        let Some((initial, value_span)) = self.constant_value(expr) else {
-            self.error(
-                "E_MODULE_STATE",
-                "module state initial value must be a constant in v1",
-                expr.span(),
-            );
-            return;
+        let empty = BTreeMap::new();
+        let transformed = self.transform_handler_expr(expr, &empty);
+        let checked = match self.pure.check_expression(
+            "__handler",
+            &format!("state {name}"),
+            empty.clone(),
+            &transformed,
+            Some(&pure_ty),
+        ) {
+            Ok(checked) => checked,
+            Err(error) => {
+                self.error(error.code, error.message, error.span.unwrap_or(expr.span()));
+                return;
+            }
         };
-        if !schema.is_compatible_with(&initial.schema()) {
-            self.error(
-                "E_TYPE_MISMATCH",
-                format!(
-                    "module state `{name}` is {schema} but initial value is {}",
-                    initial.schema()
-                ),
-                value_span,
-            );
-            return;
-        }
+        self.add_pure_expression(&checked);
+        let initial = match self.pure.eval_expression(
+            &checked,
+            &BTreeMap::<String, crate::pure::PureValue>::new(),
+            &Default::default(),
+        ) {
+            Ok(value) => value,
+            Err(error) => {
+                self.error(error.code, error.message, error.span.unwrap_or(expr.span()));
+                return;
+            }
+        };
         let id = OperatorId::new(self.scoped_id(name));
-        let endpoint = Endpoint::new(id.clone(), "out");
-        let signal_schema = TypeSchema::signal(schema.clone());
-        self.graph.operators.push(OperatorInstance {
-            id,
-            kind: SOURCE_KIND.to_owned(),
-            version: CORE_VERSION.to_owned(),
-            params: ParamMap::new().with("initial", value_to_param(&initial)),
-            ports: vec![PortSchema::output("out", signal_schema.clone())],
-            execution: ExecutionClass::Pure,
-            capabilities: Vec::new(),
-            placement: None,
-            externally_driven: true,
-            label: None,
-            source: None,
+        let state_id = id.to_string();
+        let endpoint = schema_from_pure_type(&pure_ty).map(|schema| {
+            let endpoint = Endpoint::new(id.clone(), "out");
+            let signal_schema = TypeSchema::signal(schema.clone());
+            let Some(initial_value) = pure_value_to_value(&initial) else {
+                unreachable!("scalar state has a scalar initial value");
+            };
+            let params = ParamMap::new().with("initial", value_to_param(&initial_value));
+            self.graph.operators.push(OperatorInstance {
+                id,
+                kind: SOURCE_KIND.to_owned(),
+                version: CORE_VERSION.to_owned(),
+                params,
+                ports: vec![PortSchema::output("out", signal_schema.clone())],
+                execution: ExecutionClass::Pure,
+                capabilities: Vec::new(),
+                placement: None,
+                externally_driven: true,
+                label: None,
+                source: None,
+            });
+            endpoint
         });
-        self.graph.inputs.push(endpoint.clone());
-        self.symbols.insert(
+        self.graph.states.push(fugue_ir::StateDecl {
+            id: state_id.clone(),
+            ty: pure_ty.clone(),
+            initial,
+            endpoint: endpoint.clone(),
+        });
+        self.module_states.insert(
             name.to_owned(),
-            Symbol {
-                endpoint,
-                schema: signal_schema,
+            ModuleStateInfo {
+                id: state_id,
+                ty: pure_ty.clone(),
             },
         );
+        if let Some(endpoint) = endpoint {
+            let schema = TypeSchema::signal(schema_from_pure_type(&pure_ty).expect("scalar state"));
+            self.symbols
+                .insert(name.to_owned(), Symbol { endpoint, schema });
+        }
+    }
+
+    fn state_type_supported(
+        &mut self,
+        ty: &crate::pure::PureType,
+        seen: &mut BTreeSet<String>,
+    ) -> bool {
+        use crate::pure::PureType;
+        match ty {
+            PureType::Unit
+            | PureType::Bool
+            | PureType::I64
+            | PureType::F64
+            | PureType::String
+            | PureType::Duration => true,
+            PureType::Record(name) => {
+                if !seen.insert(name.clone()) {
+                    return true;
+                }
+                let Ok(fields) = self.pure.record_fields(name) else {
+                    return false;
+                };
+                fields
+                    .values()
+                    .all(|field| self.state_type_supported(field, seen))
+            }
+            _ => false,
+        }
     }
 
     fn lower_module_instance(
@@ -1908,6 +2023,7 @@ impl<'r> Lowerer<'r> {
         let outer_expand = std::mem::take(&mut self.expand_values);
         let outer_schedule_scope = std::mem::take(&mut self.schedule_scope);
         let outer_prefix = std::mem::take(&mut self.scope_prefix);
+        let outer_states = std::mem::take(&mut self.module_states);
         self.scope_prefix = if outer_prefix.is_empty() {
             instance.to_owned()
         } else {
@@ -1981,6 +2097,7 @@ impl<'r> Lowerer<'r> {
         self.expand_values = outer_expand;
         self.schedule_scope = outer_schedule_scope;
         self.scope_prefix = outer_prefix;
+        self.module_states = outer_states;
         for member in &module.members {
             if let ModuleMember::Port {
                 direction: ModulePortDirection::Output,
@@ -3637,6 +3754,14 @@ impl<'r> Lowerer<'r> {
         let id = HandlerId::new(format!("handler{}", self.next_handler));
         self.next_handler += 1;
         let mut locals: BTreeMap<String, crate::pure::PureType> = BTreeMap::new();
+        let mut state_vars = Vec::new();
+        for (state_name, info) in &self.module_states {
+            locals.insert(state_name.clone(), info.ty.clone());
+            state_vars.push(HandlerStateVar {
+                name: state_name.clone(),
+                state: info.id.clone(),
+            });
+        }
         if let Some(payload) = handler.payload.as_deref() {
             match pure_type_from_schema(&payload_schema) {
                 Some(ty) => {
@@ -3739,6 +3864,7 @@ impl<'r> Lowerer<'r> {
             id,
             event: symbol.endpoint,
             payload_name: handler.payload.clone(),
+            state_vars,
             bindings,
             actions,
         });
@@ -4018,6 +4144,19 @@ fn schema_from_pure_type(ty: &crate::pure::PureType) -> Option<TypeSchema> {
         PureType::F64 => Some(TypeSchema::F64),
         PureType::String => Some(TypeSchema::String),
         PureType::Duration => Some(TypeSchema::Duration),
+        _ => None,
+    }
+}
+
+fn pure_value_to_value(value: &crate::pure::PureValue) -> Option<Value> {
+    use crate::pure::PureValue;
+    match value {
+        PureValue::Unit => Some(Value::Unit),
+        PureValue::Bool(value) => Some(Value::Bool(*value)),
+        PureValue::I64(value) => Some(Value::I64(*value)),
+        PureValue::F64(value) => Some(Value::F64(*value)),
+        PureValue::String(value) => Some(Value::String(value.clone())),
+        PureValue::Duration(value) => Some(Value::Duration(*value)),
         _ => None,
     }
 }

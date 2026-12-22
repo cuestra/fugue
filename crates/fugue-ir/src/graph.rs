@@ -463,6 +463,8 @@ pub enum HandlerActionTarget {
     },
     /// Cancel pending actions belonging to one sequence/invocation scope.
     CancelScope { scope: String },
+    /// Update a private module state cell.
+    State { state: String },
 }
 
 impl std::fmt::Display for HandlerActionTarget {
@@ -476,6 +478,7 @@ impl std::fmt::Display for HandlerActionTarget {
                 write!(f, "schedule {delay} in {scope}")
             }
             HandlerActionTarget::CancelScope { scope } => write!(f, "cancel {scope}"),
+            HandlerActionTarget::State { state } => write!(f, "state {state}"),
         }
     }
 }
@@ -502,12 +505,29 @@ pub struct HandlerBinding {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct HandlerStateVar {
+    pub name: String,
+    pub state: String,
+}
+
+/// A private module state cell.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StateDecl {
+    pub id: String,
+    pub ty: crate::pure::PureType,
+    pub initial: crate::pure::PureValue,
+    /// Observable output endpoint for scalar state.
+    pub endpoint: Option<Endpoint>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Handler {
     pub id: HandlerId,
     /// An output port whose schema is `Event<T>`.
     pub event: Endpoint,
     /// Name bound by `on event(payload)` when present.
     pub payload_name: Option<String>,
+    pub state_vars: Vec<HandlerStateVar>,
     pub bindings: Vec<HandlerBinding>,
     pub actions: Vec<HandlerAction>,
 }
@@ -569,6 +589,8 @@ pub struct Graph {
     pub structures: Vec<Structure>,
     /// Checked pure functions required by handlers and lifted calls.
     pub pure_functions: Vec<crate::pure::CheckedFunction>,
+    /// Private module state cells.
+    pub states: Vec<StateDecl>,
 }
 
 impl Graph {
@@ -586,6 +608,7 @@ impl Graph {
             exports: Vec::new(),
             structures: Vec::new(),
             pure_functions: Vec::new(),
+            states: Vec::new(),
         }
     }
 

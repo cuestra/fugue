@@ -578,6 +578,37 @@ fn check_handler_action(
             }
         }
         crate::graph::HandlerActionTarget::CancelScope { .. } => {}
+        crate::graph::HandlerActionTarget::State { state } => {
+            let Some(decl) = graph.states.iter().find(|decl| &decl.id == state) else {
+                report.push(Diagnostic::error(
+                    "E_HANDLER_TARGET",
+                    format!("handler `{handler}` targets unknown state `{state}`"),
+                ));
+                return;
+            };
+            let Some((_, value)) = action.arguments.iter().find(|(name, _)| name == "value") else {
+                report.push(Diagnostic::error(
+                    "E_HANDLER_TARGET",
+                    format!(
+                        "handler `{handler}` targets state `{state}` without a `value` argument"
+                    ),
+                ));
+                return;
+            };
+            let ok = match value {
+                crate::graph::HandlerActionValue::Expression(expr) => expr.ty == decl.ty,
+                crate::graph::HandlerActionValue::Constant(value) => {
+                    decl.ty.to_schema() == value.schema()
+                }
+                crate::graph::HandlerActionValue::EventPayload => true,
+            };
+            if !ok {
+                report.push(Diagnostic::error(
+                    "E_HANDLER_VALUE",
+                    format!("handler `{handler}` writes wrong type to state `{state}`"),
+                ));
+            }
+        }
     }
 }
 

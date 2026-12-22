@@ -226,6 +226,7 @@ struct HandlerSlot {
     id: HandlerId,
     event_slot: usize,
     payload_name: Option<String>,
+    state_vars: Vec<(String, String)>,
     bindings: Vec<fugue_ir::HandlerBinding>,
     actions: Vec<HandlerAction>,
 }
@@ -299,6 +300,10 @@ pub struct Executor {
     handler_sequence: u64,
     pure_env: FunctionEnv,
     handler_limits: EvalLimits,
+    state_values: BTreeMap<String, fugue_pure::PureValue>,
+    state_staged: BTreeMap<String, fugue_pure::PureValue>,
+    state_slots: BTreeMap<String, Option<usize>>,
+    state_types: BTreeMap<String, fugue_pure::PureType>,
     dirty: Vec<bool>,
     observed: BTreeSet<usize>,
     // per-tag scratch, reused so steady-state execution allocates nothing
@@ -652,6 +657,16 @@ impl Executor {
                         let _ = (operator_index, label, fixed);
                         actions.push(action.clone());
                     }
+                    HandlerActionTarget::State { state } => {
+                        if !graph.states.iter().any(|decl| &decl.id == state) {
+                            return Err(ExecError::HandlerTarget {
+                                handler: handler.id.clone(),
+                                endpoint: Endpoint::new(OperatorId::new(state.clone()), "state"),
+                                detail: "the state cell is not declared".to_owned(),
+                            });
+                        }
+                        actions.push(action.clone());
+                    }
                     HandlerActionTarget::Schedule { .. }
                     | HandlerActionTarget::CancelScope { .. } => {
                         actions.push(action.clone());
@@ -662,6 +677,11 @@ impl Executor {
                 id: handler.id.clone(),
                 event_slot,
                 payload_name: handler.payload_name.clone(),
+                state_vars: handler
+                    .state_vars
+                    .iter()
+                    .map(|var| (var.name.clone(), var.state.clone()))
+                    .collect(),
                 bindings: handler.bindings.clone(),
                 actions,
             });
@@ -686,6 +706,28 @@ impl Executor {
 
         let op_count = ops.len();
         let pure_env = FunctionEnv::from_checked(graph.pure_functions.clone());
+        let state_values = graph
+            .states
+            .iter()
+            .map(|decl| (decl.id.clone(), decl.initial.clone()))
+            .collect();
+        let state_types = graph
+            .states
+            .iter()
+            .map(|decl| (decl.id.clone(), decl.ty.clone()))
+            .collect();
+        let state_slots = graph
+            .states
+            .iter()
+            .map(|decl| {
+                (
+                    decl.id.clone(),
+                    decl.endpoint
+                        .as_ref()
+                        .and_then(|endpoint| slot_of_endpoint.get(endpoint).copied()),
+                )
+            })
+            .collect();
         Ok(Self {
             graph,
             ops,
@@ -712,6 +754,10 @@ impl Executor {
                 max_collection: 1_000,
                 max_bytes: 65_536,
             },
+            state_values,
+            state_staged: BTreeMap::new(),
+            state_slots,
+            state_types,
             dirty: vec![false; op_count],
             observed,
             input_values: Vec::new(),
@@ -762,6 +808,13 @@ impl Executor {
     /// already runnable. Clock-triggered operators wait for a tick, so logical
     /// zero is not a phantom tick.
     pub fn begin_initial(&mut self) -> Result<(), ExecError> {
+        self.state_values = self
+            .graph
+            .states
+            .iter()
+            .map(|decl| (decl.id.clone(), decl.initial.clone()))
+            .collect();
+        self.state_staged.clear();
         if self.started {
             return Err(ExecError::AlreadyStarted);
         }
@@ -1429,6 +1482,13 @@ impl Executor {
                 }
             }
             HandlerActionTarget::CancelScope { .. } => {}
+            HandlerActionTarget::State { state } => {
+                return Err(ExecError::HandlerTarget {
+                    handler,
+                    endpoint: Endpoint::new(OperatorId::new(state.clone()), "state"),
+                    detail: "state updates cannot be scheduled".to_owned(),
+                });
+            }
         }
         Ok(())
     }
@@ -1709,9 +1769,15 @@ impl Executor {
                 let index = *handler;
                 let id = self.handlers[index].id.clone();
                 let payload_name = self.handlers[index].payload_name.clone();
+                let state_vars = self.handlers[index].state_vars.clone();
                 let bindings = self.handlers[index].bindings.clone();
                 let actions = self.handlers[index].actions.clone();
                 let mut locals = BTreeMap::new();
+                for (name, state) in &state_vars {
+                    if let Some(value) = self.state_values.get(state) {
+                        locals.insert(name.clone(), value.clone());
+                    }
+                }
                 if let Some(name) = payload_name {
                     let value = payload.as_ref().ok_or_else(|| ExecError::HandlerPayload {
                         handler: id.clone(),
@@ -1728,9 +1794,26 @@ impl Executor {
                         })?;
                     locals.insert(binding.name.clone(), value);
                 }
+                let state_updates =
+                    self.resolve_state_actions(&actions, payload.as_ref(), &locals, &id)?;
+                let non_state: Vec<HandlerAction> = actions
+                    .into_iter()
+                    .filter(|action| !matches!(action.target, HandlerActionTarget::State { .. }))
+                    .collect();
                 let resolved =
-                    self.resolve_handler_actions(&actions, payload.as_ref(), &locals, &id)?;
-                let slots = self.apply_actions(&resolved, payload.as_ref(), &id, None)?;
+                    self.resolve_handler_actions(&non_state, payload.as_ref(), &locals, &id)?;
+                let mut slots = self.apply_actions(&resolved, payload.as_ref(), &id, None)?;
+                for (state, value) in state_updates {
+                    self.state_staged.insert(state.clone(), value);
+                    if let Some(Some(slot)) = self.state_slots.get(&state).copied() {
+                        let Some(scalar) = pure_value_to_value(&self.state_staged[&state]) else {
+                            continue;
+                        };
+                        self.slots.staged[slot] = Some(scalar);
+                        self.slots.staged_dirty[slot] = true;
+                        slots.push(slot);
+                    }
+                }
                 self.mark_dirty_from_slots(&slots);
             }
             CauseKind::ScheduledAction { scope, actions } => {
@@ -1741,6 +1824,66 @@ impl Executor {
         }
 
         self.run_runnable()
+    }
+
+    fn resolve_state_actions(
+        &mut self,
+        actions: &[HandlerAction],
+        payload: Option<&Value>,
+        locals: &BTreeMap<String, fugue_pure::PureValue>,
+        handler: &HandlerId,
+    ) -> Result<Vec<(String, fugue_pure::PureValue)>, ExecError> {
+        let mut updates = Vec::new();
+        for action in actions {
+            let HandlerActionTarget::State { state } = &action.target else {
+                continue;
+            };
+            let Some((_, value)) = action.arguments.iter().find(|(name, _)| name == "value") else {
+                return Err(ExecError::HandlerTarget {
+                    handler: handler.clone(),
+                    endpoint: Endpoint::new(OperatorId::new(state.clone()), "state"),
+                    detail: "state action has no value".to_owned(),
+                });
+            };
+            let value = match value {
+                HandlerActionValue::Constant(value) => value_to_pure(value),
+                HandlerActionValue::EventPayload => {
+                    payload
+                        .map(value_to_pure)
+                        .ok_or_else(|| ExecError::HandlerPayload {
+                            handler: handler.clone(),
+                        })?
+                }
+                HandlerActionValue::Expression(expr) => self
+                    .pure_env
+                    .eval_expression(expr, locals, &self.handler_limits)
+                    .map_err(|source| ExecError::HandlerFault {
+                        handler: handler.clone(),
+                        source,
+                    })?,
+            };
+            if let Some(expected) = self.state_types.get(state)
+                && value.value_type() != *expected
+                && !(matches!(expected, fugue_pure::PureType::Record(_))
+                    && matches!(value, fugue_pure::PureValue::Record(_)))
+            {
+                return Err(ExecError::HandlerFault {
+                    handler: handler.clone(),
+                    source: PureError {
+                        code: "E_HANDLER_VALUE",
+                        message: format!(
+                            "state `{state}` expects {} but value is {}",
+                            expected.name(),
+                            value.value_type().name()
+                        ),
+                        function: None,
+                        span: None,
+                    },
+                });
+            }
+            updates.push((state.clone(), value));
+        }
+        Ok(updates)
     }
 
     fn resolve_handler_actions(
@@ -1886,6 +2029,13 @@ impl Executor {
                     self.pending_actions
                         .retain(|(_, _, pending_scope, _)| pending_scope.as_deref() != Some(scope));
                 }
+                HandlerActionTarget::State { state } => {
+                    return Err(ExecError::HandlerTarget {
+                        handler: handler.clone(),
+                        endpoint: Endpoint::new(OperatorId::new(state.clone()), "state"),
+                        detail: "state update was not resolved".to_owned(),
+                    });
+                }
             }
         }
         Ok(slots)
@@ -1968,11 +2118,15 @@ impl Executor {
         }
         self.dirty.iter_mut().for_each(|dirty| *dirty = false);
         self.pending_effects.clear();
+        self.state_staged.clear();
         self.input_values.clear();
         self.input_changed.clear();
     }
 
     fn commit_tag(&mut self, tag: Tag) -> Vec<Cause> {
+        for (state, value) in std::mem::take(&mut self.state_staged) {
+            self.state_values.insert(state, value);
+        }
         for slot in 0..self.slots.len() {
             if self.slots.staged_dirty[slot] {
                 self.slots.committed[slot] = self.slots.staged[slot].clone();
@@ -2333,6 +2487,18 @@ fn value_to_pure(value: &Value) -> PureValue {
         Value::F64(value) => PureValue::F64(*value),
         Value::String(value) => PureValue::String(value.clone()),
         Value::Duration(value) => PureValue::Duration(*value),
+    }
+}
+
+fn pure_value_to_value(value: &PureValue) -> Option<Value> {
+    match value {
+        PureValue::Unit => Some(Value::Unit),
+        PureValue::Bool(value) => Some(Value::Bool(*value)),
+        PureValue::I64(value) => Some(Value::I64(*value)),
+        PureValue::F64(value) => Some(Value::F64(*value)),
+        PureValue::String(value) => Some(Value::String(value.clone())),
+        PureValue::Duration(value) => Some(Value::Duration(*value)),
+        _ => None,
     }
 }
 

@@ -839,6 +839,57 @@ let look = time::Sequence {
 }
 
 #[test]
+fn module_state_computes_from_committed_state_and_records() {
+    let source = r#"
+module Counter {
+    input tick: Event<Unit>;
+    state count: F64 = 0.0;
+    output result: Signal<F64>;
+    result <- count;
+    on tick { count.emit(count + 1.0); }
+}
+event beat: Event<Unit> = time::every(1s);
+let counter = Counter { tick: beat; };
+let out = demo.clamp(counter.result);
+"#;
+    let (code, stdout, stderr) = run(&["run", "-", "--advance", "3s", "--virtual"], Some(source));
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("counter__count.out = 3"), "{stdout}");
+
+    let source = r#"
+record Status { active: Bool; label: F64; }
+module Keeper {
+    input go: Event<F64>;
+    signal out: Signal<F64> = 0.0;
+    state status: Status = Status { active: false; label: 0.0; };
+    output result: Signal<F64>;
+    result <- out;
+    on go(name) {
+        status.emit(Status { active: true; label: status.label + name; });
+        out.emit(status.label + name);
+    }
+}
+signal level: Signal<F64> = 0.0;
+event go: Event<F64> = demo.changes(level);
+let k = Keeper { go: go; };
+"#;
+    let (code, stdout, stderr) = run(
+        &["run", "-", "--input", "level=0.5", "--virtual"],
+        Some(source),
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("k__out.out = 0.5"), "{stdout}");
+
+    let path = example_path("stateful-counter.fugue");
+    let (code, _stdout, stderr) = run(
+        &["run", &path, "--input", "counter__count.out=5", "--virtual"],
+        None,
+    );
+    assert_eq!(code, 2, "stderr: {stderr}");
+    assert!(stderr.contains("unknown input"), "{stderr}");
+}
+
+#[test]
 fn one_shot_timer_updates_stateful_module_and_output() {
     let path = example_path("stateful-counter.fugue");
     let (code, stdout, stderr) = run(&["run", &path, "--virtual"], None);

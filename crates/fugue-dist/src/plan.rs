@@ -126,6 +126,19 @@ impl DeploymentPlan {
                 hash.str(&structure.schema);
                 hash_structure(&mut hash, &structure.value);
             }
+            for state in &node.graph.states {
+                hash.str(&state.id);
+                hash.str(&format!("{:?}", state.ty));
+                hash.str(&format!("{:?}", state.initial));
+                hash.str(&format!("{:?}", state.endpoint));
+            }
+            for function in &node.graph.pure_functions {
+                hash.str(&function.package);
+                hash.str(&function.name);
+                hash.str(&format!("{:?}", function.params));
+                hash.str(&format!("{:?}", function.return_type));
+                hash.str(&format!("{:?}", function.body));
+            }
             for handler in &node.graph.handlers {
                 hash.str(handler.id.as_str());
                 hash.str(handler.event.operator.as_str());
@@ -167,6 +180,10 @@ impl DeploymentPlan {
                         fugue_ir::HandlerActionTarget::CancelScope { scope } => {
                             hash.str("cancel");
                             hash.str(scope);
+                        }
+                        fugue_ir::HandlerActionTarget::State { state } => {
+                            hash.str("state");
+                            hash.str(state);
                         }
                     }
                     for (name, value) in &action.arguments {
@@ -361,6 +378,7 @@ fn check_action_nodes(
             Vec::new()
         }
         fugue_ir::HandlerActionTarget::CancelScope { .. } => Vec::new(),
+        fugue_ir::HandlerActionTarget::State { .. } => Vec::new(),
     };
     for operator in operators {
         let Some(target_node) = node_of.get(operator) else {
