@@ -199,6 +199,7 @@ pub enum RegistryError {
     Duplicate { kind: String, version: String },
     NotFound { kind: String },
     DuplicateAsset { name: String },
+    DuplicatePure { name: String },
 }
 
 impl fmt::Display for RegistryError {
@@ -214,6 +215,9 @@ impl fmt::Display for RegistryError {
             RegistryError::DuplicateAsset { name } => {
                 write!(f, "asset kind `{name}` is already registered")
             }
+            RegistryError::DuplicatePure { name } => {
+                write!(f, "native pure function `{name}` is already registered")
+            }
         }
     }
 }
@@ -226,6 +230,7 @@ impl std::error::Error for RegistryError {}
 pub struct Registry {
     descriptors: BTreeMap<(String, String), Arc<OperatorDescriptor>>,
     asset_kinds: BTreeMap<String, AssetKindDescriptor>,
+    pure_functions: BTreeMap<String, fugue_pure::NativeFunction>,
 }
 
 impl Default for Registry {
@@ -233,6 +238,7 @@ impl Default for Registry {
         let mut registry = Self {
             descriptors: BTreeMap::new(),
             asset_kinds: BTreeMap::new(),
+            pure_functions: BTreeMap::new(),
         };
         registry.asset_kinds.insert(
             "Audio".to_owned(),
@@ -245,6 +251,28 @@ impl Default for Registry {
 impl Registry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Register a trusted native pure function.
+    pub fn register_pure(
+        &mut self,
+        function: fugue_pure::NativeFunction,
+    ) -> Result<(), RegistryError> {
+        if self.pure_functions.contains_key(&function.name) {
+            return Err(RegistryError::DuplicatePure {
+                name: function.name,
+            });
+        }
+        self.pure_functions.insert(function.name.clone(), function);
+        Ok(())
+    }
+
+    pub fn pure_functions(&self) -> impl Iterator<Item = &fugue_pure::NativeFunction> {
+        self.pure_functions.values()
+    }
+
+    pub fn pure_function(&self, name: &str) -> Option<&fugue_pure::NativeFunction> {
+        self.pure_functions.get(name)
     }
 
     /// Register an asset kind supplied by a native module. Source packages can

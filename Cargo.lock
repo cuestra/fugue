@@ -2761,6 +2761,7 @@ name = "fugue-sdk"
 version = "0.1.0"
 dependencies = [
  "fugue-ir",
+ "fugue-pure",
 ]
 
 [[package]]

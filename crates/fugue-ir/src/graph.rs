@@ -604,6 +604,8 @@ pub struct Graph {
     pub pure_functions: Vec<crate::pure::CheckedFunction>,
     /// Private module state cells.
     pub states: Vec<StateDecl>,
+    /// Native pure functions required by this graph.
+    pub native_requirements: Vec<crate::pure::NativeRequirement>,
 }
 
 impl Graph {
@@ -622,6 +624,7 @@ impl Graph {
             structures: Vec::new(),
             pure_functions: Vec::new(),
             states: Vec::new(),
+            native_requirements: Vec::new(),
         }
     }
 

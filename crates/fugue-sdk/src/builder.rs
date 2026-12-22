@@ -165,6 +165,9 @@ pub enum BuildError {
     DuplicateAsset {
         name: String,
     },
+    DuplicatePure {
+        name: String,
+    },
     UnknownNode {
         node: NodeName,
     },
@@ -203,6 +206,9 @@ impl fmt::Display for BuildError {
             }
             BuildError::DuplicateClock { id } => write!(f, "clock `{id}` is already declared"),
             BuildError::DuplicateNode { node } => write!(f, "node `{node}` is already declared"),
+            BuildError::DuplicatePure { name } => {
+                write!(f, "native pure function `{name}` is already registered")
+            }
             BuildError::DuplicateAsset { name } => {
                 write!(f, "asset kind `{name}` is already registered")
             }
@@ -257,6 +263,7 @@ impl From<RegistryError> for BuildError {
                 kind: format!("{kind}@{version}"),
             },
             RegistryError::DuplicateAsset { name } => BuildError::DuplicateAsset { name },
+            RegistryError::DuplicatePure { name } => BuildError::DuplicatePure { name },
         }
     }
 }

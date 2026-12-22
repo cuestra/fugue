@@ -6,13 +6,16 @@ use std::sync::Arc;
 use crate::ast::{BinaryOp, Expr, Literal, TypeExpr, UnaryOp};
 use fugue_ir::Duration;
 pub use fugue_ir::Span;
+mod native;
 mod value;
 pub use fugue_derive::FugueValue;
+pub use native::{NativeCallback, NativeDescriptor, NativeFunction};
 pub use value::{ConversionError, FugueArgs, FugueValue, pure_types_compatible};
 
 pub use fugue_ir::ast;
 pub use fugue_ir::pure::{
-    CheckedFunction, EvalLimits, PureCallTarget, PureError, PureExpr, PureKind, PureType, PureValue,
+    CheckedFunction, EvalLimits, NativeRequirement, PureCallTarget, PureError, PureExpr, PureKind,
+    PureType, PureValue,
 };
 
 /// Read-only view of package sources, records and functions for pure checking.
@@ -228,6 +231,7 @@ pub struct FunctionEnv {
     checking: Vec<String>,
     sources: BTreeMap<String, std::sync::Arc<str>>,
     revision: u64,
+    natives: BTreeMap<String, NativeFunction>,
 }
 
 impl FunctionEnv {
@@ -238,6 +242,7 @@ impl FunctionEnv {
             checking: Vec::new(),
             sources: registry.sources().clone(),
             revision: registry.revision(),
+            natives: BTreeMap::new(),
         }
     }
 
@@ -253,7 +258,9 @@ impl FunctionEnv {
         // exact source snapshots including all transitive dependencies.
         self.revision = registry.revision();
         if &self.sources != registry.sources() {
+            let natives = std::mem::take(&mut self.natives);
             *self = Self::new(registry);
+            self.natives = natives;
         }
     }
 
@@ -1198,6 +1205,60 @@ impl<'a> Checker<'a> {
         if let Some(builtin) = builtin {
             return self.check_builtin_inner(builtin, args);
         }
+        let qualified_name = if *qualified {
+            segments.join("::")
+        } else {
+            segments.join(".")
+        };
+        if let Some(native) = self.env.lookup_native(&qualified_name).cloned() {
+            if args.iter().any(|arg| arg.name.is_some()) {
+                return Err(self.error(
+                    "E_PURE_CALL",
+                    "native pure function calls use positional arguments only",
+                    span,
+                ));
+            }
+            if native.signature.params.len() != args.len() {
+                return Err(self.error(
+                    "E_PURE_CALL",
+                    format!(
+                        "native function `{}` expects {} arguments, got {}",
+                        native.name,
+                        native.signature.params.len(),
+                        args.len()
+                    ),
+                    span,
+                ));
+            }
+            let mut typed_args = Vec::new();
+            for (arg, param_ty) in args.iter().zip(&native.signature.params) {
+                let value = self.check_expr(&arg.value, Some(param_ty))?;
+                if !pure_types_compatible(&value.ty, param_ty) {
+                    return Err(self.error(
+                        "E_PURE_TYPE",
+                        format!(
+                            "argument for native `{}` is {} but parameter is {}",
+                            native.name,
+                            value.ty.name(),
+                            param_ty.name()
+                        ),
+                        arg.span,
+                    ));
+                }
+                typed_args.push(value);
+            }
+            return Ok(PureExpr {
+                ty: native.signature.return_type.clone(),
+                kind: PureKind::Call {
+                    target: PureCallTarget::Native {
+                        name: native.name.clone(),
+                        version: native.version.clone(),
+                    },
+                    args: typed_args,
+                },
+                span,
+            });
+        }
         if !*qualified && segments.len() > 1 {
             return Err(self.error(
                 "E_PURE_EFFECT",
@@ -1207,11 +1268,7 @@ impl<'a> Checker<'a> {
                 span,
             ));
         }
-        let name = if *qualified {
-            segments.join("::")
-        } else {
-            segments.join(".")
-        };
+        let name = qualified_name;
         let key = self
             .env
             .lookup_function(&self.package, &name)
@@ -1808,6 +1865,30 @@ impl FunctionEnv {
             .collect()
     }
 
+    pub fn add_native(&mut self, function: NativeFunction) {
+        self.natives.insert(function.name.clone(), function);
+    }
+
+    pub fn native(&self, name: &str) -> Option<&NativeFunction> {
+        self.natives.get(name)
+    }
+
+    pub fn lookup_native(&self, name: &str) -> Option<&NativeFunction> {
+        if let Some(native) = self.natives.get(name) {
+            return Some(native);
+        }
+        let matches: Vec<&NativeFunction> = self
+            .natives
+            .values()
+            .filter(|native| native.name.rsplit("::").next() == Some(name))
+            .collect();
+        if matches.len() == 1 {
+            matches.into_iter().next()
+        } else {
+            None
+        }
+    }
+
     pub fn check_export(
         &mut self,
         package: &str,
@@ -2022,6 +2103,7 @@ impl FunctionEnv {
             checking: Vec::new(),
             sources: BTreeMap::new(),
             revision: 0,
+            natives: BTreeMap::new(),
         }
     }
 
@@ -2340,6 +2422,223 @@ impl FunctionEnv {
         self.eval_expr(&checked.body, &mut locals, &mut state)
     }
 
+    fn eval_native(
+        &mut self,
+        name: &str,
+        version: &str,
+        args: &[Arc<PureValue>],
+        state: &mut EvalState,
+        span: Span,
+    ) -> Result<PureValue, PureError> {
+        let native = self
+            .natives
+            .get(name)
+            .filter(|native| native.version == version)
+            .cloned()
+            .ok_or_else(|| {
+                state.error(
+                    "E_NATIVE_UNKNOWN",
+                    format!("native function `{name}` version `{version}` is not registered"),
+                    span,
+                )
+            })?;
+        if args.len() != native.signature.params.len() {
+            return Err(state.error(
+                "E_PURE_CALL",
+                format!(
+                    "native function `{name}` expects {} arguments, got {}",
+                    native.signature.params.len(),
+                    args.len()
+                ),
+                span,
+            ));
+        }
+        let mut argument_bytes = 0usize;
+        for (value, expected) in args.iter().zip(&native.signature.params) {
+            if !self.value_matches_type(value, expected) {
+                return Err(state.error(
+                    "E_NATIVE_TYPE",
+                    format!(
+                        "native `{name}` argument is {} but expected {}",
+                        value.value_type().name(),
+                        expected.name()
+                    ),
+                    span,
+                ));
+            }
+            if !collection_within(value, native.max_collection) {
+                return Err(state.error(
+                    "E_NATIVE_BUDGET",
+                    format!(
+                        "native `{name}` argument exceeds collection limit {}",
+                        native.max_collection
+                    ),
+                    span,
+                ));
+            }
+            argument_bytes = argument_bytes.saturating_add(value_bytes(value));
+        }
+        if argument_bytes > native.max_bytes as usize {
+            return Err(state.error(
+                "E_NATIVE_BUDGET",
+                format!(
+                    "native `{name}` arguments are {argument_bytes} bytes, exceeding limit {}",
+                    native.max_bytes
+                ),
+                span,
+            ));
+        }
+        state.work(native.cost as usize, span)?;
+        let owned: Vec<PureValue> = args.iter().map(|value| (**value).clone()).collect();
+        let outcome =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (native.callback)(&owned)));
+        let result = match outcome {
+            Ok(Ok(value)) => value,
+            Ok(Err(message)) => {
+                return Err(state.error(
+                    "E_NATIVE",
+                    format!("native function `{name}` failed: {message}"),
+                    span,
+                ));
+            }
+            Err(_) => {
+                return Err(state.error(
+                    "E_NATIVE_PANIC",
+                    format!("native function `{name}` panicked"),
+                    span,
+                ));
+            }
+        };
+        if !self.value_matches_type(&result, &native.signature.return_type) {
+            return Err(state.error(
+                "E_NATIVE_TYPE",
+                format!(
+                    "native `{name}` returned {} but expected {}",
+                    result.value_type().name(),
+                    native.signature.return_type.name()
+                ),
+                span,
+            ));
+        }
+        if !collection_within(&result, native.max_collection) {
+            return Err(state.error(
+                "E_NATIVE_BUDGET",
+                format!(
+                    "native `{name}` result exceeds collection limit {}",
+                    native.max_collection
+                ),
+                span,
+            ));
+        }
+        let result_bytes = value_bytes(&result);
+        if result_bytes > native.max_bytes as usize {
+            return Err(state.error(
+                "E_NATIVE_BUDGET",
+                format!(
+                    "native `{name}` result is {result_bytes} bytes, exceeding limit {}",
+                    native.max_bytes
+                ),
+                span,
+            ));
+        }
+        state.allocate(&result, span)?;
+        Ok(result)
+    }
+
+    fn value_matches_type(&self, value: &PureValue, ty: &PureType) -> bool {
+        use PureType::*;
+        match (value, ty) {
+            (PureValue::Unit, Unit)
+            | (PureValue::Bool(_), Bool)
+            | (PureValue::I64(_), I64)
+            | (PureValue::F64(_), F64)
+            | (PureValue::String(_), String)
+            | (PureValue::Duration(_), Duration) => true,
+            (PureValue::Asset(asset), Asset(kind)) => kind.is_empty() || asset.kind == *kind,
+            (PureValue::List(values), List(inner)) => values
+                .iter()
+                .all(|value| self.value_matches_type(value, inner)),
+            (PureValue::Option(Some(value)), Option(inner)) => {
+                self.value_matches_type(value, inner)
+            }
+            (PureValue::Option(None), Option(_)) => true,
+            (PureValue::Map(values), Map(inner)) => values
+                .values()
+                .all(|value| self.value_matches_type(value, inner)),
+            (PureValue::ResultOk(value), Result(ok, _)) => self.value_matches_type(value, ok),
+            (PureValue::ResultErr(value), Result(_, err)) => self.value_matches_type(value, err),
+            (PureValue::Record(fields), Record(name)) => {
+                if let Some(record) = self.world.records.get(name) {
+                    if fields.len() != record.fields.len() {
+                        return false;
+                    }
+                    record.fields.iter().all(|(field, field_ty)| {
+                        let Some(value) = fields.get(field) else {
+                            return false;
+                        };
+                        let Ok(resolved) = self.resolve_type(&record.package, field_ty) else {
+                            return false;
+                        };
+                        self.value_matches_type(value, &resolved)
+                    })
+                } else {
+                    true
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Native requirements referenced directly by a checked expression.
+    pub fn required_natives(&self, expr: &PureExpr) -> Result<Vec<NativeRequirement>, PureError> {
+        let mut names = BTreeSet::new();
+        collect_native_names(expr, &mut names);
+        let mut requirements = Vec::new();
+        for (name, version) in names {
+            let native = self
+                .natives
+                .get(&name)
+                .filter(|native| native.version == version)
+                .ok_or_else(|| PureError {
+                    code: "E_NATIVE_UNKNOWN",
+                    message: format!(
+                        "native function `{name}` version `{version}` is not registered"
+                    ),
+                    function: None,
+                    span: Some(expr.span),
+                })?;
+            requirements.push(native.requirement());
+        }
+        Ok(requirements)
+    }
+
+    pub fn required_natives_for_functions(
+        &self,
+        functions: &[CheckedFunction],
+    ) -> Result<Vec<NativeRequirement>, PureError> {
+        let mut names = BTreeSet::new();
+        for function in functions {
+            collect_native_names(&function.body, &mut names);
+        }
+        let mut requirements = Vec::new();
+        for (name, version) in names {
+            let native = self
+                .natives
+                .get(&name)
+                .filter(|native| native.version == version)
+                .ok_or_else(|| PureError {
+                    code: "E_NATIVE_UNKNOWN",
+                    message: format!(
+                        "native function `{name}` version `{version}` is not registered"
+                    ),
+                    function: None,
+                    span: None,
+                })?;
+            requirements.push(native.requirement());
+        }
+        Ok(requirements)
+    }
+
     fn eval_function(
         &mut self,
         key: &str,
@@ -2566,6 +2865,9 @@ impl FunctionEnv {
                         let value = self.eval_builtin(name, &values, state, expr.span)?;
                         state.allocate(&value, expr.span)?;
                         value
+                    }
+                    PureCallTarget::Native { name, version } => {
+                        self.eval_native(name, version, &values, state, expr.span)?
                     }
                 }
             }
@@ -2933,6 +3235,68 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
+}
+
+fn collect_native_names(expr: &PureExpr, out: &mut BTreeSet<(String, String)>) {
+    match &expr.kind {
+        PureKind::Const(_) | PureKind::Var(_) => {}
+        PureKind::Field(base, _) => collect_native_names(base, out),
+        PureKind::Call { target, args } => {
+            if let PureCallTarget::Native { name, version } = target {
+                out.insert((name.clone(), version.clone()));
+            }
+            for arg in args {
+                collect_native_names(arg, out);
+            }
+        }
+        PureKind::Unary { value, .. } => collect_native_names(value, out),
+        PureKind::Binary { left, right, .. } => {
+            collect_native_names(left, out);
+            collect_native_names(right, out);
+        }
+        PureKind::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            collect_native_names(condition, out);
+            collect_native_names(then_branch, out);
+            collect_native_names(else_branch, out);
+        }
+        PureKind::Block { bindings, result } => {
+            for (_, value) in bindings {
+                collect_native_names(value, out);
+            }
+            collect_native_names(result, out);
+        }
+        PureKind::List(values) => {
+            for value in values {
+                collect_native_names(value, out);
+            }
+        }
+        PureKind::Record { fields } => {
+            for (_, value) in fields {
+                collect_native_names(value, out);
+            }
+        }
+    }
+}
+
+fn collection_within(value: &PureValue, limit: u32) -> bool {
+    match value {
+        PureValue::List(values) => {
+            values.len() <= limit as usize && values.iter().all(|v| collection_within(v, limit))
+        }
+        PureValue::Map(values) => {
+            values.len() <= limit as usize && values.values().all(|v| collection_within(v, limit))
+        }
+        PureValue::Record(fields) => {
+            fields.len() <= limit as usize && fields.values().all(|v| collection_within(v, limit))
+        }
+        PureValue::Option(Some(value)) => collection_within(value, limit),
+        PureValue::ResultOk(value) | PureValue::ResultErr(value) => collection_within(value, limit),
+        _ => true,
+    }
 }
 
 /// Collect package function keys referenced by a checked expression.

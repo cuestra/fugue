@@ -199,10 +199,97 @@ impl Default for EvalLimits {
 pub enum PureCallTarget {
     Function(String),
     Builtin(&'static str),
+    Native { name: String, version: String },
     Some,
     Ok,
     Err,
     NoneOption,
+}
+
+/// Exact signature of a native pure function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeSignature {
+    pub params: Vec<PureType>,
+    pub return_type: PureType,
+}
+
+/// Graph-recorded requirement for one native pure implementation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeRequirement {
+    pub name: String,
+    pub version: String,
+    pub signature: NativeSignature,
+    pub interface_digest: u64,
+    pub cost: u32,
+    pub max_bytes: u32,
+    pub max_collection: u32,
+    pub reactive: bool,
+}
+
+impl NativeSignature {
+    pub fn interface_digest(&self, name: &str, version: &str) -> u64 {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(version.as_bytes());
+        bytes.push(0);
+        for ty in &self.params {
+            ty.encode_hash(&mut bytes);
+            bytes.push(b',');
+        }
+        bytes.push(b'-');
+        bytes.push(b'>');
+        self.return_type.encode_hash(&mut bytes);
+        let mut hash = 0xcbf29ce484222325u64;
+        for byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash
+    }
+}
+
+impl PureType {
+    fn encode_hash(&self, out: &mut Vec<u8>) {
+        match self {
+            PureType::Unit => out.extend_from_slice(b"unit"),
+            PureType::Bool => out.extend_from_slice(b"bool"),
+            PureType::I64 => out.extend_from_slice(b"i64"),
+            PureType::F64 => out.extend_from_slice(b"f64"),
+            PureType::String => out.extend_from_slice(b"string"),
+            PureType::Duration => out.extend_from_slice(b"duration"),
+            PureType::Asset(kind) => {
+                out.extend_from_slice(b"asset:");
+                out.extend_from_slice(kind.as_bytes());
+            }
+            PureType::Record(name) => {
+                out.extend_from_slice(b"record:");
+                out.extend_from_slice(name.as_bytes());
+            }
+            PureType::List(inner) => {
+                out.extend_from_slice(b"list<");
+                inner.encode_hash(out);
+                out.push(b'>');
+            }
+            PureType::Option(inner) => {
+                out.extend_from_slice(b"option<");
+                inner.encode_hash(out);
+                out.push(b'>');
+            }
+            PureType::Map(inner) => {
+                out.extend_from_slice(b"map<");
+                inner.encode_hash(out);
+                out.push(b'>');
+            }
+            PureType::Result(ok, err) => {
+                out.extend_from_slice(b"result<");
+                ok.encode_hash(out);
+                out.push(b',');
+                err.encode_hash(out);
+                out.push(b'>');
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

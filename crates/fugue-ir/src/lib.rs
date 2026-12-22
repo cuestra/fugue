@@ -42,4 +42,5 @@ pub use value::Value;
 /// not understand rather than guessing (DESIGN.md §4).
 pub const IR_SCHEMA_VERSION: u32 = 7;
 
+pub use pure::{NativeRequirement, NativeSignature};
 pub use span::Span;

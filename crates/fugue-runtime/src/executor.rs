@@ -734,6 +734,27 @@ impl Executor {
 
         let op_count = ops.len();
         let mut pure_env = FunctionEnv::from_checked(graph.pure_functions.clone());
+        for requirement in &graph.native_requirements {
+            let Some(function) = registry.pure_function(&requirement.name) else {
+                return Err(ExecError::ContractMismatch {
+                    operator: OperatorId::new(requirement.name.clone()),
+                    detail: format!(
+                        "native pure function `{}` version `{}` is not registered",
+                        requirement.name, requirement.version
+                    ),
+                });
+            };
+            if function.requirement() != *requirement {
+                return Err(ExecError::ContractMismatch {
+                    operator: OperatorId::new(requirement.name.clone()),
+                    detail: format!(
+                        "native pure function `{}` version `{}` has an incompatible interface",
+                        requirement.name, requirement.version
+                    ),
+                });
+            }
+            pure_env.add_native(function.clone());
+        }
         for op in &ops {
             if let Some(key) = &op.pure_lift {
                 match pure_env.checked_function(key) {
