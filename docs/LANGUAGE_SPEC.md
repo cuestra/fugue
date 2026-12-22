@@ -301,6 +301,8 @@ list.distinct(List<T>) -> List<T>                       // first occurrence orde
 list.group_by(List<T>, key) -> Map<List<T>>             // String keys, input order per group
 map.keys(Map<T>) -> List<String>                        // ascending
 string.trim(String) -> String
+list.first(List<T>) -> Option<T>                         // None for an empty list
+list.last(List<T>) -> Option<T>
 list.length(List<T>) -> I64
 list.is_empty(List<T>) -> Bool
 list.append(List<T>, T) -> List<T>

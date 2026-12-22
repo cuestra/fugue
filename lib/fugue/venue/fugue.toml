@@ -5,4 +5,4 @@ language = "0.4"
 description = "Fugue venue inventory, production roles and deployment bindings"
 
 [exports]
-modules = ["inventory", "binding", "validation"]
+modules = ["inventory", "binding", "validation", "resolution"]

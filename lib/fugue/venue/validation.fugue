@@ -54,10 +54,17 @@ fn check_role(role: Role, seen: Bool, label: String) -> List<Diagnostic> {
     ids + kind
 }
 
-fn validate_inventory(venue: Venue, production: Production) -> List<Diagnostic> {
+fn validate_venue(venue: Venue) -> List<Diagnostic> {
     let nodes = list.flat_map_by(venue.nodes, node_id, check_node, "venue node");
     let devices = list.flat_map_by(venue.devices, device_id, check_device, "venue device");
     let routes = list.flat_map_with(venue.routes, check_route, list.index_by(venue.nodes, node_id));
-    let roles = list.flat_map_by(production.roles, role_id, check_role, "production role");
-    nodes + devices + routes + roles
+    nodes + devices + routes
+}
+
+fn validate_roles(production: Production) -> List<Diagnostic> {
+    list.flat_map_by(production.roles, role_id, check_role, "production role")
+}
+
+fn validate_inventory(venue: Venue, production: Production) -> List<Diagnostic> {
+    validate_venue(venue) + validate_roles(production)
 }

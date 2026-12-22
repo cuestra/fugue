@@ -1343,6 +1343,8 @@ impl<'a> Checker<'a> {
             });
         }
         let builtin = match name.as_str() {
+            "list.first" => Some("list.first"),
+            "list.last" => Some("list.last"),
             "list.map" => Some("list.map"),
             "list.map_with" => Some("list.map_with"),
             "list.flat_map" => Some("list.flat_map"),
@@ -1602,6 +1604,21 @@ impl<'a> Checker<'a> {
                 kind: TypedKind::Call {
                     target: CallTarget::Builtin(builtin),
                     args: values,
+                },
+                span,
+            });
+        }
+        if matches!(builtin, "list.first" | "list.last") {
+            expect_arity(1)?;
+            let list = self.check_expr(&args[0].value, None)?;
+            let PureType::List(t) = &list.ty else {
+                return Err(self.error("E_PURE_TYPE", "expected list", span));
+            };
+            return Ok(TypedExpr {
+                ty: PureType::Option(t.clone()),
+                kind: TypedKind::Call {
+                    target: CallTarget::Builtin(builtin),
+                    args: vec![list],
                 },
                 span,
             });
@@ -2622,6 +2639,14 @@ impl FunctionEnv {
                     ),
                     _ => PureValue::List(out),
                 })
+            }
+            ("list.first" | "list.last", [PureValue::List(xs)]) => {
+                let item = if name == "list.first" {
+                    xs.first()
+                } else {
+                    xs.last()
+                };
+                Ok(PureValue::Option(item.cloned().map(Box::new)))
             }
             ("list.length", [PureValue::List(list)]) => {
                 state.work(list.len(), span)?;

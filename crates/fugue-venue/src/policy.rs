@@ -111,7 +111,9 @@ impl VenuePolicy {
                     "\n",
                     include_str!("../../../lib/fugue/venue/binding.fugue"),
                     "\n",
-                    include_str!("../../../lib/fugue/venue/validation.fugue")
+                    include_str!("../../../lib/fugue/venue/validation.fugue"),
+                    "\n",
+                    include_str!("../../../lib/fugue/venue/resolution.fugue")
                 ),
             )
             .map_err(|e| failure(format!("{e:?}")))?;
@@ -134,7 +136,7 @@ impl VenuePolicy {
         v: &Venue,
         p: &Production,
     ) -> Result<Vec<VenueDiagnostic>, VenueDiagnostic> {
-        diagnostics(&self.call("validate_inventory", vec![inventory(v)?, p.encode()])?)
+        diagnostics(&self.inventory_errors(v, p)?)
     }
 }
 const CODES: &[&str] = &[
@@ -156,3 +158,130 @@ const CODES: &[&str] = &[
     "E_VENUE_ROUTE",
     "E_VENUE_UNBOUND",
 ];
+
+record!(Binding, role, resource, capabilities);
+record!(
+    Deployment,
+    production,
+    production_version,
+    venue,
+    venue_version,
+    bindings,
+    release
+);
+
+impl VenuePolicy {
+    fn inventory_errors(&mut self, v: &Venue, p: &Production) -> Result<V, VenueDiagnostic> {
+        let V::List(mut issues) = self.call("validate_venue", vec![inventory(v)?])? else {
+            return Err(failure("invalid inventory diagnostics"));
+        };
+        let V::List(roles) = self.call("validate_roles", vec![p.encode()])? else {
+            return Err(failure("invalid role diagnostics"));
+        };
+        issues.extend(roles);
+        Ok(V::List(issues))
+    }
+    fn resolution(
+        &mut self,
+        p: &Production,
+        v: &Venue,
+        d: Option<&Deployment>,
+        required: V,
+    ) -> Result<V, VenueDiagnostic> {
+        let errors = self.inventory_errors(v, p)?;
+        let plan = self.call(
+            "plan_bindings",
+            vec![
+                p.encode(),
+                v.encode(),
+                V::Option(d.map(|d| Box::new(d.encode()))),
+            ],
+        )?;
+        let candidates = plan
+            .as_record()
+            .and_then(|r| r.get("candidates"))
+            .ok_or_else(|| failure("invalid assignment plan"))?;
+        let conflicts = self.call("check_assignments", vec![candidates.clone(), v.encode()])?;
+        self.call(
+            "finish_resolution",
+            vec![plan, v.encode(), required, errors, conflicts],
+        )
+    }
+    pub fn resolve(
+        &mut self,
+        p: &Production,
+        graph: &Graph,
+        v: &Venue,
+        d: Option<&Deployment>,
+    ) -> Result<ResolvedDeployment, Vec<VenueDiagnostic>> {
+        let required = bound_fixture_bindings(graph);
+        let value = self
+            .resolution(p, v, d, required.encode())
+            .map_err(|e| vec![e])?;
+        match value {
+            V::ResultOk(result) => decode(&result, p, v, &required).map_err(|e| vec![e]),
+            V::ResultErr(errors) => match diagnostics(&errors) {
+                Ok(list) if !list.is_empty() => Err(list),
+                _ => Err(vec![failure("invalid resolution diagnostics")]),
+            },
+            _ => Err(vec![failure("expected resolution result")]),
+        }
+    }
+}
+
+fn decode(
+    value: &V,
+    p: &Production,
+    v: &Venue,
+    required: &[String],
+) -> Result<ResolvedDeployment, VenueDiagnostic> {
+    let release =
+        ReleasePolicy::parse(text(value, "release")?).ok_or_else(|| failure("invalid release"))?;
+    let rows = value
+        .as_record()
+        .and_then(|r| r.get("bindings"))
+        .and_then(V::as_list)
+        .ok_or_else(|| failure("missing bindings"))?;
+    let roles = p
+        .roles
+        .iter()
+        .map(|r| (r.id.as_str(), r))
+        .collect::<BTreeMap<_, _>>();
+    let devices = v
+        .devices
+        .iter()
+        .map(|d| (d.id.as_str(), d))
+        .collect::<BTreeMap<_, _>>();
+    let mut used = BTreeSet::new();
+    let mut bindings = BTreeMap::new();
+    for row in rows {
+        let id = text(row, "role")?;
+        let resource = text(row, "resource")?;
+        let role = *roles.get(id).ok_or_else(|| failure("unknown role"))?;
+        let device = *devices
+            .get(resource)
+            .ok_or_else(|| failure("unknown resource"))?;
+        if !used.insert(resource) || bindings.contains_key(id) {
+            return Err(failure("duplicate assignment"));
+        }
+        bindings.insert(
+            id.to_owned(),
+            ResolvedBinding {
+                role: role.clone(),
+                device: device.clone(),
+            },
+        );
+    }
+    if bindings.len() != p.roles.len()
+        || devices.len() != v.devices.len()
+        || required.iter().any(|name| !bindings.contains_key(name))
+    {
+        return Err(failure("incomplete or ambiguous resolution"));
+    }
+    Ok(ResolvedDeployment {
+        production: p.clone(),
+        venue: v.clone(),
+        bindings,
+        release,
+    })
+}

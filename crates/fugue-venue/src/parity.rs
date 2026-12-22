@@ -136,3 +136,42 @@ fn inventory_parity() {
         oracle::validate_common(&v, &p)
     );
 }
+
+#[test]
+fn resolution_parity() {
+    let mut policy = VenuePolicy::load().unwrap();
+    let (mut p, v, mut d, _) = fixture(3);
+    let g = Graph::new("show");
+    let mut check = |p: &Production, d: Option<&Deployment>| {
+        assert_eq!(policy.resolve(p, &g, &v, d), oracle::resolve(p, &g, &v, d))
+    };
+    check(&p, None);
+    check(&p, Some(&d));
+    d.bindings[1].resource = "spot0".into();
+    d.bindings[1].capabilities.push("zoom".into());
+    d.bindings[2].resource = "missing".into();
+    d.release = "bad".into();
+    d.production_version = "2".into();
+    d.venue = "other".into();
+    p.roles[0].kind = "audio".into();
+    p.roles[0].requirements.push("tilt".into());
+    check(&p, Some(&d));
+    d.bindings.remove(2);
+    d.bindings.push(d.bindings[0].clone());
+    d.bindings
+        .last_mut()
+        .unwrap()
+        .capabilities
+        .push("ignored".into());
+    check(&p, Some(&d));
+}
+
+#[test]
+fn large_resolution() {
+    let mut policy = VenuePolicy::load().unwrap();
+    let (p, v, d, _) = fixture(1000);
+    let g = Graph::new("show");
+    policy.validate_inventory(&v, &p).unwrap();
+    let result = policy.resolve(&p, &g, &v, Some(&d)).unwrap();
+    assert_eq!(result.bindings.len(), 1000);
+}
