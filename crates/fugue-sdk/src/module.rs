@@ -83,9 +83,7 @@ impl NativeModuleDescriptor {
 
 pub trait NativeModule: Send + Sync {
     fn descriptor(&self) -> NativeModuleDescriptor;
-    fn register(self, registry: &mut crate::Registry) -> Result<(), ModuleError>
-    where
-        Self: Sized;
+    fn register(&self, registry: &mut crate::Registry) -> Result<(), ModuleError>;
 }
 
 pub fn register_module<M: NativeModule>(
@@ -94,4 +92,13 @@ pub fn register_module<M: NativeModule>(
 ) -> Result<(), ModuleError> {
     let descriptor = module.descriptor();
     registry.register_module(descriptor, |registry| module.register(registry))
+}
+
+impl NativeModule for Box<dyn NativeModule> {
+    fn descriptor(&self) -> NativeModuleDescriptor {
+        self.as_ref().descriptor()
+    }
+    fn register(&self, registry: &mut crate::Registry) -> Result<(), ModuleError> {
+        self.as_ref().register(registry)
+    }
 }

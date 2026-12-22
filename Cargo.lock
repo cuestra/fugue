@@ -2677,6 +2677,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fugue-host"
+version = "0.1.0"
+dependencies = [
+ "fugue-sdk",
+]
+
+[[package]]
 name = "fugue-io"
 version = "0.1.0"
 

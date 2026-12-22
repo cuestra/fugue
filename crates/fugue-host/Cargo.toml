@@ -1,0 +1,10 @@
+[package]
+name = "fugue-host"
+description = "Reusable Fugue host boundary for project native modules."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+fugue-sdk = { workspace = true }

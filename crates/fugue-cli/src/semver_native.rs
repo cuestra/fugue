@@ -48,7 +48,7 @@ impl NativeModule for SemverModule {
             .pure_functions(vec!["semver::parse".to_owned()])
             .finish()
     }
-    fn register(self, registry: &mut Registry) -> Result<(), ModuleError> {
+    fn register(&self, registry: &mut Registry) -> Result<(), ModuleError> {
         registry
             .register_pure(parse_function())
             .map_err(|error| ModuleError::new(error.to_string()))
