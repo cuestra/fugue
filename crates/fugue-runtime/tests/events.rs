@@ -120,6 +120,7 @@ fn a_committed_event_runs_its_handler_in_a_following_microstep() {
         payload_name: None,
         state_vars: Vec::new(),
         bindings: Vec::new(),
+        steps: Vec::new(),
         actions: vec![
             HandlerAction {
                 target: HandlerActionTarget::Input {
@@ -204,6 +205,7 @@ fn a_handler_can_schedule_a_batch_and_replay_it() {
         payload_name: None,
         state_vars: Vec::new(),
         bindings: Vec::new(),
+        steps: Vec::new(),
         actions: vec![HandlerAction {
             target: HandlerActionTarget::Schedule {
                 scope: "look".to_owned(),

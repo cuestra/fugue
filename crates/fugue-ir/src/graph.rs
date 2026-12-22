@@ -521,6 +521,16 @@ pub struct StateDecl {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum HandlerStep {
+    Action(HandlerAction),
+    If {
+        condition: crate::pure::PureExpr,
+        then_branch: Vec<HandlerStep>,
+        else_branch: Vec<HandlerStep>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Handler {
     pub id: HandlerId,
     /// An output port whose schema is `Event<T>`.
@@ -530,6 +540,9 @@ pub struct Handler {
     pub state_vars: Vec<HandlerStateVar>,
     pub bindings: Vec<HandlerBinding>,
     pub actions: Vec<HandlerAction>,
+    /// Guarded action program. When non-empty the runtime executes this
+    /// instead of the flat `actions` list.
+    pub steps: Vec<HandlerStep>,
 }
 
 /// A typed, elaboration-time structural value. It is not a runtime wire value.

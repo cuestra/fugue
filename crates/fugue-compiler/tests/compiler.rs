@@ -451,6 +451,56 @@ on changed(value) {
 }
 
 #[test]
+fn guarded_handler_blocks_lower_and_check_every_branch() {
+    let source = r#"
+signal level: Signal<F64> = 0.0;
+event changed: Event<F64> = test.changes(level);
+signal out: Signal<F64> = 0.0;
+let result = test.inc1(out);
+on changed(value) {
+    if value > 0.5 {
+        out.emit(1.0);
+    } else if value > 0.0 {
+        out.emit(0.5);
+    } else {
+        out.emit(0.0);
+    }
+}
+"#;
+    let output = compile("guards", source, &event_registry());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    assert!(graph.handlers[0].actions.is_empty());
+    assert_eq!(graph.handlers[0].steps.len(), 1);
+    assert!(matches!(
+        graph.handlers[0].steps[0],
+        fugue_ir::HandlerStep::If { .. }
+    ));
+
+    let bad = r#"
+signal level: Signal<F64> = 0.0;
+event changed: Event<F64> = test.changes(level);
+signal out: Signal<F64> = 0.0;
+let result = test.inc1(out);
+on changed(value) {
+    if value > 0.5 {
+        out.emit(1.0);
+    } else {
+        missing.emit(1.0);
+    }
+}
+"#;
+    let output = compile("bad-guard", bad, &event_registry());
+    assert!(output.has_errors());
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E_HANDLER_TARGET")
+    );
+}
+
+#[test]
 fn handler_expression_errors_have_source_spans() {
     let source = r#"
 signal level: Signal<F64> = 0.0;

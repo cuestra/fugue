@@ -191,6 +191,9 @@ impl DeploymentPlan {
                         hash.str(&format!("{value:?}"));
                     }
                 }
+                for step in &handler.steps {
+                    hash.str(&format!("{step:?}"));
+                }
             }
         }
         hash.finish()
@@ -408,6 +411,31 @@ fn check_handlers(
         };
         for action in &handler.actions {
             check_action_nodes(node_of, report, event_node, &handler.id, action);
+        }
+        check_step_nodes(node_of, report, event_node, &handler.id, &handler.steps);
+    }
+}
+
+fn check_step_nodes(
+    node_of: &BTreeMap<OperatorId, NodeName>,
+    report: &mut ValidationReport,
+    event_node: &NodeName,
+    handler: &fugue_ir::HandlerId,
+    steps: &[fugue_ir::HandlerStep],
+) {
+    for step in steps {
+        match step {
+            fugue_ir::HandlerStep::Action(action) => {
+                check_action_nodes(node_of, report, event_node, handler, action)
+            }
+            fugue_ir::HandlerStep::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                check_step_nodes(node_of, report, event_node, handler, then_branch);
+                check_step_nodes(node_of, report, event_node, handler, else_branch);
+            }
         }
     }
 }

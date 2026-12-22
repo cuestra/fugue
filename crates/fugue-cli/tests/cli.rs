@@ -696,6 +696,57 @@ on changed(value) {
 }
 
 #[test]
+fn handler_guards_select_actions_and_skip_unselected_branches() {
+    let source = r#"
+fn bad() -> F64 {
+    let x: Option<F64> = None;
+    option.value(x)
+}
+signal out: Signal<F64> = 0.0;
+event go: Event<Unit> = time::after(1s);
+let result = demo.clamp(out);
+on go {
+    if false {
+        out.emit(bad());
+    } else {
+        out.emit(1.0);
+    }
+}
+"#;
+    let (code, stdout, stderr) = run(&["run", "-", "--virtual"], Some(source));
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("out.out = 1"), "{stdout}");
+
+    let source = r#"
+record Cue { id: String; action: Action; }
+module Player(cues: List<Cue>) {
+    input go: Event<Unit>;
+    state current: String = "b";
+    expand (index, cue) in cues {
+        on go {
+            if current == cue.id {
+                do cue.action;
+            }
+        }
+    }
+}
+signal mark: Signal<F64> = 0.0;
+event go: Event<Unit> = time::after(1s);
+let p = Player {
+    go: go;
+    cues: [
+        Cue { id: "a"; action: => { mark.emit(1.0); }; },
+        Cue { id: "b"; action: => { mark.emit(2.0); }; },
+    ];
+};
+"#;
+    let (code, stdout, stderr) = run(&["run", "-", "--virtual"], Some(source));
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("mark.out = 2"), "{stdout}");
+    assert!(!stdout.contains("mark.out = 1"), "{stdout}");
+}
+
+#[test]
 fn timer_event_example_ticks_in_virtual_time() {
     let path = example_path("timer-event.fugue");
     let (code, stdout, stderr) = run(&["run", &path, "--advance", "1.1s", "--virtual"], None);

@@ -3,7 +3,7 @@
 use crate::ast::{
     ActionStmt, Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl, Connection,
     ConstructField, DeployStmt, ExpandDecl, Expr, FunctionDecl, FunctionParam, HandlerDecl,
-    ImportDecl, Item, Literal, LocalBinding, ModuleDecl, ModuleMember, ModuleParam,
+    HandlerStmt, ImportDecl, Item, Literal, LocalBinding, ModuleDecl, ModuleMember, ModuleParam,
     ModulePortDirection, NodeDecl, Program, RecordDecl, RecordField, StructureDecl, TypeExpr,
     UnaryOp, UnsupportedDecl, UseDecl, UseName,
 };
@@ -449,7 +449,7 @@ impl Parser {
         };
         self.expect_punct(TokenKind::LBrace)?;
         let mut bindings = Vec::new();
-        let mut actions = Vec::new();
+        let mut statements = Vec::new();
         while !self.eat_punct(TokenKind::RBrace) {
             if self.at_eof() {
                 return Err(self.error_here("unterminated handler block"));
@@ -473,22 +473,84 @@ impl Parser {
                 });
                 continue;
             }
-            let stmt_start = self.peek().span;
-            self.eat_ident("do");
-            let expr = self.parse_expr()?;
-            let end = self.expect_semicolon()?;
-            actions.push(ActionStmt {
-                expr,
-                span: stmt_start.join(end),
-            });
+            statements.push(self.parse_handler_stmt()?);
         }
+        let actions = statements
+            .iter()
+            .filter_map(|statement| match statement {
+                HandlerStmt::Action(action) => Some(action.clone()),
+                HandlerStmt::If { .. } => None,
+            })
+            .collect();
         Ok(HandlerDecl {
             event,
             payload,
             bindings,
             actions,
+            statements,
             span: start.join(self.previous_span()),
         })
+    }
+
+    fn parse_handler_stmt(&mut self) -> Result<HandlerStmt, ParseError> {
+        if self.eat_ident("if") {
+            let start = self.previous_span();
+            let condition = self.parse_expr()?;
+            let then_branch = self.parse_handler_block()?;
+            let else_branch = if self.eat_ident("else") {
+                if self.eat_ident("if") {
+                    let nested_start = self.previous_span();
+                    let nested_condition = self.parse_expr()?;
+                    let nested_then = self.parse_handler_block()?;
+                    let nested_else = if self.eat_ident("else") {
+                        self.parse_handler_block()?
+                    } else {
+                        Vec::new()
+                    };
+                    vec![HandlerStmt::If {
+                        condition: nested_condition,
+                        then_branch: nested_then,
+                        else_branch: nested_else,
+                        span: nested_start.join(self.previous_span()),
+                    }]
+                } else {
+                    self.parse_handler_block()?
+                }
+            } else {
+                Vec::new()
+            };
+            return Ok(HandlerStmt::If {
+                condition,
+                then_branch,
+                else_branch,
+                span: start.join(self.previous_span()),
+            });
+        }
+        let stmt_start = self.peek().span;
+        self.eat_ident("do");
+        let expr = self.parse_expr()?;
+        let end = self.expect_semicolon()?;
+        Ok(HandlerStmt::Action(ActionStmt {
+            expr,
+            span: stmt_start.join(end),
+        }))
+    }
+
+    fn parse_handler_block(&mut self) -> Result<Vec<HandlerStmt>, ParseError> {
+        self.expect_punct(TokenKind::LBrace)?;
+        let mut statements = Vec::new();
+        while !self.eat_punct(TokenKind::RBrace) {
+            if self.at_eof() {
+                return Err(self.error_here("unterminated handler block"));
+            }
+            if matches!(&self.peek().kind, TokenKind::Ident(name) if name == "let") {
+                return Err(
+                    self.error_here("`let` bindings are only supported at the top of a handler")
+                );
+            }
+            statements.push(self.parse_handler_stmt()?);
+        }
+        Ok(statements)
     }
 
     fn parse_import(&mut self) -> Result<ImportDecl, ParseError> {

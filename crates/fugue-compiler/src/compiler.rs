@@ -5,18 +5,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use fugue_ir::{
     AssetRef, ClockDecl, ClockId, Consistency, Direction, Duration, Edge, EdgeId, Endpoint,
     ExecutionClass, Graph, Handler, HandlerAction, HandlerActionTarget, HandlerActionValue,
-    HandlerBinding, HandlerId, HandlerStateVar, ModuleName, NodeName, OperatorId, OperatorInstance,
-    ParamMap, ParamValue, PortSchema, QueuePolicy, Severity, Structure, StructureValue, Trigger,
-    TypeSchema, Value,
+    HandlerBinding, HandlerId, HandlerStateVar, HandlerStep, ModuleName, NodeName, OperatorId,
+    OperatorInstance, ParamMap, ParamValue, PortSchema, QueuePolicy, Severity, Structure,
+    StructureValue, Trigger, TypeSchema, Value,
 };
 use fugue_sdk::Registry;
 use fugue_sdk::builder::{CLOCK_EVENT_KIND, CONSTANT_KIND, CORE_VERSION, SOURCE_KIND};
 
 use crate::ast::{
     Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl as AstClock, Connection,
-    ConstructField, DeployStmt, ExpandDecl, Expr, FunctionDecl, HandlerDecl, Item, Literal,
-    ModuleDecl, ModuleMember, ModulePortDirection, Program, RecordDecl, StructureDecl, TypeExpr,
-    UnaryOp, UnsupportedDecl, UseDecl,
+    ConstructField, DeployStmt, ExpandDecl, Expr, FunctionDecl, HandlerDecl, HandlerStmt, Item,
+    Literal, ModuleDecl, ModuleMember, ModulePortDirection, Program, RecordDecl, StructureDecl,
+    TypeExpr, UnaryOp, UnsupportedDecl, UseDecl,
 };
 use crate::parser::parse_with_recovery;
 use crate::source::{SourceMap, Span};
@@ -1159,7 +1159,7 @@ impl<'r> Lowerer<'r> {
         };
         if let Some(locals) = handled_locals {
             let uses_local = expression_uses_local(expr, &locals);
-            if !uses_local {
+            if !uses_local && !expression_contains_call(expr) {
                 if let Some((value, value_span)) = self.constant_value(expr) {
                     let schema = value.schema();
                     return Some((HandlerActionValue::Constant(value), schema, value_span));
@@ -3837,28 +3837,37 @@ impl<'r> Lowerer<'r> {
             .payload
             .as_deref()
             .map(|name| (name, &payload_schema));
+        let has_guards = handler
+            .statements
+            .iter()
+            .any(|statement| matches!(statement, HandlerStmt::If { .. }));
         let mut actions = Vec::new();
-        for statement in &handler.actions {
-            for action in self.lower_action_items(
-                ActionSite::Handler,
-                &statement.expr,
-                statement.span,
-                payload,
-            ) {
-                if actions
-                    .iter()
-                    .any(|existing: &HandlerAction| existing.target == action.target)
-                {
-                    self.error(
-                        "E_DUPLICATE_HANDLER_TARGET",
-                        format!("handler targets `{}` more than once", action.target),
-                        statement.span,
-                    );
-                    continue;
+        let steps = if has_guards {
+            self.lower_handler_steps(&handler.statements, &locals, payload, &id)
+        } else {
+            for statement in &handler.actions {
+                for action in self.lower_action_items(
+                    ActionSite::Handler,
+                    &statement.expr,
+                    statement.span,
+                    payload,
+                ) {
+                    if actions
+                        .iter()
+                        .any(|existing: &HandlerAction| existing.target == action.target)
+                    {
+                        self.error(
+                            "E_DUPLICATE_HANDLER_TARGET",
+                            format!("handler targets `{}` more than once", action.target),
+                            statement.span,
+                        );
+                        continue;
+                    }
+                    actions.push(action);
                 }
-                actions.push(action);
             }
-        }
+            Vec::new()
+        };
         self.handler_locals = outer_locals;
         self.graph.handlers.push(Handler {
             id,
@@ -3867,7 +3876,89 @@ impl<'r> Lowerer<'r> {
             state_vars,
             bindings,
             actions,
+            steps,
         });
+    }
+
+    fn lower_handler_steps(
+        &mut self,
+        statements: &[HandlerStmt],
+        locals: &BTreeMap<String, crate::pure::PureType>,
+        payload: Option<(&str, &TypeSchema)>,
+        handler_id: &HandlerId,
+    ) -> Vec<HandlerStep> {
+        let mut steps = Vec::new();
+        let mut action_targets: Vec<HandlerAction> = Vec::new();
+        for statement in statements {
+            match statement {
+                HandlerStmt::Action(action_stmt) => {
+                    for action in self.lower_action_items(
+                        ActionSite::Handler,
+                        &action_stmt.expr,
+                        action_stmt.span,
+                        payload,
+                    ) {
+                        if action_targets
+                            .iter()
+                            .any(|existing| existing.target == action.target)
+                        {
+                            self.error(
+                                "E_DUPLICATE_HANDLER_TARGET",
+                                format!("handler targets `{}` more than once", action.target),
+                                action_stmt.span,
+                            );
+                            continue;
+                        }
+                        action_targets.push(action.clone());
+                        steps.push(HandlerStep::Action(action));
+                    }
+                }
+                HandlerStmt::If {
+                    condition,
+                    then_branch,
+                    else_branch,
+                    span,
+                } => {
+                    let transformed = self.transform_handler_expr(condition, locals);
+                    let checked = match self.pure.check_expression(
+                        "__handler",
+                        &handler_id.to_string(),
+                        locals.clone(),
+                        &transformed,
+                        Some(&crate::pure::PureType::Bool),
+                    ) {
+                        Ok(checked) => checked,
+                        Err(error) => {
+                            self.error(
+                                error.code,
+                                error.message,
+                                error.span.unwrap_or(condition.span()),
+                            );
+                            continue;
+                        }
+                    };
+                    self.add_pure_expression(&checked);
+                    let then_branch =
+                        self.lower_handler_steps(then_branch, locals, payload, handler_id);
+                    let else_branch =
+                        self.lower_handler_steps(else_branch, locals, payload, handler_id);
+                    if then_branch.is_empty() && else_branch.is_empty() {
+                        self.error(
+                            "E_HANDLER_GUARD",
+                            "a handler guard needs at least one action in a branch",
+                            *span,
+                        );
+                        continue;
+                    }
+                    steps.push(HandlerStep::If {
+                        condition: checked,
+                        then_branch,
+                        else_branch,
+                    });
+                }
+            }
+        }
+        steps
     }
 
     fn add_pure_expression(&mut self, expr: &crate::pure::PureExpr) {
@@ -4186,6 +4277,41 @@ fn pure_type_from_literal(literal: &Literal) -> crate::pure::PureType {
         Literal::String(_) => PureType::String,
         Literal::Bool(_) => PureType::Bool,
         Literal::Unit => PureType::Unit,
+    }
+}
+
+fn expression_contains_call(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call { .. } => true,
+        Expr::Literal { .. } | Expr::Path { .. } | Expr::Action { .. } => false,
+        Expr::Unary { value, .. } => expression_contains_call(value),
+        Expr::Binary { left, right, .. } => {
+            expression_contains_call(left) || expression_contains_call(right)
+        }
+        Expr::Tuple { values, .. } | Expr::List { values, .. } => {
+            values.iter().any(expression_contains_call)
+        }
+        Expr::Construct { fields, .. } => fields
+            .iter()
+            .any(|field| expression_contains_call(&field.value)),
+        Expr::If {
+            condition,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            expression_contains_call(condition)
+                || expression_contains_call(then_branch)
+                || expression_contains_call(else_branch)
+        }
+        Expr::Block {
+            bindings, result, ..
+        } => {
+            bindings
+                .iter()
+                .any(|binding| expression_contains_call(&binding.value))
+                || expression_contains_call(result)
+        }
     }
 }
 

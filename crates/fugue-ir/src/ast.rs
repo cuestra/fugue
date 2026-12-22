@@ -119,12 +119,25 @@ pub struct RecordField {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum HandlerStmt {
+    Action(ActionStmt),
+    If {
+        condition: Expr,
+        then_branch: Vec<HandlerStmt>,
+        else_branch: Vec<HandlerStmt>,
+        span: Span,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct HandlerDecl {
     pub event: Expr,
     /// Optional `on event(payload) { ... }` binding for the event payload.
     pub payload: Option<String>,
     pub bindings: Vec<LocalBinding>,
+    /// Top-level unconditional actions, kept for simple handler lowering.
     pub actions: Vec<ActionStmt>,
+    pub statements: Vec<HandlerStmt>,
     pub span: Span,
 }
 

@@ -507,6 +507,43 @@ fn check_handlers(graph: &Graph, report: &mut ValidationReport) {
         for action in &handler.actions {
             check_handler_action(graph, &handler.id, action, event_payload.as_ref(), report);
         }
+        check_handler_steps(
+            graph,
+            &handler.id,
+            &handler.steps,
+            event_payload.as_ref(),
+            report,
+        );
+    }
+}
+
+fn check_handler_steps(
+    graph: &Graph,
+    handler: &HandlerId,
+    steps: &[crate::graph::HandlerStep],
+    event_payload: Option<&TypeSchema>,
+    report: &mut ValidationReport,
+) {
+    for step in steps {
+        match step {
+            crate::graph::HandlerStep::Action(action) => {
+                check_handler_action(graph, handler, action, event_payload, report);
+            }
+            crate::graph::HandlerStep::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                if condition.ty != crate::pure::PureType::Bool {
+                    report.push(Diagnostic::error(
+                        "E_HANDLER_GUARD",
+                        format!("handler `{handler}` guard condition must be Bool"),
+                    ));
+                }
+                check_handler_steps(graph, handler, then_branch, event_payload, report);
+                check_handler_steps(graph, handler, else_branch, event_payload, report);
+            }
+        }
     }
 }
 

@@ -229,6 +229,7 @@ struct HandlerSlot {
     state_vars: Vec<(String, String)>,
     bindings: Vec<fugue_ir::HandlerBinding>,
     actions: Vec<HandlerAction>,
+    steps: Vec<fugue_ir::HandlerStep>,
 }
 
 #[derive(Clone, Debug)]
@@ -684,6 +685,7 @@ impl Executor {
                     .collect(),
                 bindings: handler.bindings.clone(),
                 actions,
+                steps: handler.steps.clone(),
             });
         }
 
@@ -1772,6 +1774,7 @@ impl Executor {
                 let state_vars = self.handlers[index].state_vars.clone();
                 let bindings = self.handlers[index].bindings.clone();
                 let actions = self.handlers[index].actions.clone();
+                let steps = self.handlers[index].steps.clone();
                 let mut locals = BTreeMap::new();
                 for (name, state) in &state_vars {
                     if let Some(value) = self.state_values.get(state) {
@@ -1794,9 +1797,14 @@ impl Executor {
                         })?;
                     locals.insert(binding.name.clone(), value);
                 }
+                let selected_actions = if steps.is_empty() {
+                    actions
+                } else {
+                    self.select_handler_steps(&steps, &locals, &id)?
+                };
                 let state_updates =
-                    self.resolve_state_actions(&actions, payload.as_ref(), &locals, &id)?;
-                let non_state: Vec<HandlerAction> = actions
+                    self.resolve_state_actions(&selected_actions, payload.as_ref(), &locals, &id)?;
+                let non_state: Vec<HandlerAction> = selected_actions
                     .into_iter()
                     .filter(|action| !matches!(action.target, HandlerActionTarget::State { .. }))
                     .collect();
@@ -1824,6 +1832,53 @@ impl Executor {
         }
 
         self.run_runnable()
+    }
+
+    fn select_handler_steps(
+        &mut self,
+        steps: &[fugue_ir::HandlerStep],
+        locals: &BTreeMap<String, fugue_pure::PureValue>,
+        handler: &HandlerId,
+    ) -> Result<Vec<HandlerAction>, ExecError> {
+        let mut actions = Vec::new();
+        for step in steps {
+            match step {
+                fugue_ir::HandlerStep::Action(action) => actions.push(action.clone()),
+                fugue_ir::HandlerStep::If {
+                    condition,
+                    then_branch,
+                    else_branch,
+                } => {
+                    let value = self
+                        .pure_env
+                        .eval_expression(condition, locals, &self.handler_limits)
+                        .map_err(|source| ExecError::HandlerFault {
+                            handler: handler.clone(),
+                            source,
+                        })?;
+                    let flag = match value {
+                        fugue_pure::PureValue::Bool(flag) => flag,
+                        other => {
+                            return Err(ExecError::HandlerFault {
+                                handler: handler.clone(),
+                                source: PureError {
+                                    code: "E_HANDLER_GUARD",
+                                    message: format!(
+                                        "guard evaluated to {} instead of Bool",
+                                        other.value_type().name()
+                                    ),
+                                    function: None,
+                                    span: Some(condition.span),
+                                },
+                            });
+                        }
+                    };
+                    let branch = if flag { then_branch } else { else_branch };
+                    actions.extend(self.select_handler_steps(branch, locals, handler)?);
+                }
+            }
+        }
+        Ok(actions)
     }
 
     fn resolve_state_actions(
@@ -2167,7 +2222,8 @@ impl Executor {
             .iter()
             .enumerate()
             .filter(|(_, handler)| {
-                !handler.actions.is_empty() && self.slots.changed[handler.event_slot]
+                (!handler.actions.is_empty() || !handler.steps.is_empty())
+                    && self.slots.changed[handler.event_slot]
             })
             .map(|(index, _)| index)
             .collect();
