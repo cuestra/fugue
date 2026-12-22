@@ -28,10 +28,17 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use fugue_ir::ast::{BinaryOp, UnaryOp};
+use fugue_ir::pure::{
+    CheckedFunction, NativeRequirement, NativeSignature, PureCallTarget, PureExpr, PureKind,
+    PureMatchArm, PurePattern, PureType, PureValue,
+};
 use fugue_ir::{
-    Consistency, Diagnostic, Edge, EdgeId, Endpoint, ExecutionClass, Graph, NodeName, OperatorId,
-    OperatorInstance, OverflowPolicy, ParamMap, PortSchema, QueuePolicy, ValidationReport,
-    validate,
+    ClockDecl, Consistency, Diagnostic, Direction, Edge, EdgeId, Endpoint, ExecutionClass, Graph,
+    Handler, HandlerAction, HandlerActionTarget, HandlerActionValue, HandlerBinding,
+    HandlerStateVar, HandlerStep, ModuleRequirement, NativeModuleRequirement, NodeName, OperatorId,
+    OperatorInstance, OverflowPolicy, ParamMap, ParamValue, PortSchema, QueuePolicy, StateDecl,
+    Structure, StructureValue, Trigger, TypeSchema, ValidationReport, Value, validate,
 };
 
 /// Node name used when a graph declares no nodes at all: single-node mode.
@@ -94,147 +101,941 @@ impl DeploymentPlan {
     /// processes build the same fixture and compare this during the transport
     /// handshake; BLAKE3 and a canonical graph encoding come with the
     /// deployment artifact.
+    ///
+    /// Every field that affects execution is hashed, including operator
+    /// parameters and ports, edge policy (clock, timeout, queue overflow and
+    /// delay), handlers and their nested actions/steps, pure functions, states
+    /// and native module/requirement contracts. Editor/provenance metadata is
+    /// deliberately omitted: `OperatorInstance::{label, source}`, `Edge::label`,
+    /// source spans inside checked pure expressions and functions, and
+    /// `CheckedFunction::source_digest` (the body itself is hashed).
+    ///
+    /// `hash_graph` and `node_graph` destructure `Graph` and every nested IR
+    /// record exhaustively, so adding a field is a compile error until its
+    /// planning and revision treatment is decided.
     pub fn revision(&self) -> u64 {
         let mut hash = Fnv::new();
-        for node in &self.nodes {
-            hash.str(node.node.as_str());
-            hash.str(&node.graph.name);
-            for operator in &node.graph.operators {
-                hash.str(operator.id.as_str());
-                hash.str(&operator.kind);
-                hash.str(&operator.version);
-                hash.str(operator.placement.as_ref().map_or("", |n| n.as_str()));
-            }
-            for clock in &node.graph.clocks {
-                hash.str(clock.id.as_str());
-                hash.str(&clock.kind);
-                hash.i64(clock.period.map_or(-1, |period| period.as_nanos()));
-                hash.str(clock.domain.as_deref().unwrap_or(""));
-            }
-            for edge in &node.graph.edges {
-                hash.str(edge.id.as_str());
-                hash.str(edge.from.operator.as_str());
-                hash.str(&edge.from.port);
-                hash.str(edge.to.operator.as_str());
-                hash.str(&edge.to.port);
-                hash.u8(edge.consistency as u8);
-                hash.i64(edge.timeout.map_or(-1, |timeout| timeout.as_nanos()));
-                hash.u32(edge.queue.depth);
-            }
-            for structure in &node.graph.structures {
-                hash.str(&structure.id);
-                hash.str(&structure.schema);
-                hash_structure(&mut hash, &structure.value);
-            }
-            for module in &node.graph.native_modules {
-                hash.str(&format!("{module:?}"));
-            }
-            for requirement in &node.graph.native_requirements {
-                hash.str(&format!("{requirement:?}"));
-            }
-            for state in &node.graph.states {
-                hash.str(&state.id);
-                hash.str(&format!("{:?}", state.ty));
-                hash.str(&format!("{:?}", state.initial));
-                hash.str(&format!("{:?}", state.endpoint));
-            }
-            for function in &node.graph.pure_functions {
-                hash.str(&function.package);
-                hash.str(&function.name);
-                hash.str(&format!("{:?}", function.params));
-                hash.str(&format!("{:?}", function.return_type));
-                hash.str(&format!("{:?}", function.body));
-            }
-            for handler in &node.graph.handlers {
-                hash.str(handler.id.as_str());
-                hash.str(handler.event.operator.as_str());
-                hash.str(&handler.event.port);
-                for action in &handler.actions {
-                    match &action.target {
-                        fugue_ir::HandlerActionTarget::Input { endpoint } => {
-                            hash.str("input");
-                            hash.str(endpoint.operator.as_str());
-                            hash.str(&endpoint.port);
-                        }
-                        fugue_ir::HandlerActionTarget::Effect {
-                            operator,
-                            action,
-                            label,
-                            fixed,
-                        } => {
-                            hash.str("effect");
-                            hash.str(operator.as_str());
-                            hash.str(action);
-                            hash.str(label);
-                            for (name, value) in fixed {
-                                hash.str(name);
-                                hash.str(&format!("{value:?}"));
-                            }
-                        }
-                        fugue_ir::HandlerActionTarget::Schedule {
-                            scope,
-                            delay,
-                            actions,
-                        } => {
-                            hash.str("schedule");
-                            hash.str(scope);
-                            hash.i64(delay.as_nanos());
-                            for action in actions {
-                                hash.str(&format!("{action:?}"));
-                            }
-                        }
-                        fugue_ir::HandlerActionTarget::CancelScope { scope } => {
-                            hash.str("cancel");
-                            hash.str(scope);
-                        }
-                        fugue_ir::HandlerActionTarget::State { state } => {
-                            hash.str("state");
-                            hash.str(state);
-                        }
-                    }
-                    for (name, value) in &action.arguments {
-                        hash.str(name);
-                        hash.str(&format!("{value:?}"));
-                    }
-                }
-                for step in &handler.steps {
-                    hash.str(&format!("{step:?}"));
-                }
-            }
+        hash.u32(self.nodes.len() as u32);
+        for plan in &self.nodes {
+            hash_node_plan(&mut hash, plan);
         }
         hash.finish()
     }
 }
 
-fn hash_structure(hash: &mut Fnv, value: &fugue_ir::StructureValue) {
+fn hash_node_plan(hash: &mut Fnv, plan: &NodePlan) {
+    let NodePlan {
+        node,
+        graph,
+        incoming,
+        outgoing,
+    } = plan;
+    hash.str(node.as_str());
+    hash_graph(hash, graph);
+    hash.u32(incoming.len() as u32);
+    for edge in incoming {
+        let IncomingEdge {
+            remote,
+            source_node,
+            local,
+        } = edge;
+        hash_remote_edge(hash, remote);
+        hash.str(source_node.as_str());
+        hash_endpoint(hash, local);
+    }
+    hash.u32(outgoing.len() as u32);
+    for edge in outgoing {
+        let OutgoingEdge {
+            remote,
+            target_node,
+        } = edge;
+        hash_remote_edge(hash, remote);
+        hash.str(target_node.as_str());
+    }
+}
+
+fn hash_remote_edge(hash: &mut Fnv, edge: &RemoteEdge) {
+    let RemoteEdge {
+        id,
+        from,
+        to,
+        consistency,
+        timeout,
+        queue,
+    } = edge;
+    hash.str(id.as_str());
+    hash_endpoint(hash, from);
+    hash_endpoint(hash, to);
+    hash_consistency(hash, *consistency);
+    hash_optional_duration(hash, *timeout);
+    hash_queue_policy(hash, queue);
+}
+
+fn hash_graph(hash: &mut Fnv, graph: &Graph) {
+    let Graph {
+        schema_version,
+        name,
+        modules,
+        nodes,
+        clocks,
+        operators,
+        edges,
+        handlers,
+        inputs,
+        exports,
+        structures,
+        pure_functions,
+        states,
+        native_requirements,
+        native_modules,
+    } = graph;
+
+    hash.u32(*schema_version);
+    hash.str(name);
+
+    hash.u32(modules.len() as u32);
+    for module in modules {
+        let ModuleRequirement { module, version } = module;
+        hash.str(module.as_str());
+        hash.str(version);
+    }
+
+    hash.u32(nodes.len() as u32);
+    for node in nodes {
+        hash.str(node.as_str());
+    }
+
+    hash.u32(clocks.len() as u32);
+    for clock in clocks {
+        let ClockDecl {
+            id,
+            kind,
+            period,
+            domain,
+        } = clock;
+        hash.str(id.as_str());
+        hash.str(kind);
+        hash_optional_duration(hash, *period);
+        hash_optional_str(hash, domain.as_deref());
+    }
+
+    hash.u32(operators.len() as u32);
+    for operator in operators {
+        hash_operator(hash, operator);
+    }
+
+    hash.u32(edges.len() as u32);
+    for edge in edges {
+        hash_edge(hash, edge);
+    }
+
+    hash.u32(handlers.len() as u32);
+    for handler in handlers {
+        hash_handler(hash, handler);
+    }
+
+    hash.u32(inputs.len() as u32);
+    for endpoint in inputs {
+        hash_endpoint(hash, endpoint);
+    }
+
+    hash.u32(exports.len() as u32);
+    for endpoint in exports {
+        hash_endpoint(hash, endpoint);
+    }
+
+    hash.u32(structures.len() as u32);
+    for structure in structures {
+        let Structure { id, schema, value } = structure;
+        hash.str(id);
+        hash.str(schema);
+        hash_structure(hash, value);
+    }
+
+    hash.u32(pure_functions.len() as u32);
+    for function in pure_functions {
+        hash_checked_function(hash, function);
+    }
+
+    hash.u32(states.len() as u32);
+    for state in states {
+        hash_state_decl(hash, state);
+    }
+
+    hash.u32(native_requirements.len() as u32);
+    for requirement in native_requirements {
+        hash_native_requirement(hash, requirement);
+    }
+
+    hash.u32(native_modules.len() as u32);
+    for module in native_modules {
+        let NativeModuleRequirement {
+            name,
+            version,
+            interface_digest,
+        } = module;
+        hash.str(name);
+        hash.str(version);
+        hash.u64(*interface_digest);
+    }
+}
+
+fn hash_operator(hash: &mut Fnv, operator: &OperatorInstance) {
+    let OperatorInstance {
+        id,
+        kind,
+        version,
+        params,
+        ports,
+        execution,
+        capabilities,
+        placement,
+        externally_driven,
+        // Editor metadata: display label and source location do not affect
+        // execution, so they are deliberately excluded from the revision.
+        label: _,
+        source: _,
+    } = operator;
+
+    hash.str(id.as_str());
+    hash.str(kind);
+    hash.str(version);
+
+    hash.u32(params.len() as u32);
+    for (name, value) in params.iter() {
+        hash.str(name);
+        hash_param_value(hash, value);
+    }
+
+    hash.u32(ports.len() as u32);
+    for port in ports {
+        let PortSchema {
+            name,
+            direction,
+            schema,
+        } = port;
+        hash.str(name);
+        hash.u8(match direction {
+            Direction::Input => 0,
+            Direction::Output => 1,
+        });
+        hash_type_schema(hash, schema);
+    }
+
+    match execution {
+        ExecutionClass::Pure => hash.str("pure"),
+        ExecutionClass::Stateful { trigger } => {
+            hash.str("stateful");
+            match trigger {
+                Trigger::OnDirty => hash.str("on_dirty"),
+                Trigger::OnClock(clock) => {
+                    hash.str("on_clock");
+                    hash.str(clock.as_str());
+                }
+            }
+        }
+        ExecutionClass::Effect => hash.str("effect"),
+    }
+
+    hash.u32(capabilities.len() as u32);
+    for capability in capabilities {
+        hash.str(capability);
+    }
+
+    hash_optional_str(hash, placement.as_ref().map(|node| node.as_str()));
+    hash.u8(u8::from(*externally_driven));
+}
+
+fn hash_edge(hash: &mut Fnv, edge: &Edge) {
+    let Edge {
+        id,
+        from,
+        to,
+        consistency,
+        clock,
+        timeout,
+        queue,
+        delay,
+        // Editor metadata: a display label does not affect execution.
+        label: _,
+    } = edge;
+
+    hash.str(id.as_str());
+    hash_endpoint(hash, from);
+    hash_endpoint(hash, to);
+    hash_consistency(hash, *consistency);
+    hash_optional_str(hash, clock.as_ref().map(|clock| clock.as_str()));
+    hash_optional_duration(hash, *timeout);
+    hash_queue_policy(hash, queue);
+    hash_optional_duration(hash, *delay);
+}
+
+fn hash_consistency(hash: &mut Fnv, consistency: Consistency) {
+    hash.str(match consistency {
+        Consistency::Consistent => "consistent",
+        Consistency::Latest => "latest",
+    });
+}
+
+fn hash_queue_policy(hash: &mut Fnv, queue: &QueuePolicy) {
+    let QueuePolicy { depth, overflow } = queue;
+    hash.u32(*depth);
+    hash.str(match overflow {
+        OverflowPolicy::Fault => "fault",
+        OverflowPolicy::DropOldest => "drop_oldest",
+        OverflowPolicy::DropNewest => "drop_newest",
+        OverflowPolicy::Backpressure => "backpressure",
+    });
+}
+
+fn hash_handler(hash: &mut Fnv, handler: &Handler) {
+    let Handler {
+        id,
+        event,
+        payload_name,
+        state_vars,
+        bindings,
+        actions,
+        steps,
+    } = handler;
+
+    hash.str(id.as_str());
+    hash_endpoint(hash, event);
+    hash_optional_str(hash, payload_name.as_deref());
+
+    hash.u32(state_vars.len() as u32);
+    for var in state_vars {
+        let HandlerStateVar { name, state } = var;
+        hash.str(name);
+        hash.str(state);
+    }
+
+    hash.u32(bindings.len() as u32);
+    for binding in bindings {
+        let HandlerBinding { name, ty, value } = binding;
+        hash.str(name);
+        hash_pure_type(hash, ty);
+        hash_pure_expr(hash, value);
+    }
+
+    hash.u32(actions.len() as u32);
+    for action in actions {
+        hash_handler_action(hash, action);
+    }
+
+    hash.u32(steps.len() as u32);
+    for step in steps {
+        hash_handler_step(hash, step);
+    }
+}
+
+fn hash_handler_action(hash: &mut Fnv, action: &HandlerAction) {
+    let HandlerAction { target, arguments } = action;
+    match target {
+        HandlerActionTarget::Input { endpoint } => {
+            hash.str("input");
+            hash_endpoint(hash, endpoint);
+        }
+        HandlerActionTarget::Effect {
+            operator,
+            action,
+            label,
+            fixed,
+        } => {
+            hash.str("effect");
+            hash.str(operator.as_str());
+            hash.str(action);
+            hash.str(label);
+            hash.u32(fixed.len() as u32);
+            for (name, value) in fixed {
+                hash.str(name);
+                hash_value(hash, value);
+            }
+        }
+        HandlerActionTarget::Schedule {
+            scope,
+            delay,
+            actions,
+        } => {
+            hash.str("schedule");
+            hash.str(scope);
+            hash.i64(delay.as_nanos());
+            hash.u32(actions.len() as u32);
+            for action in actions {
+                hash_handler_action(hash, action);
+            }
+        }
+        HandlerActionTarget::CancelScope { scope } => {
+            hash.str("cancel_scope");
+            hash.str(scope);
+        }
+        HandlerActionTarget::State { state } => {
+            hash.str("state");
+            hash.str(state);
+        }
+    }
+
+    hash.u32(arguments.len() as u32);
+    for (name, value) in arguments {
+        hash.str(name);
+        match value {
+            HandlerActionValue::Constant(value) => {
+                hash.str("constant");
+                hash_value(hash, value);
+            }
+            HandlerActionValue::EventPayload => hash.str("event_payload"),
+            HandlerActionValue::Expression(expr) => {
+                hash.str("expression");
+                hash_pure_expr(hash, expr);
+            }
+        }
+    }
+}
+
+fn hash_handler_step(hash: &mut Fnv, step: &HandlerStep) {
+    match step {
+        HandlerStep::Action(action) => {
+            hash.str("action");
+            hash_handler_action(hash, action);
+        }
+        HandlerStep::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            hash.str("if");
+            hash_pure_expr(hash, condition);
+            hash.u32(then_branch.len() as u32);
+            for step in then_branch {
+                hash_handler_step(hash, step);
+            }
+            hash.u32(else_branch.len() as u32);
+            for step in else_branch {
+                hash_handler_step(hash, step);
+            }
+        }
+    }
+}
+
+fn hash_state_decl(hash: &mut Fnv, state: &StateDecl) {
+    let StateDecl {
+        id,
+        ty,
+        initial,
+        endpoint,
+    } = state;
+    hash.str(id);
+    hash_pure_type(hash, ty);
+    hash_pure_value(hash, initial);
+    match endpoint {
+        Some(endpoint) => {
+            hash.str("endpoint");
+            hash_endpoint(hash, endpoint);
+        }
+        None => hash.str("no_endpoint"),
+    }
+}
+
+fn hash_checked_function(hash: &mut Fnv, function: &CheckedFunction) {
+    let CheckedFunction {
+        package,
+        name,
+        // Provenance/bookkeeping: the evaluated body is hashed below, and the
+        // source span plus source digest are editor metadata.
+        source_digest: _,
+        span: _,
+        params,
+        return_type,
+        body,
+    } = function;
+
+    hash.str(package);
+    hash.str(name);
+    hash.u32(params.len() as u32);
+    for (param_name, ty) in params {
+        hash.str(param_name);
+        hash_pure_type(hash, ty);
+    }
+    hash_pure_type(hash, return_type);
+    hash_pure_expr(hash, body);
+}
+
+fn hash_pure_expr(hash: &mut Fnv, expr: &PureExpr) {
+    let PureExpr {
+        ty,
+        kind,
+        // Source position is editor metadata.
+        span: _,
+    } = expr;
+    hash_pure_type(hash, ty);
+    hash_pure_kind(hash, kind);
+}
+
+fn hash_pure_kind(hash: &mut Fnv, kind: &PureKind) {
+    match kind {
+        PureKind::Const(value) => {
+            hash.str("const");
+            hash_pure_value(hash, value);
+        }
+        PureKind::Var(name) => {
+            hash.str("var");
+            hash.str(name);
+        }
+        PureKind::Field(expr, field) => {
+            hash.str("field");
+            hash_pure_expr(hash, expr);
+            hash.str(field);
+        }
+        PureKind::Call { target, args } => {
+            hash.str("call");
+            match target {
+                PureCallTarget::Function(name) => {
+                    hash.str("function");
+                    hash.str(name);
+                }
+                PureCallTarget::Builtin(name) => {
+                    hash.str("builtin");
+                    hash.str(name);
+                }
+                PureCallTarget::Native { name, version } => {
+                    hash.str("native");
+                    hash.str(name);
+                    hash.str(version);
+                }
+                PureCallTarget::Some => hash.str("some"),
+                PureCallTarget::Ok => hash.str("ok"),
+                PureCallTarget::Err => hash.str("err"),
+                PureCallTarget::NoneOption => hash.str("none"),
+            }
+            hash.u32(args.len() as u32);
+            for arg in args {
+                hash_pure_expr(hash, arg);
+            }
+        }
+        PureKind::Unary { op, value } => {
+            hash.str("unary");
+            hash.str(match op {
+                UnaryOp::Neg => "neg",
+                UnaryOp::Not => "not",
+            });
+            hash_pure_expr(hash, value);
+        }
+        PureKind::Binary { op, left, right } => {
+            hash.str("binary");
+            hash.str(match op {
+                BinaryOp::Mul => "mul",
+                BinaryOp::Div => "div",
+                BinaryOp::Add => "add",
+                BinaryOp::Sub => "sub",
+                BinaryOp::Lt => "lt",
+                BinaryOp::Le => "le",
+                BinaryOp::Gt => "gt",
+                BinaryOp::Ge => "ge",
+                BinaryOp::Eq => "eq",
+                BinaryOp::Ne => "ne",
+                BinaryOp::And => "and",
+                BinaryOp::Or => "or",
+                BinaryOp::Pipe => "pipe",
+            });
+            hash_pure_expr(hash, left);
+            hash_pure_expr(hash, right);
+        }
+        PureKind::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            hash.str("if");
+            hash_pure_expr(hash, condition);
+            hash_pure_expr(hash, then_branch);
+            hash_pure_expr(hash, else_branch);
+        }
+        PureKind::Block { bindings, result } => {
+            hash.str("block");
+            hash.u32(bindings.len() as u32);
+            for (name, value) in bindings {
+                hash.str(name);
+                hash_pure_expr(hash, value);
+            }
+            hash_pure_expr(hash, result);
+        }
+        PureKind::List(values) => {
+            hash.str("list");
+            hash.u32(values.len() as u32);
+            for value in values {
+                hash_pure_expr(hash, value);
+            }
+        }
+        PureKind::Record { fields } => {
+            hash.str("record");
+            hash.u32(fields.len() as u32);
+            for (name, value) in fields {
+                hash.str(name);
+                hash_pure_expr(hash, value);
+            }
+        }
+        PureKind::Match { scrutinee, arms } => {
+            hash.str("match");
+            hash_pure_expr(hash, scrutinee);
+            hash.u32(arms.len() as u32);
+            for arm in arms {
+                let PureMatchArm { pattern, body } = arm;
+                match pattern {
+                    PurePattern::Wildcard => hash.str("wildcard"),
+                    PurePattern::Variant {
+                        enum_name,
+                        variant,
+                        fields,
+                    } => {
+                        hash.str("variant");
+                        hash.str(enum_name);
+                        hash.str(variant);
+                        hash.u32(fields.len() as u32);
+                        for field in fields {
+                            hash.str(field);
+                        }
+                    }
+                }
+                hash_pure_expr(hash, body);
+            }
+        }
+        PureKind::Enum {
+            enum_name,
+            variant,
+            fields,
+        } => {
+            hash.str("enum");
+            hash.str(enum_name);
+            hash.str(variant);
+            hash.u32(fields.len() as u32);
+            for (name, value) in fields {
+                hash.str(name);
+                hash_pure_expr(hash, value);
+            }
+        }
+    }
+}
+
+fn hash_pure_type(hash: &mut Fnv, ty: &PureType) {
+    match ty {
+        PureType::Unit => hash.str("unit"),
+        PureType::Bool => hash.str("bool"),
+        PureType::I64 => hash.str("i64"),
+        PureType::F64 => hash.str("f64"),
+        PureType::String => hash.str("string"),
+        PureType::Duration => hash.str("duration"),
+        PureType::Asset(kind) => {
+            hash.str("asset");
+            hash.str(kind);
+        }
+        PureType::Record(name) => {
+            hash.str("record");
+            hash.str(name);
+        }
+        PureType::Enum(name) => {
+            hash.str("enum");
+            hash.str(name);
+        }
+        PureType::List(inner) => {
+            hash.str("list");
+            hash_pure_type(hash, inner);
+        }
+        PureType::Option(inner) => {
+            hash.str("option");
+            hash_pure_type(hash, inner);
+        }
+        PureType::Result(ok, err) => {
+            hash.str("result");
+            hash_pure_type(hash, ok);
+            hash_pure_type(hash, err);
+        }
+        PureType::Map(value) => {
+            hash.str("map");
+            hash_pure_type(hash, value);
+        }
+    }
+}
+
+fn hash_pure_value(hash: &mut Fnv, value: &PureValue) {
     match value {
-        fugue_ir::StructureValue::Unit => hash.str("unit"),
-        fugue_ir::StructureValue::Bool(value) => {
+        PureValue::Unit => hash.str("unit"),
+        PureValue::Bool(value) => {
             hash.str("bool");
             hash.u8(u8::from(*value));
         }
-        fugue_ir::StructureValue::I64(value) => {
+        PureValue::I64(value) => {
             hash.str("i64");
             hash.i64(*value);
         }
-        fugue_ir::StructureValue::F64(value) => {
+        PureValue::F64(value) => {
             hash.str("f64");
-            hash.str(&format!("{value:?}"));
+            hash.u64(value.to_bits());
         }
-        fugue_ir::StructureValue::String(value) => {
+        PureValue::String(value) => {
             hash.str("string");
             hash.str(value);
         }
-        fugue_ir::StructureValue::Duration(value) => {
+        PureValue::Duration(value) => {
             hash.str("duration");
             hash.i64(value.as_nanos());
         }
-        fugue_ir::StructureValue::Asset(asset) => {
+        PureValue::Asset(asset) => {
             hash.str("asset");
             hash.str(&asset.kind);
             hash.str(&asset.locator);
         }
-        fugue_ir::StructureValue::Record(fields) => {
+        PureValue::List(values) => {
+            hash.str("list");
+            hash.u32(values.len() as u32);
+            for value in values {
+                hash_pure_value(hash, value);
+            }
+        }
+        PureValue::Option(value) => match value {
+            Some(value) => {
+                hash.str("some");
+                hash_pure_value(hash, value);
+            }
+            None => hash.str("none"),
+        },
+        PureValue::ResultOk(value) => {
+            hash.str("result_ok");
+            hash_pure_value(hash, value);
+        }
+        PureValue::ResultErr(value) => {
+            hash.str("result_err");
+            hash_pure_value(hash, value);
+        }
+        PureValue::Map(values) => {
+            hash.str("map");
+            hash_pure_value_map(hash, values);
+        }
+        PureValue::Record(fields) => {
+            hash.str("record");
+            hash_pure_value_map(hash, fields);
+        }
+        PureValue::Enum {
+            enum_name,
+            variant,
+            fields,
+        } => {
+            hash.str("enum");
+            hash.str(enum_name);
+            hash.str(variant);
+            hash_pure_value_map(hash, fields);
+        }
+    }
+}
+
+fn hash_pure_value_map(hash: &mut Fnv, fields: &std::collections::BTreeMap<String, PureValue>) {
+    hash.u32(fields.len() as u32);
+    for (name, value) in fields {
+        hash.str(name);
+        hash_pure_value(hash, value);
+    }
+}
+
+fn hash_native_requirement(hash: &mut Fnv, requirement: &NativeRequirement) {
+    let NativeRequirement {
+        name,
+        version,
+        signature,
+        interface_digest,
+        cost,
+        max_bytes,
+        max_collection,
+        reactive,
+    } = requirement;
+    let NativeSignature {
+        params,
+        return_type,
+    } = signature;
+
+    hash.str(name);
+    hash.str(version);
+    hash.u32(params.len() as u32);
+    for param in params {
+        hash_pure_type(hash, param);
+    }
+    hash_pure_type(hash, return_type);
+    hash.u64(*interface_digest);
+    hash.u32(*cost);
+    hash.u32(*max_bytes);
+    hash.u32(*max_collection);
+    hash.u8(u8::from(*reactive));
+}
+
+fn hash_param_value(hash: &mut Fnv, value: &ParamValue) {
+    match value {
+        ParamValue::Unit => hash.str("unit"),
+        ParamValue::Bool(value) => {
+            hash.str("bool");
+            hash.u8(u8::from(*value));
+        }
+        ParamValue::I64(value) => {
+            hash.str("i64");
+            hash.i64(*value);
+        }
+        ParamValue::F64(value) => {
+            hash.str("f64");
+            hash.u64(value.to_bits());
+        }
+        ParamValue::String(value) => {
+            hash.str("string");
+            hash.str(value);
+        }
+        ParamValue::Duration(value) => {
+            hash.str("duration");
+            hash.i64(value.as_nanos());
+        }
+        ParamValue::Type(schema) => {
+            hash.str("type");
+            hash_type_schema(hash, schema);
+        }
+        ParamValue::Asset(asset) => {
+            hash.str("asset");
+            hash.str(&asset.kind);
+            hash.str(&asset.locator);
+        }
+    }
+}
+
+fn hash_type_schema(hash: &mut Fnv, schema: &TypeSchema) {
+    match schema {
+        TypeSchema::Unit => hash.str("unit"),
+        TypeSchema::Bool => hash.str("bool"),
+        TypeSchema::I64 => hash.str("i64"),
+        TypeSchema::F64 => hash.str("f64"),
+        TypeSchema::String => hash.str("string"),
+        TypeSchema::Duration => hash.str("duration"),
+        TypeSchema::Option(inner) => {
+            hash.str("option");
+            hash_type_schema(hash, inner);
+        }
+        TypeSchema::Result(ok, err) => {
+            hash.str("result");
+            hash_type_schema(hash, ok);
+            hash_type_schema(hash, err);
+        }
+        TypeSchema::Signal(inner) => {
+            hash.str("signal");
+            hash_type_schema(hash, inner);
+        }
+        TypeSchema::Event(inner) => {
+            hash.str("event");
+            hash_type_schema(hash, inner);
+        }
+        TypeSchema::Stream(inner) => {
+            hash.str("stream");
+            hash_type_schema(hash, inner);
+        }
+        TypeSchema::Asset(inner) => {
+            hash.str("asset");
+            hash_type_schema(hash, inner);
+        }
+        TypeSchema::Instant(clock) => {
+            hash.str("instant");
+            hash.str(clock.as_str());
+        }
+        TypeSchema::Source(inner) => {
+            hash.str("source");
+            hash_type_schema(hash, inner);
+        }
+        TypeSchema::Sink(inner) => {
+            hash.str("sink");
+            hash_type_schema(hash, inner);
+        }
+        TypeSchema::Named { path, args } => {
+            hash.str("named");
+            hash.str(path);
+            hash.u32(args.len() as u32);
+            for arg in args {
+                hash_type_schema(hash, arg);
+            }
+        }
+    }
+}
+
+fn hash_value(hash: &mut Fnv, value: &Value) {
+    match value {
+        Value::Unit => hash.str("unit"),
+        Value::Bool(value) => {
+            hash.str("bool");
+            hash.u8(u8::from(*value));
+        }
+        Value::I64(value) => {
+            hash.str("i64");
+            hash.i64(*value);
+        }
+        Value::F64(value) => {
+            hash.str("f64");
+            hash.u64(value.to_bits());
+        }
+        Value::String(value) => {
+            hash.str("string");
+            hash.str(value);
+        }
+        Value::Duration(value) => {
+            hash.str("duration");
+            hash.i64(value.as_nanos());
+        }
+    }
+}
+
+fn hash_endpoint(hash: &mut Fnv, endpoint: &Endpoint) {
+    hash.str(endpoint.operator.as_str());
+    hash.str(&endpoint.port);
+}
+
+fn hash_optional_duration(hash: &mut Fnv, value: Option<fugue_ir::Duration>) {
+    match value {
+        Some(value) => {
+            hash.str("some");
+            hash.i64(value.as_nanos());
+        }
+        None => hash.str("none"),
+    }
+}
+
+fn hash_optional_str(hash: &mut Fnv, value: Option<&str>) {
+    match value {
+        Some(value) => {
+            hash.str("some");
+            hash.str(value);
+        }
+        None => hash.str("none"),
+    }
+}
+
+fn hash_structure(hash: &mut Fnv, value: &StructureValue) {
+    match value {
+        StructureValue::Unit => hash.str("unit"),
+        StructureValue::Bool(value) => {
+            hash.str("bool");
+            hash.u8(u8::from(*value));
+        }
+        StructureValue::I64(value) => {
+            hash.str("i64");
+            hash.i64(*value);
+        }
+        StructureValue::F64(value) => {
+            hash.str("f64");
+            hash.u64(value.to_bits());
+        }
+        StructureValue::String(value) => {
+            hash.str("string");
+            hash.str(value);
+        }
+        StructureValue::Duration(value) => {
+            hash.str("duration");
+            hash.i64(value.as_nanos());
+        }
+        StructureValue::Asset(asset) => {
+            hash.str("asset");
+            hash.str(&asset.kind);
+            hash.str(&asset.locator);
+        }
+        StructureValue::Record(fields) => {
             hash.str("record");
             hash.u32(fields.len() as u32);
             for (name, value) in fields {
@@ -242,7 +1043,7 @@ fn hash_structure(hash: &mut Fnv, value: &fugue_ir::StructureValue) {
                 hash_structure(hash, value);
             }
         }
-        fugue_ir::StructureValue::List(values) => {
+        StructureValue::List(values) => {
             hash.str("list");
             hash.u32(values.len() as u32);
             for value in values {
@@ -275,6 +1076,10 @@ impl Fnv {
     }
 
     fn i64(&mut self, value: i64) {
+        self.bytes(&value.to_le_bytes());
+    }
+
+    fn u64(&mut self, value: u64) {
         self.bytes(&value.to_le_bytes());
     }
 
@@ -552,6 +1357,55 @@ fn check_remote_edges(
     }
 }
 
+/// Build the skeleton of one node's local graph.
+///
+/// The destination graph keeps every graph-wide fact that the local executor
+/// needs: validation-relevant headers, shared declarations (clocks, structures,
+/// states, checked pure functions) and the native-module/pure-function
+/// contracts checked by `Executor::new`. Operators, edges, handlers, inputs and
+/// exports are partitioned by node afterwards.
+///
+/// Both the pattern and the literal are exhaustive with no `..`, so adding a
+/// field to [`Graph`] fails compilation here until its split treatment is
+/// decided.
+fn node_graph(graph: &Graph, node: &NodeName) -> Graph {
+    let Graph {
+        schema_version,
+        name,
+        modules,
+        nodes: _declared_nodes,
+        clocks,
+        operators: _operators,
+        edges: _edges,
+        handlers: _handlers,
+        inputs: _inputs,
+        exports: _exports,
+        structures,
+        pure_functions,
+        states,
+        native_requirements,
+        native_modules,
+    } = graph;
+
+    Graph {
+        schema_version: *schema_version,
+        name: name.clone(),
+        modules: modules.clone(),
+        nodes: vec![node.clone()],
+        clocks: clocks.clone(),
+        operators: Vec::new(),
+        edges: Vec::new(),
+        handlers: Vec::new(),
+        inputs: Vec::new(),
+        exports: Vec::new(),
+        structures: structures.clone(),
+        pure_functions: pure_functions.clone(),
+        states: states.clone(),
+        native_requirements: native_requirements.clone(),
+        native_modules: native_modules.clone(),
+    }
+}
+
 fn build(
     graph: &Graph,
     nodes: &[NodeName],
@@ -559,19 +1413,11 @@ fn build(
 ) -> Result<DeploymentPlan, PlanError> {
     let mut node_plans: Vec<NodePlan> = nodes
         .iter()
-        .map(|node| {
-            let mut sub = Graph::new(graph.name.clone());
-            sub.schema_version = graph.schema_version;
-            sub.modules = graph.modules.clone();
-            sub.nodes = vec![node.clone()];
-            sub.clocks = graph.clocks.clone();
-            sub.structures = graph.structures.clone();
-            NodePlan {
-                node: node.clone(),
-                graph: sub,
-                incoming: Vec::new(),
-                outgoing: Vec::new(),
-            }
+        .map(|node| NodePlan {
+            node: node.clone(),
+            graph: node_graph(graph, node),
+            incoming: Vec::new(),
+            outgoing: Vec::new(),
         })
         .collect();
 

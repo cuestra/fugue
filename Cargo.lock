@@ -2662,6 +2662,7 @@ version = "0.1.0"
 dependencies = [
  "fugue-clock",
  "fugue-ir",
+ "fugue-pure",
  "fugue-runtime",
  "fugue-sdk",
  "quinn",
