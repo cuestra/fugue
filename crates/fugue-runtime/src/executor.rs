@@ -163,6 +163,8 @@ enum CauseKind {
         scope: Option<String>,
         actions: Vec<HandlerAction>,
     },
+    /// A logical-time deadline declared by a stateful operator.
+    Wakeup { operator: usize },
 }
 
 impl Cause {
@@ -204,6 +206,15 @@ impl Cause {
             origin: fugue_ir::OriginId::new("schedule"),
             sequence,
             kind: CauseKind::ScheduledAction { scope, actions },
+        }
+    }
+
+    fn wakeup(operator: usize, sequence: u64, priority: i32) -> Self {
+        Self {
+            priority,
+            origin: fugue_ir::OriginId::new("wakeup"),
+            sequence,
+            kind: CauseKind::Wakeup { operator },
         }
     }
 }
@@ -1744,6 +1755,7 @@ impl Executor {
         }
 
         loop {
+            let current = self.current_instant();
             let next_cause = causes_at.keys().next().copied();
             let next_input = self
                 .pending_inputs
@@ -1757,7 +1769,13 @@ impl Executor {
                 .map(|(at_ns, ..)| *at_ns)
                 .filter(|at_ns| *at_ns <= target)
                 .min();
-            let instant = [next_cause, next_input, next_action]
+            let next_wakeup = self
+                .ops
+                .iter()
+                .filter_map(|op| op.operator.as_ref().and_then(|op| op.next_wakeup_ns()))
+                .filter(|at_ns| *at_ns > current && *at_ns <= target)
+                .min();
+            let instant = [next_cause, next_input, next_action, next_wakeup]
                 .into_iter()
                 .flatten()
                 .min();
@@ -1766,6 +1784,27 @@ impl Executor {
             };
 
             let mut causes = causes_at.remove(&instant).unwrap_or_default();
+            if next_wakeup == Some(instant) {
+                let due: Vec<usize> = self
+                    .ops
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, op)| {
+                        op.operator
+                            .as_ref()
+                            .and_then(|op| op.next_wakeup_ns())
+                            .is_some_and(|at_ns| at_ns <= instant)
+                    })
+                    .map(|(index, _)| index)
+                    .collect();
+                for index in due {
+                    causes.push(Cause::wakeup(
+                        index,
+                        index as u64,
+                        self.operator_priority(index),
+                    ));
+                }
+            }
             let pending_inputs = std::mem::take(&mut self.pending_inputs);
             for (at_ns, sequence, slot, value, priority) in pending_inputs {
                 if at_ns <= instant {
@@ -1797,12 +1836,13 @@ impl Executor {
         Ok(())
     }
 
-    /// The first periodic clock instant strictly after the current instant.
-    /// A host clock driver maps this show instant to a local deadline and then
-    /// calls [`Executor::advance_to`].
+    /// The first periodic clock tick or operator wakeup instant strictly after
+    /// the current instant. A host clock driver maps this show instant to a
+    /// local deadline and then calls [`Executor::advance_to`].
     pub fn next_clock_deadline_ns(&self) -> Option<i64> {
         let now = self.current_instant();
-        self.graph
+        let clock = self
+            .graph
             .clocks
             .iter()
             .filter_map(|clock| clock.period)
@@ -1813,7 +1853,23 @@ impl Executor {
                 }
                 Some((now.div_euclid(period_ns) + 1).saturating_mul(period_ns))
             })
-            .min()
+            .min();
+        let wakeup = self
+            .ops
+            .iter()
+            .filter_map(|op| op.operator.as_ref().and_then(|op| op.next_wakeup_ns()))
+            .filter(|at_ns| *at_ns > now)
+            .min();
+        [clock, wakeup].into_iter().flatten().min()
+    }
+
+    fn operator_priority(&self, index: usize) -> i32 {
+        let instance = &self.graph.operators[self.ops[index].instance_position];
+        instance
+            .params
+            .i64("priority")
+            .unwrap_or(0)
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
     }
 
     /// Run every cause landing on one logical instant, one microstep each, in
@@ -2009,6 +2065,9 @@ impl Executor {
                 let slots =
                     self.apply_actions(actions, None, &id, scope.as_deref(), cause.priority)?;
                 self.mark_dirty_from_slots(&slots);
+            }
+            CauseKind::Wakeup { operator } => {
+                self.mark_dirty_op_and_downstream(*operator);
             }
         }
 
@@ -2588,6 +2647,9 @@ impl Executor {
                 scope: scope.clone(),
                 actions: actions.clone(),
             },
+            CauseKind::Wakeup { operator } => TraceCause::Wakeup {
+                operator: self.ops.get(*operator)?.id.clone(),
+            },
             // Handlers are deterministic consequences of a recorded cause;
             // replay re-runs them from the same event, so storing them would
             // apply each action twice.
@@ -2661,6 +2723,23 @@ impl Executor {
                         .max()
                         .unwrap_or(0),
                 ),
+                TraceCause::Wakeup { operator } => {
+                    let Some(index) = self.graph.operator_index(operator) else {
+                        return Err(ExecError::TraceMismatch {
+                            detail: format!(
+                                "a recorded wakeup names operator `{operator}`, which this graph does not contain"
+                            ),
+                        });
+                    };
+                    if self.ops[index].operator.is_none() {
+                        return Err(ExecError::TraceMismatch {
+                            detail: format!(
+                                "a recorded wakeup names `{operator}`, which has no runtime operator"
+                            ),
+                        });
+                    }
+                    Cause::wakeup(index, u64::from(tag.microstep), 0)
+                }
             };
 
             match self.execute_tag(tag.logical_ns, tag.microstep, &cause) {

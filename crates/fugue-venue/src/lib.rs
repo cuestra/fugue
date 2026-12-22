@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fugue_compiler::PackageRegistry;
 use fugue_ir::{AssetRef, Graph, Structure, StructureValue};
-use fugue_lighting::BOUND_FIXTURE_KIND;
+use fugue_lighting::{BOUND_FIXTURE_KIND, DIMMABLE_LIGHT_KIND, RGB_LIGHT_KIND};
 use fugue_pure::FugueValue;
 #[cfg(test)]
 mod oracle;
@@ -646,7 +646,10 @@ pub fn resolve_graph(
 pub fn bound_fixture_bindings(graph: &Graph) -> Vec<String> {
     let mut bindings = Vec::new();
     for operator in &graph.operators {
-        if operator.kind != BOUND_FIXTURE_KIND {
+        if !matches!(
+            operator.kind.as_str(),
+            BOUND_FIXTURE_KIND | DIMMABLE_LIGHT_KIND | RGB_LIGHT_KIND
+        ) {
             continue;
         }
         let endpoint = fugue_ir::Endpoint::new(operator.id.clone(), "binding");

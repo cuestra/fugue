@@ -1,9 +1,10 @@
 # Lighting fixtures, patches and sACN output
 
-This document records the implemented milestone-8 fixture profile. The source
-package is `lib/fugue/lighting`; native profile parsing lives in `fugue-gdtf`, and
-channel encoding plus patch validation live in `fugue-lighting`. The runtime and
-compiler remain independent of GDTF, DMX and fixture libraries.
+This document records the implemented fixture profile and simple light
+abstractions. The source package is `lib/fugue/lighting`; native profile parsing
+lives in `fugue-gdtf`, and channel encoding plus patch validation live in
+`fugue-lighting`. The runtime and compiler remain independent of GDTF, DMX and
+fixture libraries.
 
 ## 1. Source values
 
@@ -13,7 +14,13 @@ compiler remain independent of GDTF, DMX and fixture libraries.
 * `Patch`, `FixturePatch` and `PanTiltLimits` for a rig;
 * `Fixture`, a module whose parameters are a typed `Asset<Gdtf>`, universe,
   address and mode, and whose pan, tilt and intensity values are ordinary
-  signal inputs.
+  signal inputs;
+* `DimmableLight`, a role-bound module with only `binding: String` and a
+  `level: Signal<F64>` input;
+* `RgbLight`, a role-bound module with only `binding: String` and `red`,
+  `green` and `blue` signal inputs;
+* `BoundFixture`, the existing role-bound moving-fixture module that still
+  carries `pan`, `tilt` and `intensity`.
 
 `Gdtf` is a native asset kind registered by `fugue-lighting`. A third-party
 native module can register its own kind with `Registry::register_asset_kind`;
@@ -46,6 +53,40 @@ structure rig: lighting::Patch = lighting::Patch {
 };
 ```
 
+Simple show logic names logical roles rather than fixtures, pan/tilt or DMX
+addresses:
+
+```fugue
+import lighting;
+
+signal level: Signal<F64> = 0.25;
+signal red: Signal<F64> = 0.8;
+signal green: Signal<F64> = 0.2;
+signal blue: Signal<F64> = 0.4;
+
+let wash = lighting::DimmableLight {
+    binding: "wash";
+    level: level;
+};
+
+let glow = lighting::RgbLight {
+    binding: "glow";
+    red: red;
+    green: green;
+    blue: blue;
+};
+```
+
+The selected venue and deployment bind `wash` and `glow` to concrete
+devices. The host resolves each role to that device's profile, mode, universe
+and address; the profile's dimmer or red/green/blue channels are encoded into
+one sACN frame. `DimmableLight` and `RgbLight` work with the existing
+`venue::Device` shape: use a device `kind` such as `"light"` and matching
+capabilities (`lighting.dimmer`, `lighting.rgb`) for simple lights, while
+existing `kind: "fixture"` moving fixtures, patches and `BoundFixture` paths
+are unchanged. See `examples/simple-lights.fugue` and
+`examples/venue-room.fugue`.
+
 A source module can drive the same desired state into a virtual fixture and an
 sACN adapter:
 
@@ -70,14 +111,21 @@ let physical = lighting::Fixture {
 
 `fugue-gdtf` reads `Description.xml` from a `.gdtf` ZIP archive. It supports
 stored and DEFLATE entries and rejects encrypted, multi-disk and Zip64 archives.
-It parses one fixture type, named DMX modes, coarse/fine pan and tilt, dimmer and
-channel offsets. Unsupported channels remain explicit `Other` channels; a mode
-missing pan, tilt or dimmer fails profile validation. Duplicate modes, duplicate
-offsets, empty names and footprints outside 1..=512 are rejected.
+It parses one fixture type, named DMX modes, coarse/fine pan and tilt, dimmer,
+red/green/blue color channels and channel offsets. Unsupported channels remain
+explicit `Other` channels. A mode is valid when it is either a moving-fixture
+mode with pan, tilt and dimmer, or a color mode with red, green and blue (with
+pan/tilt/dimmer optional). A dimmer-only mode without color channels still fails
+the moving-fixture requirement, preserving the existing parser contract.
+Duplicate modes, duplicate offsets, empty names and footprints outside 1..=512
+are rejected.
 
-The example profile is `examples/assets/fixtures/spot.gdtf` with `Standard`
-(pan, pan-fine, tilt, tilt-fine, dimmer) and `Basic` modes. The parser does not
-claim complete GDTF or MVR compatibility.
+The example profiles are `examples/assets/fixtures/spot.gdtf` with `Standard`
+(pan, pan-fine, tilt, tilt-fine, dimmer) and `Basic` modes, and
+`examples/assets/fixtures/rgb.gdtf` with an `RGB` mode (red, green, blue).
+Color attributes are recognized as `Red`/`Green`/`Blue` (case-insensitive and
+common `ColorAdd_R`/`RGB.Red` spellings). The parser does not claim complete
+GDTF or MVR compatibility.
 
 ## 3. Patch validation
 
@@ -113,6 +161,21 @@ value as coarse/fine bytes when a fine channel exists. Dimmer with no stated
 range defaults to 0..=1; pan defaults to -π..π and tilt to -π/2..π/2.
 All channels for one fixture update are sent in one E1.31 packet; a frame is
 never built by sending separate zeroed single-channel packets.
+
+The role-bound simple light effects use their own semantic labels:
+
+```text
+lighting.dimmable  binding, level
+lighting.rgb       binding, red, green, blue
+```
+
+`lighting.dimmable` requires the resolved device mode to have a dimmer channel
+and emits only that channel (coarse/fine width follows the profile).
+`lighting.rgb` requires red, green and blue channels and emits those channels
+in one frame. The host resolves the role through `--venue`/`--deployment`
+exactly like `lighting.bound_fixture`; without a venue the run fails before
+sending. `fugue_lighting::encode::encode_dimmer` and
+`fugue_lighting::encode::encode_rgb` are the reusable encoders.
 
 `sacn` remains the original single-channel effect label. The fixture adapter
 uses `lighting.fixture` so existing audio/lighting examples are unchanged.

@@ -27,7 +27,7 @@
 //! # }
 //! ```
 
-use fugue_ir::{ClockId, Duration, Endpoint, Graph, HandlerAction, Tag, Value};
+use fugue_ir::{ClockId, Duration, Endpoint, Graph, HandlerAction, OperatorId, Tag, Value};
 use fugue_sdk::Registry;
 
 use crate::error::ExecError;
@@ -45,6 +45,8 @@ pub enum TraceCause {
         scope: Option<String>,
         actions: Vec<HandlerAction>,
     },
+    /// A stateful operator's deterministic logical-time wakeup.
+    Wakeup { operator: OperatorId },
 }
 
 /// One applied cause and the tag it ran at.

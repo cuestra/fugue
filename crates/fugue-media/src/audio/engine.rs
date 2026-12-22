@@ -1,9 +1,10 @@
 //! Device-independent graph-audio host.
 //!
-//! The control graph only carries scalar gain/play intent. This engine owns the
-//! asset store, decoded players and (optionally) one CPAL output. It deliberately
-//! has no dependency on the control executor or effect record type so it can be
-//! reused by the CLI and future deployment hosts.
+//! The control graph only carries scalar gain/play/restart intent. This engine
+//! owns the asset store, decoded players and (optionally) one CPAL output per
+//! prepared player. It deliberately has no dependency on the control executor
+//! or effect record type so it can be reused by the CLI and future deployment
+//! hosts.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -12,7 +13,7 @@ use std::sync::Arc;
 
 use crate::asset::{AssetError, AssetId, AssetStore};
 
-use super::{AudioError, AudioPlayer, DecodeLimits, PlayerError, PlayerState};
+use super::{AudioBuffer, AudioError, AudioPlayer, DecodeLimits, PlayerError, PlayerState};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioSummary {
@@ -29,18 +30,21 @@ struct EnginePlayer {
     id: AssetId,
     gain: f32,
     play: bool,
+    position_frames: usize,
+    #[cfg(feature = "cpal-backend")]
+    output: Option<crate::audio::CpalOutput>,
 }
 
 /// One local audio host.
 ///
-/// The first graph-audio slice supports one device output and therefore one
-/// active player. The engine still keys players by operator id so the control
-/// effects can be routed deterministically.
+/// Players are keyed by operator id. Each prepared player owns an independent
+/// source position and trigger state, so multiple one-shot sounds can overlap
+/// and re-triggering one never rewinds another. The default build keeps the
+/// deterministic logical position without opening a device; the feature-gated
+/// CPAL backend opens one output stream per player.
 pub struct AudioEngine {
     store: AssetStore,
     players: BTreeMap<String, EnginePlayer>,
-    #[cfg(feature = "cpal-backend")]
-    output: Option<crate::audio::CpalOutput>,
 }
 
 impl AudioEngine {
@@ -49,8 +53,6 @@ impl AudioEngine {
         Ok(Self {
             store,
             players: BTreeMap::new(),
-            #[cfg(feature = "cpal-backend")]
-            output: None,
         })
     }
 
@@ -81,19 +83,14 @@ impl AudioEngine {
         player.arm(&mut self.store).map_err(player_error)?;
 
         #[cfg(feature = "cpal-backend")]
-        {
-            if self.output.is_some() {
-                return Err(AudioError::Unsupported(
-                    "the first graph-audio slice supports one output player".to_owned(),
-                ));
-            }
+        let output = {
             let source = Arc::new(player.decoded().clone());
             let output = crate::audio::CpalOutput::open_default(source, sanitize_gain(gain))?;
             if play {
                 output.play();
             }
-            self.output = Some(output);
-        }
+            Some(output)
+        };
 
         self.players.insert(
             operator.to_owned(),
@@ -103,13 +100,31 @@ impl AudioEngine {
                 id,
                 gain: sanitize_gain(gain),
                 play,
+                position_frames: 0,
+                #[cfg(feature = "cpal-backend")]
+                output,
             },
         );
         Ok(())
     }
 
-    /// Apply a committed `audio.player` effect.
+    /// Apply a committed `audio.player` effect without restarting.
     pub fn apply(&mut self, operator: &str, gain: f32, play: bool) -> Result<(), AudioError> {
+        self.apply_effect(operator, gain, play, false)
+    }
+
+    /// Apply a committed `audio.player` effect.
+    ///
+    /// When `restart` is true the source position returns to frame zero before
+    /// playback, which is the one-shot trigger semantics: every trigger plays
+    /// the sound from the start, including re-entry and repeated triggers.
+    pub fn apply_effect(
+        &mut self,
+        operator: &str,
+        gain: f32,
+        play: bool,
+        restart: bool,
+    ) -> Result<(), AudioError> {
         let Some(player) = self.players.get_mut(operator) else {
             return Err(AudioError::InvalidConfig(format!(
                 "audio player `{operator}` is not prepared"
@@ -118,10 +133,15 @@ impl AudioEngine {
         player.gain = sanitize_gain(gain);
         player.play = play;
         player.player.set_gain(player.gain);
+        if restart {
+            player.position_frames = 0;
+        }
         #[cfg(feature = "cpal-backend")]
-        if let Some(output) = &self.output {
+        if let Some(output) = &player.output {
             output.set_gain(player.gain);
-            if play {
+            if restart && play {
+                output.restart();
+            } else if play {
                 output.play();
             } else {
                 output.stop();
@@ -144,10 +164,54 @@ impl AudioEngine {
         self.players.get(operator).map(|player| player.play)
     }
 
+    pub fn position_frames(&self, operator: &str) -> Option<usize> {
+        self.players
+            .get(operator)
+            .map(|player| player.position_frames)
+    }
+
     pub fn asset_name(&self, operator: &str) -> Option<&str> {
         self.players
             .get(operator)
             .map(|player| player.asset_name.as_str())
+    }
+
+    /// Deterministically render one block from a player's logical position.
+    ///
+    /// This is the no-device path used by tests and offline hosts. It never
+    /// opens a device and never changes another player's position.
+    pub fn render_frames(
+        &mut self,
+        operator: &str,
+        frames: usize,
+    ) -> Result<AudioBuffer, AudioError> {
+        let Some(player) = self.players.get_mut(operator) else {
+            return Err(AudioError::InvalidConfig(format!(
+                "audio player `{operator}` is not prepared"
+            )));
+        };
+        let source = player.player.decoded();
+        let format = source.format();
+        let mut block = AudioBuffer::silent(format, frames);
+        if !player.play {
+            return Ok(block);
+        }
+        let available = source.frames().saturating_sub(player.position_frames);
+        let copy = frames.min(available);
+        if copy == 0 {
+            return Ok(block);
+        }
+        for channel in 0..block.channels() {
+            let source_samples = source.channel(channel).unwrap_or(&[]);
+            let target = block
+                .channel_mut(channel)
+                .expect("channel count is consistent");
+            for (frame, sample) in target.iter_mut().take(copy).enumerate() {
+                *sample = source_samples[player.position_frames + frame] * player.gain;
+            }
+        }
+        player.position_frames += copy;
+        Ok(block)
     }
 
     /// Longest prepared source duration, used to extend a local run when no
@@ -174,11 +238,13 @@ impl AudioEngine {
             stream_errors: 0,
         };
         #[cfg(feature = "cpal-backend")]
-        if let Some(output) = &self.output {
-            let stats = output.stats();
-            summary.callbacks = stats.callbacks;
-            summary.underruns = stats.underrun_events;
-            summary.stream_errors = stats.stream_errors;
+        for player in self.players.values() {
+            if let Some(output) = &player.output {
+                let stats = output.stats();
+                summary.callbacks += stats.callbacks;
+                summary.underruns += stats.underrun_events;
+                summary.stream_errors += stats.stream_errors;
+            }
         }
         summary
     }
@@ -192,26 +258,22 @@ impl AudioEngine {
         player.gain = sanitize_gain(gain);
         player.player.set_gain(player.gain);
         #[cfg(feature = "cpal-backend")]
-        if let Some(output) = &self.output {
+        if let Some(output) = &player.output {
             output.set_gain(player.gain);
         }
         Ok(())
     }
 
     pub fn stop(&mut self) -> Result<AudioSummary, AudioError> {
-        #[cfg(feature = "cpal-backend")]
-        if let Some(output) = &self.output {
-            output.stop();
-        }
         for player in self.players.values_mut() {
+            #[cfg(feature = "cpal-backend")]
+            if let Some(output) = &player.output {
+                output.stop();
+            }
             player.player.stop(&mut self.store).map_err(player_error)?;
         }
         let summary = self.summary();
         self.players.clear();
-        #[cfg(feature = "cpal-backend")]
-        {
-            self.output = None;
-        }
         Ok(summary)
     }
 

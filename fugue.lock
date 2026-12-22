@@ -1,4 +1,5 @@
 lock_version = 1
+native = []
 
 [[package]]
 dependencies = []
@@ -16,6 +17,12 @@ version = "0.1.0"
 dependencies = []
 name = "lighting"
 source = "lib/fugue/lighting"
+version = "0.1.0"
+
+[[package]]
+dependencies = []
+name = "presence"
+source = "lib/fugue/presence"
 version = "0.1.0"
 
 [[package]]

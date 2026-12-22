@@ -1,0 +1,81 @@
+// Presence turns a sensor level into enter/leave events.
+//
+// The script repeats a high reading (no second enter), drops low and waits out
+// the 500ms hold before leaving, then re-enters at 3s. The Counters module
+// records how many enter and leave events were produced.
+//
+// Run from the repository root:
+//   fugue run examples/presence.fugue --package-root lib --virtual
+
+import presence;
+import time;
+
+module Counters {
+    input enter: Event<Unit>;
+    input leave: Event<Unit>;
+
+    state enters: F64 = 0.0;
+    state leaves: F64 = 0.0;
+
+    output enter_count: Signal<F64>;
+    output leave_count: Signal<F64>;
+    enter_count <- enters;
+    leave_count <- leaves;
+
+    on enter {
+        enters.emit(enters + 1.0);
+    }
+    on leave {
+        leaves.emit(leaves + 1.0);
+    }
+}
+
+node foh;
+
+@foh signal sensor: Signal<F64> = 0.0;
+
+@foh let room = presence::Presence {
+    sensor: sensor;
+    threshold: 0.5;
+    hold: 500ms;
+    initially_present: false;
+};
+
+@foh let counts = Counters {
+    enter: room.enter;
+    leave: room.leave;
+};
+
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(4s);
+
+let script = time::Sequence {
+    start: start;
+    stop: stop;
+    steps: [
+        time::Step {
+            at: 0s;
+            action: => {
+                sensor.emit(1.0);
+            };
+        },
+        time::Step {
+            at: 1s;
+            action: => {
+                sensor.emit(1.0);
+            };
+        },
+        time::Step {
+            at: 2s;
+            action: => {
+                sensor.emit(0.0);
+            };
+        },
+        time::Step {
+            at: 3s;
+            action: => {
+                sensor.emit(1.0);
+            };
+        },
+    ];
+};

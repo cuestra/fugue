@@ -43,6 +43,7 @@ slice-1 defaults:
 | Host input | declared, default 0 | `host` | monotonic counter |
 | Handler action | 0 | `handler:<id>` | monotonic handler counter |
 | Scheduled action | 0 | `schedule` | monotonic host/schedule counter |
+| Operator wakeup | source `priority` (default 0) | `wakeup` | operator index |
 
 A **higher** priority runs first — the direction LANGUAGE_SPEC §5 now states, and
 the reason the initial commit sits at `i32::MAX`: logical zero seeds the graph
@@ -51,6 +52,15 @@ and then sequence.
 
 So a tick and a host write on the same instant run in that order, in separate
 microsteps.
+
+A stateful operator may declare a deterministic logical-time wakeup via the
+`ControlOperator::next_wakeup_ns` hook. The executor treats a due wakeup as a
+cause: it marks that operator and its downstream dirty and evaluates them
+through the ordinary staging and commit path at the deadline instant. Wakeups
+are never consulted from wall time; `advance_by`/`advance_to` and the host's
+next-deadline loop stop at the earliest wakeup just like a clock tick. The
+presence detector uses this for its leave hold time, so a low sensor reading
+does not need another sensor sample to produce `leave`.
 
 A handler action cause is generated after the tag that committed its event. It
 is ordered among other causes on the instant by its origin; in the local
@@ -295,6 +305,12 @@ first host input; the initial commit is not stored because replay performs it by
 calling `start` on the same graph. `ended_at` is stored even when time passed
 without a cause, so a replay ends at the same instant and a later host write
 cannot be admitted against an earlier one.
+
+**Wakeup causes are recorded.** A deterministic operator deadline (for
+example a presence hold timeout) is stored as `TraceCause::Wakeup { operator }`
+at the tag where it fired. Replay reconstructs the same wakeup at the exact
+recorded tag; the operator state is rebuilt from earlier causes, so the emitted
+event and committed state match the original run.
 
 **Why replay applied causes rather than re-scheduling inputs.** Scalar inputs
 alone are not enough to reproduce a run. A write emitted after `advance_by`

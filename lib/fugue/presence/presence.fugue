@@ -1,0 +1,22 @@
+// Presence detection over a sensor level.
+//
+// `sensor >= threshold` means present. `initially_present` sets the occupancy
+// before the first sample; the first sample is evaluated against it. Entering
+// is immediate. Leaving waits for `hold` with the sensor continuously below
+// threshold; repeated low readings do not extend the deadline, and a high
+// reading cancels a pending leave. Repeated readings while present never emit
+// another enter, and entering again after a leave emits a fresh enter event.
+
+module Presence(threshold: F64, hold: Duration, initially_present: Bool) {
+    input sensor: Signal<F64>;
+
+    output enter: Event<Unit>;
+    output leave: Event<Unit>;
+    output present: Signal<Bool>;
+
+    let detector = presence.detector(sensor: sensor, threshold: threshold, hold: hold, initially_present: initially_present);
+
+    enter <- detector.enter;
+    leave <- detector.leave;
+    present <- detector.present;
+}

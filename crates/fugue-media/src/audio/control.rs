@@ -42,12 +42,20 @@ pub fn register_audio_operators(registry: &mut Registry) -> Result<(), RegistryE
         .with_action(
             ActionDescriptor::new("play", AUDIO_PLAYER_LABEL)
                 .fixed("gain", 1.0)
-                .fixed("play", true),
+                .fixed("play", true)
+                .fixed("restart", true),
+        )
+        .with_action(
+            ActionDescriptor::new("trigger", AUDIO_PLAYER_LABEL)
+                .fixed("gain", 1.0)
+                .fixed("play", true)
+                .fixed("restart", true),
         )
         .with_action(
             ActionDescriptor::new("pause", AUDIO_PLAYER_LABEL)
                 .fixed("gain", 1.0)
-                .fixed("play", false),
+                .fixed("play", false)
+                .fixed("restart", false),
         ),
     )
 }
@@ -78,6 +86,7 @@ impl ControlOperator for AudioPlayerEffect {
                 ("asset".to_owned(), Value::String(self.asset.clone())),
                 ("gain".to_owned(), Value::F64(gain)),
                 ("play".to_owned(), Value::Bool(play)),
+                ("restart".to_owned(), Value::Bool(false)),
             ],
         );
         Ok(())

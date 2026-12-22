@@ -1,0 +1,57 @@
+// Role-bound dimmable and RGB lights with no pan, tilt or DMX address in show
+// logic.
+//
+// Check:
+//   fugue check examples/simple-lights.fugue --package-root lib
+// Simulate against the room venue:
+//   fugue sim examples/simple-lights.fugue --venue examples/venue-room.fugue \
+//     --asset-root examples/assets --package-root lib
+// Send real sACN frames to a loopback or console:
+//   fugue run examples/simple-lights.fugue --venue examples/venue-room.fugue \
+//     --asset-root examples/assets --package-root lib --virtual \
+//     --sacn 127.0.0.1:5568
+
+import lighting;
+import venue;
+
+node foh;
+
+@foh signal wash_level: Signal<F64> = 0.25;
+@foh signal red: Signal<F64> = 0.8;
+@foh signal green: Signal<F64> = 0.2;
+@foh signal blue: Signal<F64> = 0.4;
+
+@foh let wash = lighting::DimmableLight {
+    binding: "wash";
+    level: wash_level;
+};
+
+@foh let glow = lighting::RgbLight {
+    binding: "glow";
+    red: red;
+    green: green;
+    blue: blue;
+};
+
+structure show: venue::Production = venue::Production {
+    id: "simple-lights-show";
+    version: "1";
+    roles: [
+        venue::Role {
+            id: "wash";
+            kind: "light";
+            requirements: [
+                "dmx.sacn",
+                "lighting.dimmer"
+            ];
+        },
+        venue::Role {
+            id: "glow";
+            kind: "light";
+            requirements: [
+                "dmx.sacn",
+                "lighting.rgb"
+            ];
+        },
+    ];
+};

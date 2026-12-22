@@ -1,0 +1,75 @@
+// A configured venue inventory for the simple role-bound light abstractions.
+
+import lighting;
+import venue;
+
+asset spot: Gdtf = "fixtures/spot.gdtf";
+asset rgb: Gdtf = "fixtures/rgb.gdtf";
+
+structure house_room: venue::Venue = venue::Venue {
+    id: "house-room";
+    version: "1";
+    nodes: [
+        venue::Node {
+            id: "control";
+            capabilities: [
+                "control",
+                "sacn"
+            ];
+        },
+        venue::Node {
+            id: "stage";
+            capabilities: [
+                "dmx.sacn"
+            ];
+        },
+    ];
+    devices: [
+        venue::Device {
+            id: "wash";
+            kind: "light";
+            endpoint: "stage.dmx-1";
+            profile: spot;
+            mode: "Standard";
+            universe: 1.0;
+            address: 101.0;
+            limits: venue::Limits {
+                min_pan: 0.0;
+                max_pan: 9.42477796076938;
+                min_tilt: 0.0;
+                max_tilt: 4.71238898038469;
+            };
+            capabilities: [
+                "dmx.sacn",
+                "lighting.dimmer",
+                "lighting.pan-tilt"
+            ];
+        },
+        venue::Device {
+            id: "glow";
+            kind: "light";
+            endpoint: "stage.dmx-2";
+            profile: rgb;
+            mode: "RGB";
+            universe: 2.0;
+            address: 1.0;
+            limits: venue::Limits {
+                min_pan: 0.0;
+                max_pan: 1.0;
+                min_tilt: 0.0;
+                max_tilt: 1.0;
+            };
+            capabilities: [
+                "dmx.sacn",
+                "lighting.rgb"
+            ];
+        },
+    ];
+    routes: [
+        venue::Route {
+            from: "control";
+            to: "stage";
+            protocol: "sacn";
+        },
+    ];
+};

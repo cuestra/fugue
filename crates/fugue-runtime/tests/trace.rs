@@ -127,6 +127,7 @@ fn replay_reproduces_tags_commits_effects_and_diagnostics() {
                 TraceCause::External { .. } => "external",
                 TraceCause::Tick { .. } => "tick",
                 TraceCause::Action { .. } => "action",
+                TraceCause::Wakeup { .. } => "wakeup",
             };
             (event.tag.logical_ns, event.tag.microstep, kind)
         })

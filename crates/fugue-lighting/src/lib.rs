@@ -19,6 +19,10 @@ pub const LIGHTING_VERSION: &str = "0.1.0";
 pub const FIXTURE_EFFECT_LABEL: &str = "lighting.fixture";
 pub const BOUND_FIXTURE_KIND: &str = "lighting.sacn_fixture_binding";
 pub const BOUND_FIXTURE_EFFECT_LABEL: &str = "lighting.bound_fixture";
+pub const DIMMABLE_LIGHT_KIND: &str = "lighting.dimmable_light";
+pub const DIMMABLE_LIGHT_EFFECT_LABEL: &str = "lighting.dimmable";
+pub const RGB_LIGHT_KIND: &str = "lighting.rgb_light";
+pub const RGB_LIGHT_EFFECT_LABEL: &str = "lighting.rgb";
 
 pub use fugue_gdtf;
 pub use fugue_gdtf::{
@@ -72,7 +76,38 @@ pub fn register_lighting_operators(
         )
         .summary("map desired fixture properties to a logical venue binding")
         .requires_capability("dmx.sacn"),
-    )
+    )?;
+    registry.register(
+        OperatorDescriptor::new(
+            DIMMABLE_LIGHT_KIND,
+            LIGHTING_VERSION,
+            vec![
+                PortSchema::input("binding", signal_of::<String>()),
+                PortSchema::input("level", signal_of::<f64>()),
+            ],
+            ExecutionClass::Effect,
+            Arc::new(|_params: &ParamMap| Ok(Box::new(DimmableLight) as Box<dyn ControlOperator>)),
+        )
+        .summary("drive a role-bound dimmable light without pan, tilt or addressing")
+        .requires_capability("dmx.sacn"),
+    )?;
+    registry.register(
+        OperatorDescriptor::new(
+            RGB_LIGHT_KIND,
+            LIGHTING_VERSION,
+            vec![
+                PortSchema::input("binding", signal_of::<String>()),
+                PortSchema::input("red", signal_of::<f64>()),
+                PortSchema::input("green", signal_of::<f64>()),
+                PortSchema::input("blue", signal_of::<f64>()),
+            ],
+            ExecutionClass::Effect,
+            Arc::new(|_params: &ParamMap| Ok(Box::new(RgbLight) as Box<dyn ControlOperator>)),
+        )
+        .summary("drive a role-bound RGB light without pan, tilt or addressing")
+        .requires_capability("dmx.sacn"),
+    )?;
+    Ok(())
 }
 
 struct Fixture {
@@ -173,6 +208,88 @@ impl ControlOperator for BoundFixture {
                 ("pan".to_owned(), Value::F64(pan)),
                 ("tilt".to_owned(), Value::F64(tilt)),
                 ("intensity".to_owned(), Value::F64(intensity)),
+            ],
+        );
+        Ok(())
+    }
+}
+
+struct DimmableLight;
+
+impl ControlOperator for DimmableLight {
+    fn evaluate(
+        &mut self,
+        _ctx: &EvalContext,
+        inputs: &InputSnapshot<'_>,
+        _outputs: &mut OutputBatch<'_>,
+        effects: &mut EffectBatch<'_>,
+    ) -> Result<(), OperatorError> {
+        let names = ["binding", "level"];
+        let mut changed = false;
+        for name in names {
+            changed |= inputs
+                .changed(name)
+                .map_err(|error| OperatorError::new(error.to_string()))?;
+        }
+        if !changed {
+            return Ok(());
+        }
+        let binding = inputs
+            .required::<String>("binding")
+            .map_err(|error| OperatorError::new(error.to_string()))?;
+        let level = inputs
+            .required::<f64>("level")
+            .map_err(|error| OperatorError::new(error.to_string()))?;
+        effects.emit(
+            DIMMABLE_LIGHT_EFFECT_LABEL,
+            vec![
+                ("binding".to_owned(), Value::String(binding)),
+                ("level".to_owned(), Value::F64(level)),
+            ],
+        );
+        Ok(())
+    }
+}
+
+struct RgbLight;
+
+impl ControlOperator for RgbLight {
+    fn evaluate(
+        &mut self,
+        _ctx: &EvalContext,
+        inputs: &InputSnapshot<'_>,
+        _outputs: &mut OutputBatch<'_>,
+        effects: &mut EffectBatch<'_>,
+    ) -> Result<(), OperatorError> {
+        let names = ["binding", "red", "green", "blue"];
+        let mut changed = false;
+        for name in names {
+            changed |= inputs
+                .changed(name)
+                .map_err(|error| OperatorError::new(error.to_string()))?;
+        }
+        if !changed {
+            return Ok(());
+        }
+        let binding = inputs
+            .required::<String>("binding")
+            .map_err(|error| OperatorError::new(error.to_string()))?;
+        let red = inputs
+            .required::<f64>("red")
+            .map_err(|error| OperatorError::new(error.to_string()))?;
+        let green = inputs
+            .required::<f64>("green")
+            .map_err(|error| OperatorError::new(error.to_string()))?;
+        let blue = inputs
+            .required::<f64>("blue")
+            .map_err(|error| OperatorError::new(error.to_string()))?;
+        effects.emit(
+            RGB_LIGHT_EFFECT_LABEL,
+            vec![
+                ("binding".to_owned(), Value::String(binding)),
+                ("red".to_owned(), Value::F64(red)),
+                ("green".to_owned(), Value::F64(green)),
+                ("blue".to_owned(), Value::F64(blue)),
             ],
         );
         Ok(())
@@ -833,6 +950,77 @@ pub mod encode {
         Ok(channels)
     }
 
+    /// Encode only the dimmer channel of a profile mode. This is the simple
+    /// dimmable-light path: pan and tilt do not appear in the effect or show
+    /// logic, and untouched channels are not emitted in the fixture's frame.
+    pub fn encode_dimmer(
+        profile: &GdtfProfile,
+        mode: &str,
+        address: u16,
+        level: f64,
+    ) -> Result<Vec<ChannelValue>, FixtureError> {
+        let mode_data = profile
+            .mode(mode)
+            .ok_or_else(|| FixtureError::Mode(format!("profile has no `{mode}` mode")))?;
+        let semantics = profile.semantics(mode)?;
+        validate_address(address, &semantics, mode)?;
+        let mut channels = Vec::new();
+        encode_axis(
+            mode_data.channels.as_slice(),
+            semantics.dimmer,
+            semantics.dimmer_fine,
+            address,
+            level,
+            0.0,
+            1.0,
+            "intensity",
+            &mut channels,
+        )?;
+        channels.sort_by_key(|channel| channel.channel);
+        Ok(channels)
+    }
+
+    /// Encode the red, green and blue channels of a color profile mode.
+    pub fn encode_rgb(
+        profile: &GdtfProfile,
+        mode: &str,
+        address: u16,
+        red: f64,
+        green: f64,
+        blue: f64,
+    ) -> Result<Vec<ChannelValue>, FixtureError> {
+        let mode_data = profile
+            .mode(mode)
+            .ok_or_else(|| FixtureError::Mode(format!("profile has no `{mode}` mode")))?;
+        let semantics = profile.semantics(mode)?;
+        validate_address(address, &semantics, mode)?;
+        let mut channels = Vec::new();
+        for (label, coarse, value) in [
+            ("red", semantics.red, red),
+            ("green", semantics.green, green),
+            ("blue", semantics.blue, blue),
+        ] {
+            let Some(offset) = coarse else {
+                return Err(FixtureError::Mode(format!(
+                    "mode `{mode}` has no {label} channel"
+                )));
+            };
+            encode_axis(
+                mode_data.channels.as_slice(),
+                Some(offset),
+                None,
+                address,
+                value,
+                0.0,
+                1.0,
+                label,
+                &mut channels,
+            )?;
+        }
+        channels.sort_by_key(|channel| channel.channel);
+        Ok(channels)
+    }
+
     fn validate_address(
         address: u16,
         semantics: &ModeSemantics,
@@ -934,6 +1122,45 @@ pub mod encode {
                     ChannelValue {
                         channel: 105,
                         value: 191
+                    },
+                ]
+            );
+        }
+
+        #[test]
+        fn encodes_only_the_dimmer_and_color_channels() {
+            let spot = fugue_gdtf::load_bytes(include_bytes!(
+                "../../../examples/assets/fixtures/spot.gdtf"
+            ))
+            .unwrap();
+            let dimmer = encode_dimmer(&spot, "Standard", 101, 0.25).unwrap();
+            assert_eq!(
+                dimmer,
+                vec![ChannelValue {
+                    channel: 105,
+                    value: 64
+                }]
+            );
+
+            let rgb = fugue_gdtf::load_bytes(include_bytes!(
+                "../../../examples/assets/fixtures/rgb.gdtf"
+            ))
+            .unwrap();
+            let color = encode_rgb(&rgb, "RGB", 11, 0.8, 0.2, 0.4).unwrap();
+            assert_eq!(
+                color,
+                vec![
+                    ChannelValue {
+                        channel: 11,
+                        value: 204
+                    },
+                    ChannelValue {
+                        channel: 12,
+                        value: 51
+                    },
+                    ChannelValue {
+                        channel: 13,
+                        value: 102
                     },
                 ]
             );

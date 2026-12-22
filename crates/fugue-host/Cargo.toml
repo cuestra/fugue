@@ -22,6 +22,7 @@ fugue-runtime = { workspace = true }
 fugue-scene = { workspace = true }
 fugue-sim = { workspace = true }
 fugue-lighting = { workspace = true }
+fugue-presence = { workspace = true }
 fugue-venue = { workspace = true }
 fugue-ui = { workspace = true }
 fugue-ui-web = { workspace = true }

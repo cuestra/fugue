@@ -97,3 +97,69 @@ fn a_decoded_player_keeps_its_asset_identity() {
         fugue_media::AssetId::digest(&std::fs::read(&wav_path).unwrap())
     );
 }
+
+#[cfg(not(feature = "cpal-backend"))]
+fn write_ramp(path: &Path) {
+    let format = AudioFormat::new(48_000, 1);
+    let mut audio = AudioBuffer::silent(format, 8);
+    let samples = audio.channel_mut(0).unwrap();
+    for (index, sample) in samples.iter_mut().enumerate() {
+        *sample = (index as f32 + 1.0) / 10.0;
+    }
+    std::fs::write(path, encode_wav(&audio).unwrap()).unwrap();
+}
+
+#[test]
+fn one_shot_triggers_restart_from_start_and_players_are_independent() {
+    let scratch = Scratch::new("one-shot");
+    let thunder = scratch.path().join("thunder.wav");
+    let voice = scratch.path().join("voice.wav");
+    write_ramp(&thunder);
+    write_wav(&voice);
+
+    let mut engine = AudioEngine::open(scratch.path().join("store")).unwrap();
+    engine
+        .prepare_player("thunder", "thunder", &thunder, 1.0, false)
+        .unwrap();
+    engine
+        .prepare_player("voice", "voice", &voice, 1.0, false)
+        .unwrap();
+    assert_eq!(engine.summary().players, 2);
+
+    engine.apply_effect("thunder", 1.0, true, true).unwrap();
+    let first = engine.render_frames("thunder", 4).unwrap();
+    assert_eq!(engine.position_frames("thunder"), Some(4));
+    assert!((first.channel(0).unwrap()[0] - 0.1).abs() < 0.002);
+
+    engine.apply_effect("voice", 1.0, true, true).unwrap();
+    let voice_block = engine.render_frames("voice", 2).unwrap();
+    assert!((voice_block.channel(0).unwrap()[0] - 0.25).abs() < 0.002);
+    assert_eq!(engine.position_frames("voice"), Some(2));
+    assert_eq!(engine.position_frames("thunder"), Some(4));
+
+    // Re-triggering thunder rewinds only thunder, not the other player.
+    engine.apply_effect("thunder", 1.0, true, true).unwrap();
+    assert_eq!(engine.position_frames("thunder"), Some(0));
+    assert_eq!(engine.position_frames("voice"), Some(2));
+    let restarted = engine.render_frames("thunder", 2).unwrap();
+    assert_eq!(
+        restarted.channel(0).unwrap(),
+        &first.channel(0).unwrap()[..2]
+    );
+
+    // Stopping and resuming without restart keeps the position; an explicit
+    // trigger starts from zero again.
+    engine.apply_effect("thunder", 1.0, false, false).unwrap();
+    let silent = engine.render_frames("thunder", 2).unwrap();
+    assert!(
+        silent
+            .channel(0)
+            .unwrap()
+            .iter()
+            .all(|sample| *sample == 0.0)
+    );
+    assert_eq!(engine.position_frames("thunder"), Some(2));
+    engine.apply_effect("thunder", 1.0, true, false).unwrap();
+    let resumed = engine.render_frames("thunder", 1).unwrap();
+    assert!((resumed.channel(0).unwrap()[0] - 0.3).abs() < 0.002);
+}
