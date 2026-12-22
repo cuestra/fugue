@@ -152,6 +152,8 @@ Fugue tests.
 
 ### 16 — Packages backed by Cargo
 
+**Plan:** [MILESTONE_16.md](MILESTONE_16.md).
+
 **Goal:** a user can add a Rust crate to a Fugue project without changing this
 repository.
 

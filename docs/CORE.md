@@ -383,3 +383,12 @@ The old `sequence ... at ...` syntax is removed. Its diagnostic points users at
 - native package manifests and registry-backed package artifacts; native pure
   functions are statically registered and `fugue-cli` still provides the demo
   registry (Cargo-backed host packages are milestone 16).
+
+## Native host modules
+
+`fugue-sdk` native modules declare a name, version, provided operator/action/
+asset/pure interfaces and a deterministic interface digest. `fugue-host` is the
+reusable command host; the `fugue` binary registers the built-in modules.
+Package manifests may require modules with `[native]`, validated before
+elaboration. Native requirements are recorded in graph/deployment artifacts and
+checked before execution, replay and distributed preparation.

@@ -569,3 +569,13 @@ trip, plus registry and package introspection output.
 * `OperatorInstance::source` metadata population; diagnostic spans are already
   preserved and rendered.
 * Production CLI packaging, shell installation and credential handling.
+
+## 8. Native modules and Cargo hosts
+
+Projects may extend the host with statically linked native modules providing
+operators, actions, asset kinds and native pure functions. A host validates
+package `[native]` requirements against linked module names, semantic versions
+and interface digests before compilation or execution; `fugue.lock` version 2
+records exact native entries. Cargo remains the resolver and builder for Rust
+dependencies. `fugue host new DIR` generates a project binary using the
+standard host command surface.
