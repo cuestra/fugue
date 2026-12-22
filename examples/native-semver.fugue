@@ -1,0 +1,27 @@
+// Calls a registered native pure function wrapping the crates.io `semver` crate.
+// Run with:
+//   fugue run examples/native-semver.fugue --input 'go.out=1.2.3' --virtual
+
+record VersionInfo {
+    major: F64;
+    minor: F64;
+    patch: F64;
+}
+
+fn major_version(text: String) -> F64 {
+    let parsed = semver::parse(text);
+    if result.is_ok(parsed) {
+        let version = result.value(parsed);
+        version.major
+    }
+    else {
+        -1.0
+    }
+}
+
+signal out: Signal<F64> = 0.0;
+event go: Event<String> = host::event();
+let observed = demo.clamp(out);
+on go(text) {
+    out.emit(major_version(text));
+}

@@ -20,6 +20,7 @@ fugue-demo = { path = "../fugue-demo" }
 fugue-dist = { workspace = true }
 fugue-io = { workspace = true }
 fugue-ir = { workspace = true }
+fugue-pure = { workspace = true }
 fugue-media = { path = "../fugue-media" }
 fugue-runtime = { workspace = true }
 fugue-scene = { workspace = true }

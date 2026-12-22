@@ -51,8 +51,7 @@ fn typed_export_handles_check_and_convert() {
 
     let missing = env
         .resolve_export::<(Pair, f64), f64>("typed", "missing")
-        .err()
-        .expect("missing export");
+        .expect_err("missing export");
     assert!(missing.message.contains("missing"), "{}", missing.message);
 }
 
@@ -70,8 +69,7 @@ fn typed_export_reports_result_conversion_paths_and_stale_handles() {
     let mut env = pure::FunctionEnv::new(&registry);
     let handle = env
         .resolve_export::<(Pair, f64), wrong::Pair>("typed", "total")
-        .err()
-        .expect("scalar return is not a record");
+        .expect_err("scalar return is not a record");
     assert_eq!(handle.code, "E_EXPORT_SIGNATURE");
 
     registry
@@ -126,7 +124,11 @@ fn total(p: Pair, extra: F64) -> Pair { Pair { left: p.left; right: p.right + ex
         )
         .unwrap_err();
     assert_eq!(error.code, "E_EXPORT_VALUE");
-    assert!(error.message.contains("left") && error.message.contains("unknown field"), "{}", error.message);
+    assert!(
+        error.message.contains("left") && error.message.contains("unknown field"),
+        "{}",
+        error.message
+    );
 
     // Changing the package signature invalidates an existing handle.
     registry

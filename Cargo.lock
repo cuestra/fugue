@@ -2597,6 +2597,7 @@ dependencies = [
  "fugue-ir",
  "fugue-lighting",
  "fugue-media",
+ "fugue-pure",
  "fugue-rehearsal",
  "fugue-runtime",
  "fugue-scene",

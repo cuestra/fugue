@@ -1597,6 +1597,24 @@ fn cue_console_ui_runs_without_advance_until_terminated() {
 }
 
 #[test]
+fn native_semver_example_parses_valid_and_invalid_versions() {
+    let path = example_path("native-semver.fugue");
+    let (code, stdout, stderr) = run(
+        &["run", &path, "--input", "go.out=1.2.3", "--virtual"],
+        None,
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("out.out = 1"), "{stdout}");
+
+    let (code, stdout, stderr) = run(
+        &["run", &path, "--input", "go.out=not-a-version", "--virtual"],
+        None,
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("out.out = -1"), "{stdout}");
+}
+
+#[test]
 fn preflight_validates_venue_and_deployment_documents() {
     let production = example_path("lighting-bound.fugue");
     let venue = example_path("venue-a.fugue");

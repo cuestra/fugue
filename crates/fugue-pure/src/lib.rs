@@ -652,11 +652,18 @@ impl<'a> Checker<'a> {
                             *span,
                         ));
                     };
+                    let record_key = self.env.lookup_record(&self.package, record_name).map_err(
+                        |mut error| {
+                            error.span = Some(*span);
+                            error.function = Some(self.function.clone());
+                            error
+                        },
+                    )?;
                     let record = self
                         .env
                         .world
                         .records
-                        .get(record_name)
+                        .get(&record_key)
                         .cloned()
                         .ok_or_else(|| {
                             self.error("E_PURE_UNKNOWN", "record type disappeared", *span)
@@ -2568,7 +2575,10 @@ impl FunctionEnv {
             (PureValue::ResultOk(value), Result(ok, _)) => self.value_matches_type(value, ok),
             (PureValue::ResultErr(value), Result(_, err)) => self.value_matches_type(value, err),
             (PureValue::Record(fields), Record(name)) => {
-                if let Some(record) = self.world.records.get(name) {
+                let key = self
+                    .lookup_record("__native", name)
+                    .unwrap_or_else(|_| name.clone());
+                if let Some(record) = self.world.records.get(&key) {
                     if fields.len() != record.fields.len() {
                         return false;
                     }
