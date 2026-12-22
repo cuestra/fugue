@@ -1,0 +1,940 @@
+//! Source package discovery, dependency resolution and `fugue.lock`.
+//!
+//! A package directory has a `fugue.toml` manifest with a name, a semantic
+//! version, exported modules and optional dependencies. Package dependencies
+//! are resolved against the packages discovered from the source directory,
+//! `--package-root`, `--package` and the standard-library locations. The lock
+//! records the exact version and source path of every discovered package.
+
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+
+use fugue_compiler::PackageRegistry;
+use fugue_compiler::ast::Item;
+use fugue_compiler::parse;
+use fugue_sdk::NativeModuleDescriptor;
+use semver::{Version, VersionReq};
+use toml::Value;
+
+const MANIFEST: &str = "fugue.toml";
+const LOCKFILE: &str = "fugue.lock";
+const LOCK_VERSION: i64 = 2;
+
+#[derive(Clone, Debug, Default)]
+pub struct PackageOptions {
+    pub specs: Vec<String>,
+    pub roots: Vec<String>,
+    pub lockfile: Option<String>,
+    pub locked: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Candidate {
+    name: String,
+    version: Version,
+    /// Directory package root or explicit `.fugue` source file.
+    source: PathBuf,
+    files: Vec<PathBuf>,
+    modules: Vec<String>,
+    dependencies: BTreeMap<String, VersionReq>,
+    native: BTreeMap<String, VersionReq>,
+}
+
+struct Resolution {
+    candidates: BTreeMap<String, Candidate>,
+    lock_path: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LockPackage {
+    name: String,
+    version: Version,
+    source: String,
+    dependencies: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LockNative {
+    name: String,
+    version: Version,
+    interface_digest: String,
+    krate: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LockFile {
+    packages: BTreeMap<String, LockPackage>,
+    native: BTreeMap<String, LockNative>,
+}
+
+/// Discover, resolve, check and load packages for one source file.
+pub fn load(file: &str, options: &PackageOptions) -> Result<PackageRegistry, String> {
+    load_with_modules(file, options, &[])
+}
+
+pub fn load_with_modules(
+    file: &str,
+    options: &PackageOptions,
+    modules: &[NativeModuleDescriptor],
+) -> Result<PackageRegistry, String> {
+    let resolution = resolve(file, options, true, modules)?;
+    let mut registry = PackageRegistry::stdlib();
+    for candidate in resolution.candidates.values() {
+        let source = read_candidate(candidate)?;
+        registry
+            .register_source_package(&candidate.name, &source)
+            .map_err(|error| format!("package `{}`: {error}", candidate.name))?;
+    }
+    Ok(registry)
+}
+
+/// A read-only package report for `fugue packages`.
+#[derive(Clone, Debug)]
+pub struct PackageSummary {
+    pub name: String,
+    pub version: String,
+    pub source: String,
+    pub modules: Vec<String>,
+    pub dependencies: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LockState {
+    Missing,
+    Current,
+    Stale(String),
+}
+
+impl LockState {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::Current => "current",
+            Self::Stale(_) => "stale",
+        }
+    }
+
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Missing | Self::Current => None,
+            Self::Stale(detail) => Some(detail),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PackageReport {
+    pub packages: Vec<PackageSummary>,
+    pub lock_path: Option<String>,
+    pub lock_state: LockState,
+}
+
+/// Resolve packages without failing on a stale lock, for introspection.
+pub fn report(file: &str, options: &PackageOptions) -> Result<PackageReport, String> {
+    report_with_modules(file, options, &[])
+}
+
+pub fn report_with_modules(
+    file: &str,
+    options: &PackageOptions,
+    modules: &[NativeModuleDescriptor],
+) -> Result<PackageReport, String> {
+    let candidates = discover(file, options)?;
+    validate_dependencies(&candidates)?;
+    validate_native(&candidates, modules)?;
+    let lock_path = locate_lock(file, options, false);
+    let lock_state = match &lock_path {
+        Some(path) if path.is_file() => {
+            let expected = lock_for(&candidates, path, modules)?;
+            match LockFile::read(path) {
+                Ok(actual) if expected == actual => LockState::Current,
+                Ok(actual) => LockState::Stale(lock_difference(&expected, &actual)),
+                Err(error) => LockState::Stale(error),
+            }
+        }
+        Some(_) | None => LockState::Missing,
+    };
+    let lock_directory = lock_path
+        .as_ref()
+        .and_then(|path| path.parent())
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let packages = candidates
+        .values()
+        .map(|candidate| PackageSummary {
+            name: candidate.name.clone(),
+            version: candidate.version.to_string(),
+            source: relative_source(&candidate.source, lock_directory),
+            modules: candidate.modules.clone(),
+            dependencies: candidate.dependencies.keys().cloned().collect(),
+        })
+        .collect();
+    Ok(PackageReport {
+        packages,
+        lock_path: lock_path.map(|path| path.to_string_lossy().into_owned()),
+        lock_state,
+    })
+}
+
+/// Resolve packages and write or replace `fugue.lock`.
+pub fn write_lock(file: &str, options: &PackageOptions) -> Result<PathBuf, String> {
+    write_lock_with_modules(file, options, &[])
+}
+
+pub fn write_lock_with_modules(
+    file: &str,
+    options: &PackageOptions,
+    modules: &[NativeModuleDescriptor],
+) -> Result<PathBuf, String> {
+    let resolution = resolve(file, options, false, modules)?;
+    let lock_path = resolution.lock_path.clone().ok_or_else(|| {
+        "cannot determine where to write fugue.lock; pass `--lockfile PATH`".to_owned()
+    })?;
+    let lock = lock_for(&resolution.candidates, &lock_path, modules)?;
+    if let Some(parent) = lock_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create `{}`: {error}", parent.display()))?;
+    }
+    std::fs::write(&lock_path, lock.to_toml())
+        .map_err(|error| format!("cannot write `{}`: {error}", lock_path.display()))?;
+    Ok(lock_path)
+}
+
+fn resolve(
+    file: &str,
+    options: &PackageOptions,
+    verify_lock: bool,
+    modules: &[NativeModuleDescriptor],
+) -> Result<Resolution, String> {
+    let candidates = discover(file, options)?;
+    validate_dependencies(&candidates)?;
+    validate_native(&candidates, modules)?;
+    let lock_path = locate_lock(file, options, !verify_lock);
+    if verify_lock {
+        if let Some(path) = &lock_path {
+            let expected = lock_for(&candidates, path, modules)?;
+            let actual = LockFile::read(path)?;
+            if expected != actual {
+                return Err(format!(
+                    "`{}` is out of date: {}\nrun `fugue lock` to update it",
+                    path.display(),
+                    lock_difference(&expected, &actual)
+                ));
+            }
+        } else if options.locked {
+            return Err("`--locked` requires a fugue.lock; run `fugue lock` first".to_owned());
+        }
+    }
+    Ok(Resolution {
+        candidates,
+        lock_path,
+    })
+}
+
+fn discover(file: &str, options: &PackageOptions) -> Result<BTreeMap<String, Candidate>, String> {
+    let mut candidates = BTreeMap::new();
+    let is_path = is_source_path(file);
+    let mut bases = Vec::new();
+    if is_path && let Some(parent) = Path::new(file).parent() {
+        bases.push(parent.to_path_buf());
+    }
+    if let Ok(directory) = std::env::current_dir() {
+        bases.push(directory);
+    }
+    if let Some(root) = option_env!("CARGO_MANIFEST_DIR") {
+        bases.push(Path::new(root).join("../.."));
+    }
+    for base in bases {
+        add_root(&base.join("lib/fugue"), &mut candidates, false, false)?;
+    }
+    for root in &options.roots {
+        add_root(Path::new(root), &mut candidates, true, true)?;
+    }
+    for spec in &options.specs {
+        let (name, path) = spec
+            .split_once('=')
+            .expect("package syntax is checked by the CLI");
+        if path.is_empty() || name.is_empty() {
+            return Err(format!("package `{spec}` must be NAME=FILE|DIR"));
+        }
+        let path = Path::new(path);
+        if path.is_dir() {
+            add_package_dir(path, Some(name), true, &mut candidates)?;
+        } else if path.is_file() {
+            add_file_package(name, path, &mut candidates)?;
+        } else {
+            return Err(format!(
+                "package `{name}` path `{}` does not exist",
+                path.display()
+            ));
+        }
+    }
+    Ok(candidates)
+}
+
+/// Add a package root. A root with a manifest is one package; otherwise its
+/// immediate child directories with manifests are packages. Missing optional
+/// roots are ignored, matching automatic stdlib discovery.
+fn add_root(
+    root: &Path,
+    candidates: &mut BTreeMap<String, Candidate>,
+    required: bool,
+    replace: bool,
+) -> Result<(), String> {
+    if root.join(MANIFEST).is_file() {
+        add_package_dir(root, None, replace, candidates)?;
+        for child in package_dirs(root, 3)? {
+            add_package_dir(&child, None, replace, candidates)?;
+        }
+        return Ok(());
+    }
+    if !root.is_dir() {
+        if required {
+            return Err(format!("package root `{}` does not exist", root.display()));
+        }
+        return Ok(());
+    }
+    for child in package_dirs(root, 3)? {
+        add_package_dir(&child, None, replace, candidates)?;
+    }
+    Ok(())
+}
+
+/// Find descendant package directories, bounded so a mistaken package root
+/// cannot walk an entire filesystem.
+fn package_dirs(root: &Path, depth: usize) -> Result<Vec<PathBuf>, String> {
+    let entries = std::fs::read_dir(root)
+        .map_err(|error| format!("cannot read package root `{}`: {error}", root.display()))?;
+    let mut dirs = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .filter(|path| {
+            !path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.starts_with('.') || name == "target" || name == "node_modules"
+                })
+        })
+        .collect::<Vec<_>>();
+    dirs.sort();
+    let mut packages = Vec::new();
+    for dir in dirs {
+        if dir.join(MANIFEST).is_file() {
+            packages.push(dir.clone());
+        }
+        if depth > 1 {
+            packages.extend(package_dirs(&dir, depth - 1)?);
+        }
+    }
+    Ok(packages)
+}
+
+fn add_package_dir(
+    directory: &Path,
+    expected_name: Option<&str>,
+    explicit: bool,
+    candidates: &mut BTreeMap<String, Candidate>,
+) -> Result<(), String> {
+    let manifest = load_manifest(directory)?;
+    let name = expected_name.unwrap_or(&manifest.name);
+    if let Some(expected) = expected_name
+        && expected != manifest.name
+    {
+        return Err(format!(
+            "package manifest `{}` is named `{}`, not `{expected}`",
+            directory.join(MANIFEST).display(),
+            manifest.name
+        ));
+    }
+    let files = package_files(directory, &manifest.modules)?;
+    if files.is_empty() {
+        return Err(format!(
+            "package `{name}` in `{}` exports no `.fugue` files",
+            directory.display()
+        ));
+    }
+    let modules = module_names(&files)?;
+    insert_candidate(
+        candidates,
+        Candidate {
+            name: name.to_owned(),
+            version: manifest.version,
+            source: directory.to_path_buf(),
+            files,
+            modules,
+            dependencies: manifest.dependencies,
+            native: manifest.native,
+        },
+        explicit,
+    )
+}
+
+fn add_file_package(
+    name: &str,
+    file: &Path,
+    candidates: &mut BTreeMap<String, Candidate>,
+) -> Result<(), String> {
+    if name.is_empty() {
+        return Err(format!(
+            "package source `{}` needs a non-empty name",
+            file.display()
+        ));
+    }
+    insert_candidate(
+        candidates,
+        Candidate {
+            name: name.to_owned(),
+            version: Version::new(0, 0, 0),
+            source: file.to_path_buf(),
+            files: vec![file.to_path_buf()],
+            modules: module_names(&[file.to_path_buf()])?,
+            dependencies: BTreeMap::new(),
+            native: BTreeMap::new(),
+        },
+        true,
+    )
+}
+
+fn insert_candidate(
+    candidates: &mut BTreeMap<String, Candidate>,
+    candidate: Candidate,
+    replace: bool,
+) -> Result<(), String> {
+    if let Some(existing) = candidates.get(&candidate.name) {
+        let existing_path = canonical(&existing.source);
+        let new_path = canonical(&candidate.source);
+        if existing_path == new_path {
+            return Ok(());
+        }
+        if !replace {
+            return Ok(());
+        }
+    }
+    candidates.insert(candidate.name.clone(), candidate);
+    Ok(())
+}
+
+struct Manifest {
+    name: String,
+    version: Version,
+    modules: Vec<String>,
+    dependencies: BTreeMap<String, VersionReq>,
+    native: BTreeMap<String, VersionReq>,
+}
+
+fn load_manifest(directory: &Path) -> Result<Manifest, String> {
+    let path = directory.join(MANIFEST);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| format!("cannot read `{}`: {error}", path.display()))?;
+    let value: Value =
+        toml::from_str(&text).map_err(|error| format!("invalid `{}`: {error}", path.display()))?;
+    let package = value
+        .get("package")
+        .and_then(Value::as_table)
+        .ok_or_else(|| format!("`{}` has no [package] table", path.display()))?;
+    let name = package
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("`{}` [package] has no name", path.display()))?
+        .to_owned();
+    if name.trim().is_empty() {
+        return Err(format!(
+            "`{}` [package].name must not be empty",
+            path.display()
+        ));
+    }
+    let version = package
+        .get("version")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("`{}` [package] has no version", path.display()))?;
+    let version = Version::parse(version)
+        .map_err(|error| format!("`{}` [package].version: {error}", path.display()))?;
+    let modules = value
+        .get("exports")
+        .and_then(Value::as_table)
+        .map(|exports| {
+            let Some(modules) = exports.get("modules") else {
+                return Ok(Vec::new());
+            };
+            let modules = modules.as_array().ok_or_else(|| {
+                format!(
+                    "`{}` [exports].modules must be an array of strings",
+                    path.display()
+                )
+            })?;
+            modules
+                .iter()
+                .map(|module| {
+                    module.as_str().map(str::to_owned).ok_or_else(|| {
+                        format!(
+                            "`{}` [exports].modules must be an array of strings",
+                            path.display()
+                        )
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let dependencies = value
+        .get("dependencies")
+        .and_then(Value::as_table)
+        .map(|dependencies| {
+            dependencies
+                .iter()
+                .map(|(name, requirement)| {
+                    let requirement = requirement.as_str().ok_or_else(|| {
+                        format!(
+                            "`{}` [dependencies].{name} must be a version requirement string",
+                            path.display()
+                        )
+                    })?;
+                    let requirement = VersionReq::parse(requirement).map_err(|error| {
+                        format!("`{}` [dependencies].{name}: {error}", path.display())
+                    })?;
+                    Ok((name.clone(), requirement))
+                })
+                .collect::<Result<BTreeMap<_, _>, String>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let native = value
+        .get("native")
+        .and_then(Value::as_table)
+        .map(|native| {
+            native
+                .iter()
+                .map(|(name, spec)| {
+                    let requirement = spec
+                        .as_str()
+                        .or_else(|| {
+                            spec.as_table()
+                                .and_then(|t| t.get("version"))
+                                .and_then(Value::as_str)
+                        })
+                        .ok_or_else(|| {
+                            format!(
+                                "`{}` [native].{name} needs a version requirement string",
+                                path.display()
+                            )
+                        })?;
+                    let requirement = VersionReq::parse(requirement).map_err(|error| {
+                        format!("`{}` [native].{name}: {error}", path.display())
+                    })?;
+                    Ok((name.clone(), requirement))
+                })
+                .collect::<Result<BTreeMap<_, _>, String>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    Ok(Manifest {
+        name,
+        version,
+        modules,
+        dependencies,
+        native,
+    })
+}
+
+fn package_files(directory: &Path, modules: &[String]) -> Result<Vec<PathBuf>, String> {
+    let mut files = if modules.is_empty() {
+        std::fs::read_dir(directory)
+            .map_err(|error| format!("cannot read package `{}`: {error}", directory.display()))?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "fugue")
+            })
+            .collect::<Vec<_>>()
+    } else {
+        modules
+            .iter()
+            .map(|module| {
+                if module.ends_with(".fugue") {
+                    directory.join(module)
+                } else {
+                    directory.join(format!("{module}.fugue"))
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    files.sort();
+    Ok(files)
+}
+
+fn module_names(files: &[PathBuf]) -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    for file in files {
+        let source = std::fs::read_to_string(file)
+            .map_err(|error| format!("cannot read `{}`: {error}", file.display()))?;
+        if let Ok(program) = parse(&source) {
+            for item in program.items {
+                match item {
+                    Item::Module(module) => names.push(module.name),
+                    Item::Record(record) => names.push(record.name),
+                    _ => {}
+                }
+            }
+        }
+    }
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+fn validate_dependencies(candidates: &BTreeMap<String, Candidate>) -> Result<(), String> {
+    for package in candidates.values() {
+        for (name, requirement) in &package.dependencies {
+            let Some(candidate) = candidates.get(name) else {
+                return Err(format!(
+                    "package `{}` depends on `{name}`, but no source package named `{name}` was found",
+                    package.name
+                ));
+            };
+            if !requirement.matches(&candidate.version) {
+                return Err(format!(
+                    "package `{}` requires `{name} {requirement}`, but found `{name} {}` at `{}`",
+                    package.name,
+                    candidate.version,
+                    candidate.source.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_native(
+    candidates: &BTreeMap<String, Candidate>,
+    modules: &[NativeModuleDescriptor],
+) -> Result<(), String> {
+    for candidate in candidates.values() {
+        for (name, requirement) in &candidate.native {
+            let Some(module) = modules.iter().find(|module| &module.name == name) else {
+                return Err(format!(
+                    "E_NATIVE_MODULE_MISSING: package `{}` requires native module `{name}`",
+                    candidate.name
+                ));
+            };
+            let version = Version::parse(&module.version)
+                .map_err(|error| format!("native module `{name}` has invalid version: {error}"))?;
+            if !requirement.matches(&version) {
+                return Err(format!(
+                    "E_NATIVE_MODULE_VERSION: package `{}` requires native module `{name}` {requirement}, linked {version}",
+                    candidate.name
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read_candidate(candidate: &Candidate) -> Result<String, String> {
+    let mut source = String::new();
+    for file in &candidate.files {
+        let text = std::fs::read_to_string(file)
+            .map_err(|error| format!("cannot read `{}`: {error}", file.display()))?;
+        source.push_str(&text);
+        source.push('\n');
+    }
+    Ok(source)
+}
+
+fn locate_lock(file: &str, options: &PackageOptions, for_write: bool) -> Option<PathBuf> {
+    if let Some(path) = &options.lockfile {
+        return Some(PathBuf::from(path));
+    }
+    let start = if is_source_path(file) {
+        Path::new(file)
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+    } else {
+        Path::new(".")
+    };
+    for ancestor in start.ancestors() {
+        let candidate = ancestor.join(LOCKFILE);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    for_write.then(|| start.join(LOCKFILE))
+}
+
+fn lock_for(
+    candidates: &BTreeMap<String, Candidate>,
+    lock_path: &Path,
+    modules: &[NativeModuleDescriptor],
+) -> Result<LockFile, String> {
+    let lock_directory = lock_path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut packages = BTreeMap::new();
+    for candidate in candidates.values() {
+        packages.insert(
+            candidate.name.clone(),
+            LockPackage {
+                name: candidate.name.clone(),
+                version: candidate.version.clone(),
+                source: relative_source(&candidate.source, lock_directory),
+                dependencies: candidate.dependencies.keys().cloned().collect(),
+            },
+        );
+    }
+    Ok(LockFile {
+        packages,
+        native: BTreeMap::new(),
+    })
+}
+
+fn lock_difference(expected: &LockFile, actual: &LockFile) -> String {
+    for name in expected.packages.keys().chain(actual.packages.keys()) {
+        match (expected.packages.get(name), actual.packages.get(name)) {
+            (Some(expected), Some(actual)) if expected == actual => {}
+            (Some(expected), Some(actual)) => {
+                return format!(
+                    "package `{name}` resolves to {} at `{}`, but the lock has {} at `{}`",
+                    expected.version, expected.source, actual.version, actual.source
+                );
+            }
+            (Some(expected), None) => {
+                return format!(
+                    "package `{name}` {} at `{}` is missing from the lock",
+                    expected.version, expected.source
+                );
+            }
+            (None, Some(actual)) => {
+                return format!(
+                    "lock contains `{name}` {} at `{}`, which is no longer discovered",
+                    actual.version, actual.source
+                );
+            }
+            (None, None) => {}
+        }
+    }
+    for name in expected.native.keys().chain(actual.native.keys()) {
+        if expected.native.get(name) != actual.native.get(name) {
+            return format!("native module `{name}` differs from the lock");
+        }
+    }
+    "package sets differ".to_owned()
+}
+
+impl LockFile {
+    fn to_toml(&self) -> String {
+        let mut root = toml::value::Table::new();
+        let version = if self.native.is_empty() {
+            1
+        } else {
+            LOCK_VERSION
+        };
+        root.insert("lock_version".to_owned(), Value::Integer(version));
+        let packages = self
+            .packages
+            .values()
+            .map(|package| {
+                let mut table = toml::value::Table::new();
+                table.insert("name".to_owned(), Value::String(package.name.clone()));
+                table.insert(
+                    "version".to_owned(),
+                    Value::String(package.version.to_string()),
+                );
+                table.insert("source".to_owned(), Value::String(package.source.clone()));
+                table.insert(
+                    "dependencies".to_owned(),
+                    Value::Array(
+                        package
+                            .dependencies
+                            .iter()
+                            .map(|name| Value::String(name.clone()))
+                            .collect(),
+                    ),
+                );
+                Value::Table(table)
+            })
+            .collect();
+        root.insert("package".to_owned(), Value::Array(packages));
+        let native = self
+            .native
+            .values()
+            .map(|module| {
+                let mut table = toml::value::Table::new();
+                table.insert("name".to_owned(), Value::String(module.name.clone()));
+                table.insert(
+                    "version".to_owned(),
+                    Value::String(module.version.to_string()),
+                );
+                table.insert(
+                    "interface_digest".to_owned(),
+                    Value::String(module.interface_digest.clone()),
+                );
+                table.insert("crate".to_owned(), Value::String(module.krate.clone()));
+                Value::Table(table)
+            })
+            .collect();
+        root.insert("native".to_owned(), Value::Array(native));
+        toml::to_string(&Value::Table(root)).expect("lock values are TOML serializable")
+    }
+
+    fn read(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("cannot read `{}`: {error}", path.display()))?;
+        let value: Value = toml::from_str(&text)
+            .map_err(|error| format!("invalid `{}`: {error}", path.display()))?;
+        let version = value
+            .get("lock_version")
+            .and_then(Value::as_integer)
+            .ok_or_else(|| format!("`{}` has no lock_version", path.display()))?;
+        if !(1..=LOCK_VERSION).contains(&version) {
+            return Err(format!(
+                "`{}` uses lock_version {version}; this build understands 1–{LOCK_VERSION}",
+                path.display()
+            ));
+        }
+        let Some(packages) = value.get("package").and_then(Value::as_array) else {
+            return Ok(Self {
+                packages: BTreeMap::new(),
+                native: BTreeMap::new(),
+            });
+        };
+        let mut result = BTreeMap::new();
+        for package in packages {
+            let table = package
+                .as_table()
+                .ok_or_else(|| format!("`{}` [[package]] must be a table", path.display()))?;
+            let name = table
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("`{}` [[package]] has no name", path.display()))?
+                .to_owned();
+            let version = table
+                .get("version")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("`{}` package `{name}` has no version", path.display()))?;
+            let version = Version::parse(version).map_err(|error| {
+                format!("`{}` package `{name}` version: {error}", path.display())
+            })?;
+            let source = table
+                .get("source")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("`{}` package `{name}` has no source", path.display()))?
+                .to_owned();
+            let dependencies = table
+                .get("dependencies")
+                .and_then(Value::as_array)
+                .map(|dependencies| {
+                    dependencies
+                        .iter()
+                        .map(|dependency| {
+                            dependency.as_str().map(str::to_owned).ok_or_else(|| {
+                                format!(
+                                    "`{}` package `{name}` dependencies must be strings",
+                                    path.display()
+                                )
+                            })
+                        })
+                        .collect::<Result<Vec<_>, String>>()
+                })
+                .transpose()?
+                .unwrap_or_default();
+            if result
+                .insert(
+                    name.clone(),
+                    LockPackage {
+                        name: name.clone(),
+                        version,
+                        source,
+                        dependencies,
+                    },
+                )
+                .is_some()
+            {
+                return Err(format!(
+                    "`{}` lists package `{name}` more than once",
+                    path.display()
+                ));
+            }
+        }
+        let mut native_result = BTreeMap::new();
+        if let Some(entries) = value.get("native").and_then(Value::as_array) {
+            for entry in entries {
+                let table = entry
+                    .as_table()
+                    .ok_or_else(|| format!("`{}` [[native]] must be a table", path.display()))?;
+                let name = table
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("`{}` [[native]] has no name", path.display()))?
+                    .to_owned();
+                let version =
+                    Version::parse(table.get("version").and_then(Value::as_str).unwrap_or(""))
+                        .map_err(|error| {
+                            format!("`{}` native `{name}` version: {error}", path.display())
+                        })?;
+                let interface_digest = table
+                    .get("interface_digest")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("`{}` native `{name}` has no digest", path.display()))?
+                    .to_owned();
+                let krate = table
+                    .get("crate")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                native_result.insert(
+                    name.clone(),
+                    LockNative {
+                        name,
+                        version,
+                        interface_digest,
+                        krate,
+                    },
+                );
+            }
+        }
+        Ok(Self {
+            packages: result,
+            native: native_result,
+        })
+    }
+}
+
+fn relative_source(source: &Path, base: &Path) -> String {
+    let source = canonical(source);
+    let base = canonical(base);
+    let mut common = 0usize;
+    let source_parts = source.components().collect::<Vec<_>>();
+    let base_parts = base.components().collect::<Vec<_>>();
+    while common < source_parts.len()
+        && common < base_parts.len()
+        && source_parts[common] == base_parts[common]
+    {
+        common += 1;
+    }
+    let mut relative = PathBuf::new();
+    for _ in common..base_parts.len() {
+        relative.push(Component::ParentDir.as_os_str());
+    }
+    for part in &source_parts[common..] {
+        relative.push(part.as_os_str());
+    }
+    if relative.as_os_str().is_empty() {
+        ".".to_owned()
+    } else {
+        relative.to_string_lossy().into_owned()
+    }
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn is_source_path(file: &str) -> bool {
+    !file.starts_with('<') && file != "-"
+}

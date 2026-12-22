@@ -2593,6 +2593,7 @@ dependencies = [
  "fugue-compiler",
  "fugue-demo",
  "fugue-dist",
+ "fugue-host",
  "fugue-io",
  "fugue-ir",
  "fugue-lighting",
@@ -2680,7 +2681,28 @@ dependencies = [
 name = "fugue-host"
 version = "0.1.0"
 dependencies = [
+ "fugue-compiler",
+ "fugue-demo",
+ "fugue-dist",
+ "fugue-io",
+ "fugue-ir",
+ "fugue-lighting",
+ "fugue-media",
+ "fugue-pure",
+ "fugue-runtime",
+ "fugue-scene",
  "fugue-sdk",
+ "fugue-sim",
+ "fugue-spatial",
+ "fugue-ui",
+ "fugue-ui-web",
+ "fugue-venue",
+ "fugue-viz",
+ "semver",
+ "serde_json",
+ "tokio",
+ "toml 0.8.23",
+ "tower-lsp-server",
 ]
 
 [[package]]

@@ -12,9 +12,10 @@ path = "src/main.rs"
 
 [features]
 default = []
-cpal-backend = ["fugue-media/cpal-backend"]
+cpal-backend = ["fugue-host/cpal-backend"]
 
 [dependencies]
+fugue-host = { workspace = true }
 fugue-compiler = { workspace = true }
 fugue-demo = { path = "../fugue-demo" }
 fugue-dist = { workspace = true }

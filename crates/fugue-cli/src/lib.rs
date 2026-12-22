@@ -1,4 +1,3 @@
-//! Reusable package resolution for the `fugue` frontend and host adapters.
+//! Compatibility re-exports; the reusable host lives in `fugue-host`.
 
-pub mod packages;
-pub mod semver_native;
+pub use fugue_host::{Host, lsp, packages, run_builtin, semver_native, ui_server};
