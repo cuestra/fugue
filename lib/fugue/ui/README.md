@@ -9,5 +9,7 @@ This package defines the first browser UI descriptor vocabulary:
 
 Panels are elaboration-time records and `structure` values. The browser and
 headless UI runtimes render and interact with the descriptor; they do not
-change the graph or its revision. Use `import ui;` and construct
+change the graph or its revision. `ui::validation` declares the `ui.panel`
+validator for unique IDs, widget kinds, slider ranges and interactive
+command/capability metadata. Use `import ui;` and construct
 `structure controls: ui::Panel = ui::Panel { ... };`.

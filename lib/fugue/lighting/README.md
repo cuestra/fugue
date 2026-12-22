@@ -28,7 +28,10 @@ fugue sim examples/lighting-hybrid.fugue --package-root lib \
 ```
 
 The example profile is `examples/assets/fixtures/spot.gdtf`. This package is the
-source vocabulary for the fixture adapter; `fugue-lighting` owns the native
-profile/validation/encoding code and `fugue-gdtf` owns the minimal GDTF reader.
+source vocabulary for the fixture adapter and owns lighting patch/asset
+validation in `lighting::validation`. `fugue-lighting` keeps native GDTF file
+access, parsing, channel encoding and the test-only legacy oracle;
+`fugue-gdtf` owns the minimal GDTF reader. Parsed profiles enter validators as
+immutable `GdtfProfileResult` records through the typed validation boundary.
 `Gdtf` is registered as an asset kind, so source packages use `Asset<Gdtf>`
 rather than an untyped profile path.

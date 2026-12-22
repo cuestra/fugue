@@ -522,10 +522,14 @@ after lowering:
 * `E_TYPE_*`, `E_ARGUMENT_ORDER`, `E_MULTIPLE_PRODUCERS` — resolution/type and
   graph-shape errors;
 * `E_UNSUPPORTED_*` — valid grammar whose lowering is outside v1;
-* existing IR validator codes such as `E_CYCLE` and `E_UNKNOWN_PORT`.
+* existing IR validator codes such as `E_CYCLE` and `E_UNKNOWN_PORT`;
+* package validator failure codes `E_VALIDATOR_DUPLICATE`, `E_VALIDATOR_MISSING`,
+  `E_VALIDATOR_SIGNATURE`, `E_VALIDATOR_VALUE`, `E_VALIDATOR_RESULT`,
+  `E_VALIDATOR_POLICY` and `E_VALIDATOR_ASSET`.
 
 Any error prevents `CompileOutput.graph` from being returned. The CLI renders
 all collected frontend/validator diagnostics before printing summary output.
+Validator failures fail closed and never fall back to a Rust rule.
 
 ## 5. Frontend equivalence
 
