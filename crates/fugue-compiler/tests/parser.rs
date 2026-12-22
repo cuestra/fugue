@@ -173,3 +173,40 @@ fn lexical_errors_have_their_own_code() {
     assert_eq!(error.code, "E_LEX");
     assert!(error.span.start >= 8);
 }
+
+#[test]
+fn pure_function_declarations_parse_conditionals_and_local_bindings() {
+    let source = r#"
+record EntryPreset { production: String; }
+fn matches_production(preset: EntryPreset, id: String, version: String) -> Bool {
+    preset.production == id
+}
+fn choose(flag: Bool) -> String {
+    let chosen = if flag { "yes" } else { "no" };
+    chosen
+}
+"#;
+    let program = parse(source).unwrap();
+    let functions = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Function(function) => Some(function),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(functions.len(), 2);
+    assert_eq!(functions[0].name, "matches_production");
+    assert_eq!(functions[0].params.len(), 3);
+    assert_eq!(functions[0].params[2].name, "version");
+    assert!(matches!(functions[0].body, Expr::Block { .. }));
+    let Expr::Block {
+        bindings, result, ..
+    } = &functions[1].body
+    else {
+        panic!("expected function body block");
+    };
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].name, "chosen");
+    assert!(matches!(**result, Expr::Path { .. }));
+}

@@ -13,9 +13,9 @@ use fugue_sdk::builder::{CLOCK_EVENT_KIND, CONSTANT_KIND, CORE_VERSION, SOURCE_K
 
 use crate::ast::{
     Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl as AstClock, Connection,
-    ConstructField, DeployStmt, ExpandDecl, Expr, HandlerDecl, Item, Literal, ModuleDecl,
-    ModuleMember, ModulePortDirection, Program, RecordDecl, StructureDecl, TypeExpr, UnaryOp,
-    UnsupportedDecl, UseDecl,
+    ConstructField, DeployStmt, ExpandDecl, Expr, FunctionDecl, HandlerDecl, Item, Literal,
+    ModuleDecl, ModuleMember, ModulePortDirection, Program, RecordDecl, StructureDecl, TypeExpr,
+    UnaryOp, UnsupportedDecl, UseDecl,
 };
 use crate::parser::parse_with_recovery;
 use crate::source::{SourceMap, Span};
@@ -59,6 +59,8 @@ pub struct PackageRegistry {
     constructors: BTreeMap<String, ConstructorKind>,
     source_modules: Vec<(String, ModuleDecl)>,
     source_records: Vec<(String, RecordDecl)>,
+    source_functions: Vec<(String, FunctionDecl)>,
+    revision: u64,
 }
 
 impl PackageRegistry {
@@ -74,6 +76,14 @@ impl PackageRegistry {
 
     pub fn register_package(&mut self, name: &str) {
         self.packages.insert(name.to_owned());
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Monotonic revision for source-derived caches. Registering a package
+    /// replaces its source records, modules and pure functions and advances
+    /// this value so derived function environments can be invalidated.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn register_source_package(
@@ -83,12 +93,15 @@ impl PackageRegistry {
     ) -> Result<(), crate::parser::ParseError> {
         let parsed = crate::parser::parse(source)?;
         self.packages.insert(name.to_owned());
+        self.revision = self.revision.wrapping_add(1);
         self.source_modules.retain(|(package, _)| package != name);
         self.source_records.retain(|(package, _)| package != name);
+        self.source_functions.retain(|(package, _)| package != name);
         for item in parsed.items {
             match item {
                 Item::Module(module) => self.source_modules.push((name.to_owned(), module)),
                 Item::Record(record) => self.source_records.push((name.to_owned(), record)),
+                Item::Function(function) => self.source_functions.push((name.to_owned(), function)),
                 _ => {}
             }
         }
@@ -111,6 +124,18 @@ impl PackageRegistry {
             .iter()
             .filter(move |(record_package, _)| record_package == package)
             .map(|(_, record)| record)
+    }
+
+    pub(crate) fn function_decls(&self) -> impl Iterator<Item = (&str, &FunctionDecl)> {
+        self.source_functions
+            .iter()
+            .map(|(package, function)| (package.as_str(), function))
+    }
+
+    pub(crate) fn record_decls(&self) -> impl Iterator<Item = (&str, &RecordDecl)> {
+        self.source_records
+            .iter()
+            .map(|(package, record)| (package.as_str(), record))
     }
 
     pub fn register_time_constructors(&mut self) {
@@ -271,6 +296,53 @@ fn compile_program(
     let assets = lowerer.assets;
     let modules = lowerer.modules;
     let schedules = lowerer.schedules;
+
+    // Pure functions are package declarations, not graph items, but compile
+    // and check still validates them with source spans.
+    if program
+        .items
+        .iter()
+        .any(|item| matches!(item, Item::Function(_)))
+    {
+        let mut local_packages = packages.clone();
+        if local_packages
+            .register_source_package("__program", &source_map.text)
+            .is_ok()
+        {
+            for error in crate::pure::check_package(&local_packages, "__program") {
+                diagnostics.push(CompileDiagnostic::error(
+                    error.code,
+                    match &error.function {
+                        Some(function) => format!("{} in `{function}`", error.message),
+                        None => error.message,
+                    },
+                    error.span,
+                ));
+            }
+        }
+    }
+    let mut checked_packages = BTreeSet::new();
+    for item in &program.items {
+        let Item::Import(import) = item else {
+            continue;
+        };
+        let Some(package) = import.path.first() else {
+            continue;
+        };
+        if !checked_packages.insert(package.clone()) || !packages.has_package(package) {
+            continue;
+        }
+        for error in crate::pure::check_package(packages, package) {
+            diagnostics.push(CompileDiagnostic::error(
+                error.code,
+                match &error.function {
+                    Some(function) => format!("{} in `{function}`", error.message),
+                    None => error.message,
+                },
+                error.span,
+            ));
+        }
+    }
     let graph = if diagnostics
         .iter()
         .any(|diagnostic| diagnostic.severity == Severity::Error)
@@ -516,6 +588,7 @@ impl<'r> Lowerer<'r> {
                 }
                 Item::Asset(_) => {}
                 Item::Module(module) => self.lower_module(module),
+                Item::Function(_) => {}
                 Item::Structure(_) => {}
                 Item::Unsupported(unsupported) => self.unsupported_decl(unsupported),
             }
@@ -982,6 +1055,7 @@ impl<'r> Lowerer<'r> {
             && let Expr::Path {
                 segments,
                 span: path_span,
+                ..
             } = expr
             && segments.len() == 1
             && segments[0] == payload_name
@@ -1900,7 +1974,7 @@ impl<'r> Lowerer<'r> {
             Expr::Literal { value, span } => {
                 self.literal_value(value, *span).map(|value| (value, *span))
             }
-            Expr::Path { segments, span } if segments.len() == 1 => self
+            Expr::Path { segments, span, .. } if segments.len() == 1 => self
                 .constants
                 .get(&segments[0])
                 .cloned()
@@ -1913,7 +1987,7 @@ impl<'r> Lowerer<'r> {
                     _ => None,
                 })
                 .map(|value| (value, *span)),
-            Expr::Path { segments, span } if segments.len() == 2 => {
+            Expr::Path { segments, span, .. } if segments.len() == 2 => {
                 let value = match self
                     .expand_values
                     .get(&segments[0])
@@ -2515,7 +2589,7 @@ impl<'r> Lowerer<'r> {
             return Some(self.constant_symbol(value, span));
         }
         match expr {
-            Expr::Path { segments, span } => {
+            Expr::Path { segments, span, .. } => {
                 let name = segments.join(".");
                 if let Some(symbol) = self.symbols.get(&name) {
                     return Some(symbol.clone());
@@ -2579,6 +2653,14 @@ impl<'r> Lowerer<'r> {
                 self.error(
                     "E_UNSUPPORTED_ACTION",
                     "action values are only supported inside sequence constructors in v1",
+                    *span,
+                );
+                None
+            }
+            Expr::If { span, .. } | Expr::Block { span, .. } => {
+                self.error(
+                    "E_UNSUPPORTED_EXPRESSION",
+                    "pure function expressions are only supported inside `fn` declarations",
                     *span,
                 );
                 None
@@ -2780,9 +2862,10 @@ impl<'r> Lowerer<'r> {
                 },
                 span,
             ),
-            Expr::Path { segments, span } => {
+            Expr::Path { segments, span, .. } => {
                 let callee = Expr::Path {
                     segments: segments.clone(),
+                    qualified: segments.len() > 1,
                     span: *span,
                 };
                 self.lower_call_parts(
@@ -3143,7 +3226,7 @@ impl<'r> Lowerer<'r> {
     }
 
     fn resolve_target(&mut self, expr: &Expr) -> Option<Endpoint> {
-        let Expr::Path { segments, span } = expr else {
+        let Expr::Path { segments, span, .. } = expr else {
             self.error(
                 "E_CONNECTION_TARGET",
                 "a connection target must be an instance port path",
@@ -3369,7 +3452,7 @@ impl<'r> Lowerer<'r> {
     }
 
     fn lower_handler(&mut self, handler: &HandlerDecl) {
-        let Expr::Path { segments, span } = &handler.event else {
+        let Expr::Path { segments, span, .. } = &handler.event else {
             self.error(
                 "E_HANDLER_EVENT",
                 "an `on` handler must name an event binding",
@@ -3594,6 +3677,7 @@ fn item_span(item: &Item) -> Span {
         Item::Structure(value) => value.span,
         Item::Handler(value) => value.span,
         Item::Module(value) => value.span,
+        Item::Function(value) => value.span,
         Item::Unsupported(value) => value.span,
         Item::Deploy(statements) => statements
             .first()

@@ -2597,6 +2597,7 @@ dependencies = [
  "fugue-ir",
  "fugue-lighting",
  "fugue-media",
+ "fugue-rehearsal",
  "fugue-runtime",
  "fugue-scene",
  "fugue-sdk",
@@ -2710,6 +2711,9 @@ dependencies = [
 [[package]]
 name = "fugue-rehearsal"
 version = "0.1.0"
+dependencies = [
+ "fugue-compiler",
+]
 
 [[package]]
 name = "fugue-runtime"

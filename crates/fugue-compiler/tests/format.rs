@@ -1,6 +1,6 @@
 //! Canonical source formatting.
 
-use fugue_compiler::{compile, format_source};
+use fugue_compiler::{compile, format_source, parse};
 use fugue_sdk::Registry;
 
 fn registry() -> Registry {
@@ -60,4 +60,29 @@ let z = test.inc1(y);
 fn malformed_source_is_not_formatted() {
     let error = format_source("let x = ;\n").unwrap_err();
     assert_eq!(error.code, "E_PARSE");
+}
+
+#[test]
+fn pure_function_examples_round_trip_without_semantic_changes() {
+    let messy = r#"
+record Diagnostic{code:String;message:String;}
+fn matches_production(preset:EntryPreset,id:String,version:String)->Bool{preset.production==id&&preset.production_version==version}
+fn errors(ok:Bool)->List<Diagnostic>{
+let items=if!ok{[Diagnostic{code:"E";message:"x";}]}else{[]};
+items
+}
+"#;
+    let formatted = format_source(messy).unwrap();
+    assert!(formatted.contains("-> Bool {"), "{formatted}");
+    assert!(formatted.contains("if !ok {"), "{formatted}");
+    assert!(formatted.contains("List<Diagnostic>"), "{formatted}");
+    assert_eq!(format_source(&formatted).unwrap(), formatted);
+    parse(&formatted).unwrap();
+}
+
+#[test]
+fn rehearsal_package_is_canonically_formatted() {
+    let source = include_str!("../../../lib/fugue/rehearsal/preset.fugue");
+    assert_eq!(format_source(source).unwrap(), source);
+    parse(source).unwrap();
 }

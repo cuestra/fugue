@@ -263,15 +263,85 @@ Source packages may declare first-order pure functions. The initial grammar is:
 ```text
 fn name(a: Type, b: Type) -> Type {
     let local = expr;
-    if condition { expr } else { expr }
+    let typed: Option<F64> = None;
+    if condition { expr } else if other { expr } else { expr }
 }
 ```
 
-Function parameters are typed and positional; calls evaluate arguments left to right. Local bindings are immutable and lexically scoped. `if` evaluates only the selected branch. A function may call other named package functions but MUST NOT access graph state, operators, clocks, randomness, device handles or effects. Direct and mutual recursion are rejected in the initial profile. Type errors, mismatched branches, unresolved calls and recursion are compile-time diagnostics with source spans.
+A function body is a sequence of immutable `let` bindings followed by one
+result expression. Bindings are lexically scoped and may shadow earlier local
+names in the same function. `if` is an expression and MUST have an `else`
+branch; only the selected branch is evaluated. Parameters are typed and
+positional. Calls evaluate arguments from left to right. The initial value
+types are `Unit`, `Bool`, `I64`, `F64`, `String`, `Duration`, package records,
+`List<T>`, `Option<T>`, `Map<T>` (string keys), and `Result<T, E>`. Numeric
+literals are `F64` unless a time unit is supplied (`ms` and `s` produce
+`Duration`). Records and deterministic lists are constructed with
+`Record { field: expr; ... }` and `[expr, ...]`; `Some`, `None`, `Ok` and `Err`
+construct optional and result values. `None` requires an expected `Option`
+type from its binding, field, argument or return context.
 
-Pure functions are evaluated by one bounded host evaluator used by elaboration and host invocation. Evaluation has explicit limits for steps, call depth, collection size and allocated value size; exhaustion is an error and never returns partial output. Package function bodies participate in package/cache invalidation. Built-in immutable collection operations cover list traversal/folding/filtering, map lookup, option/result construction and access, and deterministic list construction. No runtime collection update creates graph topology.
+Name lookup first searches functions and records declared by the current
+package, then explicit `package::name` references, and otherwise a unique
+definition of that name in a registered package. Missing or ambiguous names
+are errors. Built-ins live in the reserved `list`, `map`, `option` and
+`result` namespaces, and `Some`, `None`, `Ok` and `Err` are reserved
+constructors:
 
-A host resolves a package export and passes typed immutable values on each call. Evaluation runs off the real-time executor thread. A host validates the complete result before applying any state change; a failed or missing package never silently falls back to an imperative implementation.
+```text
+list.length(List<T>) -> I64
+list.is_empty(List<T>) -> Bool
+list.append(List<T>, T) -> List<T>
+list.filter_with(List<T>, String, U) -> List<T>          // helper (T, U) -> Bool
+list.find_with(List<T>, String, U) -> Option<T>          // helper (T, U) -> Bool
+list.fold_with(List<T>, A, String, U) -> A               // helper (A, T, U) -> A
+map.get(Map<T>, String) -> Option<T>
+map.contains(Map<T>, String) -> Bool
+option.is_some(Option<T>) -> Bool
+option.is_none(Option<T>) -> Bool
+option.value(Option<T>) -> T                             // E_PURE_OPTION on None
+result.is_ok(Result<T, E>) -> Bool
+result.is_err(Result<T, E>) -> Bool
+result.value(Result<T, E>) -> T                          // E_PURE_RESULT on Err
+result.error(Result<T, E>) -> E                          // E_PURE_RESULT on Ok
+```
+
+The string argument to `list.filter_with`, `list.find_with` and
+`list.fold_with` names a package function; it is resolved and type-checked
+before any evaluation. Collection operations are immutable and cannot
+instantiate graph operators or schedule actions. A function MUST NOT access
+graph state, logical or wall clocks, randomness, device handles or effects;
+dotted operator calls and `=> { ... }` action blocks are `E_PURE_EFFECT`.
+Direct and mutual recursion are rejected in the initial profile with
+`E_PURE_RECURSION`.
+
+Type and resolution diagnostics include a stable code, the declaring function
+and a source span: `E_PURE_UNKNOWN`, `E_PURE_TYPE`, `E_PURE_BRANCH`,
+`E_PURE_FIELD`, `E_PURE_CALL`, `E_PURE_EFFECT`, `E_PURE_LITERAL`,
+`E_PURE_RECURSION`, `E_PURE_OPTION` and `E_PURE_RESULT`. Budget failures use
+`E_PURE_BUDGET`. Package registration replaces the package's records,
+modules and functions as a unit and advances `PackageRegistry::revision()`;
+`FunctionEnv::sync` rebuilds its checked snapshot when that revision changes,
+so changed function bodies invalidate derived caches without rebuilding Rust.
+
+Pure functions are evaluated by one bounded host evaluator used by elaboration
+and host invocation. Default limits are 100,000 evaluation steps, call depth 64
+(the top-level call is depth 1), 10,000 elements per collection or map, and
+8,388,608 allocated value bytes per invocation. Every expression evaluation
+costs one step; collection traversal, filter, find, fold and append charge
+additional work per visited element. Allocated-byte accounting covers strings
+by byte length, list elements at 24 bytes plus nested values, and map or record
+entries at 48 bytes plus key bytes and nested values; host arguments are
+validated against type, collection and byte bounds before evaluation. Limits
+can be lowered through `EvalLimits`; exhaustion returns an error with the
+active function and source span and never returns partial output.
+
+A host resolves a package export once and passes typed immutable values on
+each call. Evaluation runs off the real-time executor thread. A host validates
+the complete result before applying any state change; a failed or missing
+package never silently falls back to an imperative implementation. Package
+loading errors, signature mismatches and evaluation failures are surfaced to
+the caller.
 
 ## 15. Testing and temporal verification library
 

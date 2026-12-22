@@ -172,7 +172,13 @@ impl<'a> Formatter<'a> {
                 }
             }
             TokenKind::Minus if unary_context(previous) => {}
-            TokenKind::Bang => {}
+            TokenKind::Bang => {
+                if previous.is_some_and(
+                    |token| matches!(&token.kind, TokenKind::Ident(name) if name == "if"),
+                ) {
+                    self.writer.space();
+                }
+            }
             TokenKind::Lt if is_generic_open(previous) => {}
             TokenKind::Gt if self.generic_depth > 0 => {}
             TokenKind::Star if is_glob(previous) => {}
@@ -251,6 +257,7 @@ impl<'a> Formatter<'a> {
             TokenKind::Eq
             | TokenKind::Arrow
             | TokenKind::FatArrow
+            | TokenKind::RArrow
             | TokenKind::Pipe
             | TokenKind::Plus
             | TokenKind::Slash
@@ -318,6 +325,7 @@ fn unary_context(previous: Option<&Token>) -> bool {
             TokenKind::Eq
                 | TokenKind::Arrow
                 | TokenKind::FatArrow
+                | TokenKind::RArrow
                 | TokenKind::Pipe
                 | TokenKind::Plus
                 | TokenKind::Minus
@@ -366,6 +374,8 @@ fn is_generic_open(previous: Option<&Token>) -> bool {
                         | "Instant"
                         | "Source"
                         | "Sink"
+                        | "List"
+                        | "Map"
                 )
         )
     })
@@ -378,6 +388,7 @@ fn needs_space_before_open(previous: Option<&Token>) -> bool {
             TokenKind::Eq
                 | TokenKind::Arrow
                 | TokenKind::FatArrow
+                | TokenKind::RArrow
                 | TokenKind::Pipe
                 | TokenKind::Plus
                 | TokenKind::Minus

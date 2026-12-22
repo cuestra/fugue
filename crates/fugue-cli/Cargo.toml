@@ -37,3 +37,5 @@ toml = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "io-std"] }
 tower-lsp-server = "0.23"
 
+[dev-dependencies]
+fugue-rehearsal = { path = "../fugue-rehearsal" }

@@ -2,9 +2,10 @@
 
 use crate::ast::{
     ActionStmt, Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl, Connection,
-    ConstructField, DeployStmt, ExpandDecl, Expr, HandlerDecl, ImportDecl, Item, Literal,
-    ModuleDecl, ModuleMember, ModuleParam, ModulePortDirection, NodeDecl, Program, RecordDecl,
-    RecordField, StructureDecl, TypeExpr, UnaryOp, UnsupportedDecl, UseDecl, UseName,
+    ConstructField, DeployStmt, ExpandDecl, Expr, FunctionDecl, FunctionParam, HandlerDecl,
+    ImportDecl, Item, Literal, LocalBinding, ModuleDecl, ModuleMember, ModuleParam,
+    ModulePortDirection, NodeDecl, Program, RecordDecl, RecordField, StructureDecl, TypeExpr,
+    UnaryOp, UnsupportedDecl, UseDecl, UseName,
 };
 use crate::lexer::{Token, TokenKind, lex};
 use crate::source::Span;
@@ -136,6 +137,8 @@ impl Parser {
                 .error_here("`sequence` syntax was removed; use a `time::Sequence` constructor"))
         } else if self.eat_ident("module") {
             Ok(Item::Module(self.parse_module()?))
+        } else if self.eat_ident("fn") {
+            Ok(Item::Function(self.parse_function()?))
         } else if self.eat_ident("scene") {
             let keyword = match &self.previous().kind {
                 TokenKind::Ident(value) => value.clone(),
@@ -177,6 +180,91 @@ impl Parser {
             }
             self.position += 1;
         }
+    }
+
+    fn parse_function(&mut self) -> Result<FunctionDecl, ParseError> {
+        let start = self.previous_span();
+        let name = self.expect_ident()?;
+        self.expect_punct(TokenKind::LParen)?;
+        let mut params = Vec::new();
+        if !self.eat_punct(TokenKind::RParen) {
+            loop {
+                let param_start = self.peek().span;
+                let param_name = self.expect_ident()?;
+                self.expect_punct(TokenKind::Colon)?;
+                let ty = self.parse_type()?;
+                params.push(FunctionParam {
+                    name: param_name,
+                    ty,
+                    span: param_start.join(self.previous_span()),
+                });
+                if self.eat_punct(TokenKind::Comma) {
+                    continue;
+                }
+                self.expect_punct(TokenKind::RParen)?;
+                break;
+            }
+        }
+        self.expect_punct(TokenKind::RArrow)?;
+        let return_type = self.parse_type()?;
+        self.expect_punct(TokenKind::LBrace)?;
+        let mut bindings = Vec::new();
+        while self.eat_ident("let") {
+            let binding_start = self.previous_span();
+            let binding_name = self.expect_ident()?;
+            let ty = if self.eat_punct(TokenKind::Colon) {
+                Some(self.parse_type()?)
+            } else {
+                None
+            };
+            self.expect_punct(TokenKind::Eq)?;
+            let value = self.parse_expr()?;
+            let end = self.expect_semicolon()?;
+            bindings.push(LocalBinding {
+                name: binding_name,
+                ty,
+                value,
+                span: binding_start.join(end),
+            });
+        }
+        let result = self.parse_expr()?;
+        self.expect_punct(TokenKind::RBrace)?;
+        Ok(FunctionDecl {
+            name,
+            params,
+            return_type,
+            body: Expr::Block {
+                bindings,
+                result: Box::new(result),
+                span: start.join(self.previous_span()),
+            },
+            span: start.join(self.previous_span()),
+        })
+    }
+
+    fn parse_if(&mut self, start: Span) -> Result<Expr, ParseError> {
+        let condition = self.parse_expr()?;
+        self.expect_punct(TokenKind::LBrace)?;
+        let then_branch = self.parse_expr()?;
+        self.expect_punct(TokenKind::RBrace)?;
+        if !self.eat_ident("else") {
+            return Err(self.error_here("`if` expressions need an `else` branch"));
+        }
+        let else_branch = if self.eat_ident("if") {
+            let else_start = self.previous_span();
+            self.parse_if(else_start)?
+        } else {
+            self.expect_punct(TokenKind::LBrace)?;
+            let branch = self.parse_expr()?;
+            self.expect_punct(TokenKind::RBrace)?;
+            branch
+        };
+        Ok(Expr::If {
+            condition: Box::new(condition),
+            then_branch: Box::new(then_branch),
+            else_branch: Box::new(else_branch),
+            span: start.join(self.previous_span()),
+        })
     }
 
     fn parse_module(&mut self) -> Result<ModuleDecl, ParseError> {
@@ -347,6 +435,7 @@ impl Parser {
             segments.push(self.expect_ident()?);
         }
         let event = Expr::Path {
+            qualified: segments.len() > 1,
             segments,
             span: event_start.join(self.previous_span()),
         };
@@ -861,6 +950,10 @@ impl Parser {
                     span,
                 })
             }
+            TokenKind::Ident(name) if name == "if" => {
+                self.position += 1;
+                self.parse_if(start)
+            }
             TokenKind::Ident(name) if name == "true" || name == "false" => {
                 let value = name == "true";
                 let span = self.peek().span;
@@ -881,10 +974,14 @@ impl Parser {
             }
             TokenKind::Ident(_) => {
                 let mut segments = vec![self.expect_ident()?];
+                let mut package_qualified = false;
                 while self.eat_punct(TokenKind::Dot) || self.eat_punct(TokenKind::ColonColon) {
+                    if self.previous().kind == TokenKind::ColonColon {
+                        package_qualified = true;
+                    }
                     segments.push(self.expect_ident()?);
                 }
-                let construct_angle = segments.len() > 1
+                let construct_angle = package_qualified
                     || segments
                         .first()
                         .and_then(|segment| segment.chars().next())
@@ -913,7 +1010,11 @@ impl Parser {
                     })
                 } else {
                     let span = start.join(self.previous_span());
-                    Ok(Expr::Path { segments, span })
+                    Ok(Expr::Path {
+                        segments,
+                        qualified: package_qualified,
+                        span,
+                    })
                 }
             }
             TokenKind::LBracket => {

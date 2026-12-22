@@ -1,6 +1,6 @@
 # Milestone 11 — Implementing rehearsal policy in Fugue
 
-**Status — proposed.** This builds on [milestone 10](MILESTONE_10.md) under
+**Status — implemented.** This builds on [milestone 10](MILESTONE_10.md) under
 [DESIGN §21](DESIGN.md#21-library-first-architecture-and-authoring).
 The first deliverable is a production-and-venue compatibility check written
 in Fugue and called by a Rust host. The final demonstration restores a virtual
@@ -8,15 +8,16 @@ preset and computes a read-only live difference report through the same package.
 
 ## 1 Boundary and first example
 
-Today [preset.fugue](../lib/fugue/rehearsal/preset.fugue) declares records and
-[fugue-rehearsal](../crates/fugue-rehearsal/src/lib.rs) owns the decisions.
+Originally [preset.fugue](../lib/fugue/rehearsal/preset.fugue) declared only
+records and [fugue-rehearsal](../crates/fugue-rehearsal/src/lib.rs) owned the
+decisions.
 Move compatibility, construction of desired virtual state and calculation of
 differences into the package. Rust supplies immutable snapshots, enforces
 authorization and applies validated state only to fresh virtual adapters.
 A report never grants permission to write. Keep the existing public Rust API
 working during migration.
 
-Start with a function like this (proposed syntax, not yet supported).
+The first function is written as:
 
 ```fugue
 fn matches_production(
@@ -90,3 +91,30 @@ Then evaluate generic modules against the repeated scheduling logic in
 std/time, cue and timeline. Reactive lifting, user-defined generic types,
 general recursion, native code generation and compiler self-hosting are
 outside the acceptance criteria for this milestone.
+
+
+## 6. Implementation record
+
+Pure functions are parsed and type-checked by `fugue-compiler::pure`, with a
+typed checked-expression representation and one bounded evaluator shared by
+host invocation. Collection, map, option and result built-ins are immutable and
+separate from graph operators. `PackageRegistry::revision()` and
+`FunctionEnv::sync` invalidate checked snapshots when package source changes.
+
+`lib/fugue/rehearsal/preset.fugue` implements compatibility, virtual
+restoration and live reconciliation. `fugue_rehearsal::FuguePolicy` checks the
+package exports and adapts the existing Rust types and diagnostic messages;
+`fugue_rehearsal::oracle` retains the old implementation for full-result parity
+tests. The host integration test loads the package through
+`fugue_cli::packages::load` and invokes all three exports.
+
+Supported envelope under the default limits (100,000 steps, depth 64, 10,000
+collection elements, 8,388,608 allocated bytes) is 106 requested signals in the
+worst case where every observed value differs; 107 signals returns
+`E_REHEARSAL_EVAL` with `E_PURE_BUDGET`. Release-build timings measured on the
+development Linux host (1,000 cold/empty/typical iterations and 20 maximum
+iterations) were: cold package policy load 273 µs; empty restore 21 µs and live
+comparison 18 µs; 8-signal restore 120 µs and live comparison 205 µs; 106-signal
+restore 8.7 ms and live comparison 18.0 ms. See
+[lib/fugue/rehearsal/README.md](../lib/fugue/rehearsal/README.md) for the full
+loading, failure-handling and cost notes.

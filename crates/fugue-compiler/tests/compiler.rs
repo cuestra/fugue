@@ -1017,3 +1017,99 @@ let look = Sequence {
     assert!(!output.has_errors(), "{:?}", output.diagnostics);
     assert!(!output.schedules.is_empty());
 }
+
+#[test]
+fn package_pure_functions_validate_separately_from_graph_lowering() {
+    let mut packages = PackageRegistry::stdlib();
+    packages
+        .register_source_package(
+            "policy",
+            r#"
+record EntryPreset {
+    production: String;
+    production_version: String;
+}
+
+fn matches_production(preset: EntryPreset, id: String, version: String) -> Bool {
+    preset.production == id && preset.production_version == version
+}
+"#,
+        )
+        .unwrap();
+    let output = compile_with_packages(
+        "pure-functions",
+        "import policy;\nnode A;\n",
+        &registry(),
+        &packages,
+    );
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    assert!(fugue_compiler::pure::check_package(&packages, "policy").is_empty());
+
+    let mut invalid = PackageRegistry::stdlib();
+    invalid
+        .register_source_package(
+            "invalid",
+            r#"
+record Boxed { value: F64; }
+fn bad(flag: Bool) -> F64 {
+    if flag { 1.0 } else { "no" }
+}
+fn recursive(value: F64) -> F64 { recursive(value) }
+fn effect(value: F64) -> F64 { demo.sacn(value) }
+"#,
+        )
+        .unwrap();
+    let errors = fugue_compiler::pure::check_package(&invalid, "invalid");
+    let codes = errors.iter().map(|error| error.code).collect::<Vec<_>>();
+    assert!(codes.contains(&"E_PURE_BRANCH"), "{codes:?}");
+    assert!(codes.contains(&"E_PURE_RECURSION"), "{codes:?}");
+    assert!(codes.contains(&"E_PURE_EFFECT"), "{codes:?}");
+    assert!(errors.iter().all(|error| error.span.is_some()));
+    assert!(errors.iter().all(|error| error.function.is_some()));
+}
+
+#[test]
+fn compiled_source_validates_pure_functions_with_spans() {
+    let direct = compile(
+        "direct-pure",
+        r#"
+record Boxed { value: F64; }
+fn bad(flag: Bool) -> F64 {
+    if flag { 1.0 } else { "no" }
+}
+"#,
+        &registry(),
+    );
+    assert!(direct.graph.is_none());
+    assert!(
+        direct
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E_PURE_BRANCH" && diagnostic.span.is_some()),
+        "{:?}",
+        direct.diagnostics
+    );
+
+    let mut packages = PackageRegistry::stdlib();
+    packages
+        .register_source_package(
+            "broken",
+            "fn effect(value: F64) -> F64 { demo.sacn(value) }\n",
+        )
+        .unwrap();
+    let imported = compile_with_packages(
+        "import-broken",
+        "import broken;\nnode A;\n",
+        &registry(),
+        &packages,
+    );
+    assert!(imported.graph.is_none());
+    assert!(
+        imported
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E_PURE_EFFECT" && diagnostic.span.is_some()),
+        "{:?}",
+        imported.diagnostics
+    );
+}

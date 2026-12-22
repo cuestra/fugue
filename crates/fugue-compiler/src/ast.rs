@@ -20,6 +20,7 @@ pub enum Item {
     Structure(StructureDecl),
     Handler(HandlerDecl),
     Module(ModuleDecl),
+    Function(FunctionDecl),
     Unsupported(UnsupportedDecl),
     Deploy(Vec<DeployStmt>),
 }
@@ -123,6 +124,30 @@ pub struct HandlerDecl {
     /// Optional `on event(payload) { ... }` binding for the event payload.
     pub payload: Option<String>,
     pub actions: Vec<ActionStmt>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FunctionDecl {
+    pub name: String,
+    pub params: Vec<FunctionParam>,
+    pub return_type: TypeExpr,
+    pub body: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FunctionParam {
+    pub name: String,
+    pub ty: TypeExpr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LocalBinding {
+    pub name: String,
+    pub ty: Option<TypeExpr>,
+    pub value: Expr,
     pub span: Span,
 }
 
@@ -265,6 +290,7 @@ pub struct Arg {
 pub enum Expr {
     Path {
         segments: Vec<String>,
+        qualified: bool,
         span: Span,
     },
     Literal {
@@ -304,6 +330,17 @@ pub enum Expr {
         statements: Vec<ActionStmt>,
         span: Span,
     },
+    If {
+        condition: Box<Expr>,
+        then_branch: Box<Expr>,
+        else_branch: Box<Expr>,
+        span: Span,
+    },
+    Block {
+        bindings: Vec<LocalBinding>,
+        result: Box<Expr>,
+        span: Span,
+    },
 }
 
 impl Expr {
@@ -317,7 +354,9 @@ impl Expr {
             | Expr::Tuple { span, .. }
             | Expr::List { span, .. }
             | Expr::Construct { span, .. }
-            | Expr::Action { span, .. } => *span,
+            | Expr::Action { span, .. }
+            | Expr::If { span, .. }
+            | Expr::Block { span, .. } => *span,
         }
     }
 }

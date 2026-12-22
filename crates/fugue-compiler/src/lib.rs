@@ -10,6 +10,7 @@ pub mod compiler;
 pub mod formatter;
 pub mod lexer;
 pub mod parser;
+pub mod pure;
 pub mod source;
 
 pub use compiler::{

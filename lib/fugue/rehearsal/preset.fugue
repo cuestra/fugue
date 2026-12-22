@@ -23,3 +23,162 @@ record Reconciliation {
     compatible: Bool;
     detail: String;
 }
+
+record Diagnostic {
+    code: String;
+    message: String;
+}
+
+record Difference {
+    port: String;
+    observed_present: Bool;
+    observed: F64;
+    expected: F64;
+}
+
+record VirtualState {
+    preset: String;
+    cue: String;
+    timeline_ns: F64;
+    signals: List<SignalValue>;
+}
+
+record LiveReport {
+    preset: String;
+    compatible: Bool;
+    differences: List<Difference>;
+}
+
+fn matches_production(preset: EntryPreset, id: String, version: String) -> Bool {
+    preset.production == id && preset.production_version == version
+}
+
+fn matches_venue(preset: EntryPreset, id: String, version: String) -> Bool {
+    preset.venue == id && preset.venue_version == version
+}
+
+fn production_error(preset: EntryPreset, production: String, production_version: String) -> Diagnostic {
+    Diagnostic {
+        code: "E_REHEARSAL_PRODUCTION";
+        message: "preset `" + preset.id + "` targets production `" + preset.production + "` version `" + preset.production_version + "`, not `" + production + "` version `" + production_version + "`";
+    }
+}
+
+fn venue_error(preset: EntryPreset, venue: String, venue_version: String) -> Diagnostic {
+    Diagnostic {
+        code: "E_REHEARSAL_VENUE";
+        message: "preset `" + preset.id + "` targets venue `" + preset.venue + "` version `" + preset.venue_version + "`, not `" + venue + "` version `" + venue_version + "`";
+    }
+}
+
+fn compatibility_errors(preset: EntryPreset, production: String, production_version: String, venue: String, venue_version: String) -> List<Diagnostic> {
+    if !matches_production(preset, production, production_version) {
+        if !matches_venue(preset, venue, venue_version) {
+            [
+                production_error(preset, production, production_version),
+                venue_error(preset, venue, venue_version),
+            ]
+        }
+        else {
+            [
+                production_error(preset, production, production_version)
+            ]
+        }
+    }
+    else if !matches_venue(preset, venue, venue_version) {
+        [
+            venue_error(preset, venue, venue_version)
+        ]
+    }
+    else {
+        [
+        ]
+    }
+}
+
+fn not_same_port(signal: SignalValue, port: String) -> Bool {
+    signal.port != port
+}
+
+fn upsert_signal(signals: List<SignalValue>, signal: SignalValue, ignored: F64) -> List<SignalValue> {
+    list.append(list.filter_with(signals, "not_same_port", signal.port), signal)
+}
+
+fn keep_last_signal(signals: List<SignalValue>) -> List<SignalValue> {
+    list.fold_with(signals, [
+    ], "upsert_signal", 0.0)
+}
+
+fn restore_virtual(preset: EntryPreset, production: String, production_version: String, venue: String, venue_version: String) -> Result<VirtualState, List<Diagnostic>> {
+    let errors = compatibility_errors(preset, production, production_version, venue, venue_version);
+    if !list.is_empty(errors) {
+        Err(errors)
+    }
+    else if !preset.virtual_only {
+        Err([
+            Diagnostic {
+                code: "E_REHEARSAL_LIVE_PRESET";
+                message: "preset `" + preset.id + "` is not virtual-only; use live reconciliation";
+            }
+        ])
+    }
+    else {
+        Ok(VirtualState {
+            preset: preset.id;
+            cue: preset.cue;
+            timeline_ns: preset.timeline_ns;
+            signals: keep_last_signal(preset.signals);
+        })
+    }
+}
+
+fn not_same_difference(difference: Difference, port: String) -> Bool {
+    difference.port != port
+}
+
+fn upsert_difference(differences: List<Difference>, difference: Difference) -> List<Difference> {
+    list.append(list.filter_with(differences, "not_same_difference", difference.port), difference)
+}
+
+fn live_signal(differences: List<Difference>, requested: SignalValue, current: Map<F64>) -> List<Difference> {
+    let observed = map.get(current, requested.port);
+    if option.is_none(observed) {
+        upsert_difference(differences, Difference {
+            port: requested.port;
+            observed_present: false;
+            observed: 0.0;
+            expected: requested.value;
+        })
+    }
+    else if option.value(observed) == requested.value {
+        differences
+    }
+    else {
+        upsert_difference(differences, Difference {
+            port: requested.port;
+            observed_present: true;
+            observed: option.value(observed);
+            expected: requested.value;
+        })
+    }
+}
+
+fn reconcile_live(preset: EntryPreset, production: String, production_version: String, venue: String, venue_version: String, current: Map<F64>) -> LiveReport {
+    let errors = compatibility_errors(preset, production, production_version, venue, venue_version);
+    if !list.is_empty(errors) {
+        LiveReport {
+            preset: preset.id;
+            compatible: false;
+            differences: [
+            ];
+        }
+    }
+    else {
+        LiveReport {
+            preset: preset.id;
+            compatible: true;
+            differences: list.fold_with(preset.signals, [
+            ], "live_signal", current);
+        }
+    }
+}

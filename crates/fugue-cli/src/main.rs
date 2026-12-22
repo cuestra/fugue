@@ -11,9 +11,10 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 mod lsp;
-mod packages;
 mod ui_server;
 
+use fugue_cli::packages;
+use fugue_cli::packages::{PackageOptions, PackageReport};
 use fugue_compiler::{
     CompileDiagnostic, CompileOutput, ScheduledAction, SourceMap, compile_file_with_packages,
     format_source,
@@ -23,7 +24,6 @@ use fugue_ir::{Duration, Endpoint, Graph, Severity, TypeSchema, Value, element_s
 use fugue_media::{AUDIO_PLAYER_LABEL, AudioEngine, AudioSummary};
 use fugue_runtime::{EffectRecord, ExecError, Executor, RuntimeDiagnostic};
 use fugue_sdk::Registry;
-use packages::{PackageOptions, PackageReport};
 use serde_json::{Value as JsonValue, json};
 
 #[derive(Default)]
