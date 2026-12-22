@@ -22,6 +22,7 @@ pub enum PureType {
     F64,
     String,
     Duration,
+    Asset(String),
     Record(String),
     List(Box<PureType>),
     Option(Box<PureType>),
@@ -37,6 +38,7 @@ impl PureType {
             PureType::I64 => "I64".to_owned(),
             PureType::F64 => "F64".to_owned(),
             PureType::String => "String".to_owned(),
+            PureType::Asset(kind) => format!("Asset<{kind}>"),
             PureType::Duration => "Duration".to_owned(),
             PureType::Record(name) => name.clone(),
             PureType::List(inner) => format!("List<{}>", inner.name()),
@@ -55,6 +57,7 @@ pub enum PureValue {
     F64(f64),
     String(String),
     Duration(Duration),
+    Asset(fugue_ir::AssetRef),
     List(Vec<PureValue>),
     Option(Option<Box<PureValue>>),
     ResultOk(Box<PureValue>),
@@ -71,6 +74,7 @@ impl PureValue {
             PureValue::I64(_) => PureType::I64,
             PureValue::F64(_) => PureType::F64,
             PureValue::String(_) => PureType::String,
+            PureValue::Asset(a) => PureType::Asset(a.kind.clone()),
             PureValue::Duration(_) => PureType::Duration,
             PureValue::List(values) => PureType::List(Box::new(
                 values
@@ -391,6 +395,7 @@ fn value_bytes(value: &PureValue) -> usize {
         | PureValue::I64(_)
         | PureValue::F64(_)
         | PureValue::Duration(_) => 0,
+        PureValue::Asset(a) => a.kind.len() + a.locator.len(),
         PureValue::String(value) => value.len(),
         PureValue::List(values) => {
             values.len() * 24 + values.iter().map(value_bytes).sum::<usize>()
@@ -567,6 +572,17 @@ impl FunctionEnv {
             "F64" => Ok(PureType::F64),
             "String" => Ok(PureType::String),
             "Duration" => Ok(PureType::Duration),
+            "Asset" if args.len() == 1 => {
+                let TypeExpr::Path {
+                    path,
+                    args: kind_args,
+                    ..
+                } = &args[0];
+                if path.len() != 1 || !kind_args.is_empty() {
+                    return Err(error("E_PURE_TYPE", "expected an asset kind", Some(*span)));
+                }
+                Ok(PureType::Asset(path[0].clone()))
+            }
             "List" if args.len() == 1 => Ok(PureType::List(Box::new(unary(0)?))),
             "Option" if args.len() == 1 => Ok(PureType::Option(Box::new(unary(0)?))),
             "Map" if args.len() == 1 => Ok(PureType::Map(Box::new(unary(0)?))),
@@ -792,6 +808,16 @@ impl<'a> Checker<'a> {
                     span: *span,
                 };
                 for field_name in &segments[1..] {
+                    if matches!(expr.ty, PureType::Asset(_))
+                        && matches!(field_name.as_str(), "kind" | "locator")
+                    {
+                        expr = TypedExpr {
+                            ty: PureType::String,
+                            kind: TypedKind::Field(Box::new(expr), field_name.clone()),
+                            span: *span,
+                        };
+                        continue;
+                    }
                     let PureType::Record(record_name) = &expr.ty else {
                         return Err(self.error(
                             "E_PURE_FIELD",
@@ -1955,6 +1981,11 @@ impl FunctionEnv {
             )
         };
         match (value, ty) {
+            (PureValue::Asset(asset), PureType::Asset(kind))
+                if asset.kind == *kind && !asset.locator.trim().is_empty() =>
+            {
+                Ok(())
+            }
             (PureValue::Unit, PureType::Unit)
             | (PureValue::Bool(_), PureType::Bool)
             | (PureValue::I64(_), PureType::I64)
@@ -2265,6 +2296,15 @@ impl FunctionEnv {
             }
             TypedKind::Field(base, name) => {
                 let base = self.shared_expr(base, locals, state)?;
+                if let PureValue::Asset(asset) = base.as_ref() {
+                    let value = PureValue::String(if name == "kind" {
+                        asset.kind.clone()
+                    } else {
+                        asset.locator.clone()
+                    });
+                    state.allocate(&value, expr.span)?;
+                    return Ok(value);
+                }
                 let PureValue::Record(fields) = base.as_ref() else {
                     return Err(state.error(
                         "E_PURE_FIELD",
@@ -3496,5 +3536,29 @@ fn count(values: List<F64>) -> I64 { list.length(values) }
         ] {
             assert!(!check_all(&package(src)).is_empty());
         }
+    }
+
+    #[test]
+    fn assets_are_typed_metadata_only() {
+        let r = package(
+            "record Lamp { profile: Asset<Gdtf>; } fn read(l: Lamp) -> String { l.profile.kind + l.profile.locator }",
+        );
+        let run = |kind, path| {
+            call(
+                &r,
+                "testpkg",
+                "read",
+                vec![PureValue::Record(BTreeMap::from([(
+                    "profile".into(),
+                    PureValue::Asset(fugue_ir::AssetRef::new(kind, path)),
+                )]))],
+            )
+        };
+        assert_eq!(
+            run("Gdtf", "absent.gdtf").unwrap(),
+            PureValue::String("Gdtfabsent.gdtf".into())
+        );
+        assert!(run("Audio", "file").is_err());
+        assert!(run("Gdtf", " ").is_err());
     }
 }

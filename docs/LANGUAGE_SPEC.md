@@ -273,7 +273,7 @@ result expression. Bindings are lexically scoped and may shadow earlier local
 names in the same function. `if` is an expression and MUST have an `else`
 branch; only the selected branch is evaluated. Parameters are typed and
 positional. Calls evaluate arguments from left to right. The initial value
-types are `Unit`, `Bool`, `I64`, `F64`, `String`, `Duration`, package records,
+types are `Unit`, `Bool`, `I64`, `F64`, `String`, `Duration`, package records, `Asset<Kind>` (immutable `kind` and `locator` strings, no file access),
 `List<T>`, `Option<T>`, `Map<T>` (string keys), and `Result<T, E>`. Numeric
 literals are `F64` unless a time unit is supplied (`ms` and `s` produce
 `Duration`). Records and deterministic lists are constructed with
