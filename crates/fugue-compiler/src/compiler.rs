@@ -644,6 +644,7 @@ impl<'r> Lowerer<'r> {
                 Item::Asset(_) => {}
                 Item::Module(module) => self.lower_module(module),
                 Item::Function(_) => {}
+                Item::Test(_) => {}
                 Item::Enum(_) => {}
                 Item::Structure(_) => {}
                 Item::Unsupported(unsupported) => self.unsupported_decl(unsupported),
@@ -4912,6 +4913,7 @@ fn item_span(item: &Item) -> Span {
         Item::Handler(value) => value.span,
         Item::Module(value) => value.span,
         Item::Function(value) => value.span,
+        Item::Test(value) => value.span,
         Item::Unsupported(value) => value.span,
         Item::Deploy(statements) => statements
             .first()

@@ -43,6 +43,171 @@ struct RunOptions {
     json: bool,
 }
 
+fn run_source_tests(args: &[String]) -> Result<ExitCode, String> {
+    use fugue_compiler::SourceMap;
+    use fugue_compiler::ast::Item;
+    use fugue_compiler::parse;
+    use fugue_compiler::pure::{EvalLimits, FunctionEnv, PureType};
+    let mut filter = None;
+    let mut json = false;
+    let mut files = Vec::new();
+    let mut options = packages::PackageOptions::default();
+    let mut index = 0usize;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--filter" => {
+                index += 1;
+                filter = Some(
+                    args.get(index)
+                        .ok_or_else(|| "`--filter` needs a name".to_owned())?
+                        .clone(),
+                );
+            }
+            "--json" => json = true,
+            "--package-root" => {
+                index += 1;
+                options.roots.push(
+                    args.get(index)
+                        .ok_or_else(|| "`--package-root` needs a directory".to_owned())?
+                        .clone(),
+                );
+            }
+            "--package" => {
+                index += 1;
+                let spec = args
+                    .get(index)
+                    .ok_or_else(|| "`--package` needs NAME=FILE|DIR".to_owned())?;
+                let (name, path) = spec
+                    .split_once('=')
+                    .ok_or_else(|| format!("package `{spec}` must be NAME=FILE|DIR"))?;
+                options.specs.push(format!("{name}={path}"));
+            }
+            "--lockfile" => {
+                index += 1;
+                options.lockfile = Some(
+                    args.get(index)
+                        .ok_or_else(|| "`--lockfile` needs a path".to_owned())?
+                        .clone(),
+                );
+            }
+            "--locked" => options.locked = true,
+            value if value.starts_with('-') && value != "-" => {
+                return Err(format!("unknown `fugue test` option `{value}`"));
+            }
+            value => files.push(value.to_owned()),
+        }
+        index += 1;
+    }
+    if files.is_empty() {
+        return Err("`fugue test` needs at least one source file".to_owned());
+    }
+    let registry = builtin_registry(Some("demo"));
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    for file in files {
+        let source = read_source(&file)?;
+        let parsed = match parse(&source) {
+            Ok(program) => program,
+            Err(error) => {
+                eprintln!(
+                    "error[{}]: {} at {}",
+                    error.code, error.message, error.span.start
+                );
+                failed += 1;
+                continue;
+            }
+        };
+        let mut packages = if file == "-" {
+            packages::load("-", &options)?
+        } else {
+            packages::load(&file, &options)?
+        };
+        packages
+            .register_source_package("__program", &source)
+            .map_err(|e| e.message)?;
+        let mut env = FunctionEnv::new(&packages);
+        for function in registry.pure_functions() {
+            env.add_native(function.clone());
+        }
+        let source_map = SourceMap::new(file.clone(), &source);
+        for item in &parsed.items {
+            let Item::Test(test) = item else {
+                continue;
+            };
+            if filter.as_ref().is_some_and(|f| !test.name.contains(f)) {
+                continue;
+            }
+            let empty: std::collections::BTreeMap<String, PureType> =
+                std::collections::BTreeMap::new();
+            let no_values: std::collections::BTreeMap<String, fugue_pure::PureValue> =
+                std::collections::BTreeMap::new();
+            let checked = match env.check_expression(
+                "__program",
+                &test.name,
+                empty.clone(),
+                &test.body,
+                Some(&PureType::Bool),
+            ) {
+                Ok(checked) => checked,
+                Err(error) => {
+                    let location = error
+                        .span
+                        .map(|span| source_map.location(span.start))
+                        .unwrap_or_else(|| SourceMap::new(&file, &source).location(0));
+                    eprintln!(
+                        "test `{}` error[{}]: {} at {}:{}:{}",
+                        test.name, error.code, error.message, file, location.line, location.column
+                    );
+                    failed += 1;
+                    continue;
+                }
+            };
+            let outcome = env.eval_expression(&checked, &no_values, &EvalLimits::default());
+            match outcome {
+                Ok(fugue_ir::pure::PureValue::Bool(true)) => {
+                    passed += 1;
+                    if !json {
+                        println!("test {} ... ok", test.name);
+                    }
+                }
+                Ok(fugue_ir::pure::PureValue::Bool(false)) => {
+                    let location = source_map.location(test.span.start);
+                    eprintln!(
+                        "test `{}` FAILED at {}:{}:{}",
+                        test.name, file, location.line, location.column
+                    );
+                    failed += 1;
+                }
+                Ok(_) => {
+                    eprintln!("test `{}` FAILED: expected Bool", test.name);
+                    failed += 1;
+                }
+                Err(error) => {
+                    let location = error
+                        .span
+                        .map(|span| source_map.location(span.start))
+                        .unwrap_or_else(|| source_map.location(test.span.start));
+                    eprintln!(
+                        "test `{}` error[{}]: {} at {}:{}:{}",
+                        test.name, error.code, error.message, file, location.line, location.column
+                    );
+                    failed += 1;
+                }
+            }
+        }
+    }
+    if json {
+        println!("{{\"passed\":{passed},\"failed\":{failed}}}");
+    } else {
+        println!("{} passed, {} failed", passed, failed);
+    }
+    Ok(if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
@@ -69,6 +234,9 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     }
     if command == "lsp" {
         return lsp::run(&args[1..]);
+    }
+    if command == "test" {
+        return run_source_tests(&args[1..]);
     }
     let mut deny_warnings = false;
     let mut check = false;
@@ -2319,7 +2487,9 @@ fn json_string(value: &str) -> String {
 
 fn print_help() {
     println!(
-        "fugue {}\n\nUsage:\n  fugue check FILE [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue registry [--registry demo] [--json]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue run FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue sim FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--sacn HOST:PORT] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue viz FILE [--output PATH] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.
+        "fugue {}\n\nUsage:\n  fugue check FILE [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]\n  fugue fmt FILE [--check]\n  fugue lock FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH]\n  fugue packages FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue registry [--registry demo] [--json]\n  fugue inspect FILE [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue build FILE [--json] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--registry demo]\n  fugue test FILE... [--filter NAME] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
+  fugue run FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--virtual] [--sacn HOST:PORT] [--osc HOST:PORT] [--audio FILE] [--audio-gain GAIN] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue sim FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--sacn HOST:PORT] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]\n  fugue viz FILE [--output PATH] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]\n  fugue --version\n\nUse `-` for stdin; `--registry demo` selects the built-in demo registry.\nfmt writes a file in place, or formatted source to stdout for `-`; --check only tests.
+test runs pure test declarations in source files (or stdin with -).\nrun is real-time by default; --virtual runs to the end without sleeping.\n--advance accepts ns/us/ms/s; --sacn/--osc transmit effect records.
 --capability grants a host input capability declared by the source.\n--audio plays a file on the default CPAL device and requires a --features cpal-backend build.\nGraph audio players resolve relative asset paths from the source directory or --asset-root.\n--package loads a Fugue source package; --package-root scans package directories.
 preflight validates production roles, venue inventory, patches, routes and deployment bindings without opening devices.
 --venue/--deployment resolve logical bindings for run and sim.

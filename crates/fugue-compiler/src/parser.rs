@@ -5,7 +5,8 @@ use crate::ast::{
     ConstructField, DeployStmt, EnumDecl, EnumVariant, ExpandDecl, Expr, FunctionDecl,
     FunctionParam, HandlerDecl, HandlerStmt, ImportDecl, Item, Literal, LocalBinding, MatchArm,
     ModuleDecl, ModuleMember, ModuleParam, ModulePortDirection, NodeDecl, Pattern, Program,
-    RecordDecl, RecordField, StructureDecl, TypeExpr, UnaryOp, UnsupportedDecl, UseDecl, UseName,
+    RecordDecl, RecordField, StructureDecl, TestDecl, TypeExpr, UnaryOp, UnsupportedDecl, UseDecl,
+    UseName,
 };
 use crate::lexer::{Token, TokenKind, lex};
 use crate::source::Span;
@@ -141,6 +142,8 @@ impl Parser {
             Ok(Item::Module(self.parse_module()?))
         } else if self.eat_ident("fn") {
             Ok(Item::Function(self.parse_function()?))
+        } else if self.eat_ident("test") {
+            Ok(Item::Test(self.parse_test()?))
         } else if self.eat_ident("scene") {
             let keyword = match &self.previous().kind {
                 TokenKind::Ident(value) => value.clone(),
@@ -214,6 +217,17 @@ impl Parser {
             name,
             params,
             return_type,
+            body,
+            span: start.join(self.previous_span()),
+        })
+    }
+
+    fn parse_test(&mut self) -> Result<TestDecl, ParseError> {
+        let start = self.previous_span();
+        let name = self.expect_string()?;
+        let body = self.parse_function_block()?;
+        Ok(TestDecl {
+            name,
             body,
             span: start.join(self.previous_span()),
         })

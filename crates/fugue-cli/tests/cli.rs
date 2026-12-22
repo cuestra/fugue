@@ -1615,6 +1615,27 @@ fn native_semver_example_parses_valid_and_invalid_versions() {
 }
 
 #[test]
+fn fugue_test_runs_pure_tests_and_reports_failures() {
+    let path = example_path("pure-tests.fugue");
+    let (code, stdout, stderr) = run(&["test", &path], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("2 passed, 0 failed"), "{stdout}");
+
+    let failing = r#"
+fn double(value: I64) -> I64 { value * 2 }
+test "fails visibly" { double(3) == 7 }
+"#;
+    let (code, stdout, stderr) = run(&["test", "-"], Some(failing));
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stderr.contains("fails visibly"), "{stderr}");
+    assert!(stderr.contains("FAILED"), "{stderr}");
+    assert!(
+        stdout.contains("0 passed, 1 failed") || stdout.contains("0 passed"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn preflight_validates_venue_and_deployment_documents() {
     let production = example_path("lighting-bound.fugue");
     let venue = example_path("venue-a.fugue");

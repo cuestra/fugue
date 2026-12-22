@@ -1,0 +1,12 @@
+// Pure source tests run with:
+//   fugue test examples/pure-tests.fugue
+
+fn double(value: I64) -> I64 { value * 2 }
+
+test "double multiplies integers" {
+    double(3) == 6
+}
+
+test "string joining is deterministic" {
+    string.join(["a", "b"], "-") == "a-b"
+}

@@ -22,6 +22,7 @@ pub enum Item {
     Handler(HandlerDecl),
     Module(ModuleDecl),
     Function(FunctionDecl),
+    Test(TestDecl),
     Unsupported(UnsupportedDecl),
     Deploy(Vec<DeployStmt>),
 }
@@ -178,6 +179,13 @@ pub struct FunctionDecl {
     pub name: String,
     pub params: Vec<FunctionParam>,
     pub return_type: TypeExpr,
+    pub body: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TestDecl {
+    pub name: String,
     pub body: Expr,
     pub span: Span,
 }
