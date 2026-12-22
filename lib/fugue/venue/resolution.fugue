@@ -15,25 +15,44 @@ record Candidate {
     capabilities: List<String>;
 }
 
-fn binding_role(binding: Binding) -> String { binding.role }
-fn candidate_resource(candidate: Candidate) -> String { candidate.resource }
-fn resolved_role(binding: ResolvedBinding) -> String { binding.role }
+fn binding_role(binding: Binding) -> String {
+    binding.role
+}
+fn candidate_resource(candidate: Candidate) -> String {
+    candidate.resource
+}
+fn resolved_role(binding: ResolvedBinding) -> String {
+    binding.role
+}
 
 fn check_binding(binding: Binding, seen: Bool, roles: Map<Role>) -> List<Diagnostic> {
     if !map.contains(roles, binding.role) {
         issue("E_VENUE_BINDING", "deployment binds unknown role `" + binding.role + "`")
-    } else if seen {
+    }
+    else if seen {
         issue("E_VENUE_BINDING", "deployment binds role `" + binding.role + "` twice")
-    } else { [] }
+    }
+    else {
+        [
+        ]
+    }
 }
 
 fn deployment_errors(production: Production, venue: Venue, d: Deployment) -> List<Diagnostic> {
     let p = if d.production != production.id || d.production_version != production.version {
         issue("E_VENUE_REVISION", "deployment targets production `" + d.production + "` version `" + d.production_version + "`, not `" + production.id + "` version `" + production.version + "`")
-    } else { [] };
+    }
+    else {
+        [
+        ]
+    };
     let v = if d.venue != venue.id || d.venue_version != venue.version {
         issue("E_VENUE_REVISION", "deployment targets venue `" + d.venue + "` version `" + d.venue_version + "`, not `" + venue.id + "` version `" + venue.version + "`")
-    } else { [] };
+    }
+    else {
+        [
+        ]
+    };
     p + v + list.flat_map_by(d.bindings, binding_role, check_binding, list.index_by(production.roles, role_id))
 }
 
@@ -45,14 +64,32 @@ fn explicit_candidate(role: Role, bindings: Map<List<Binding>>) -> Candidate {
         let entries = option.value(b);
         let first = option.value(list.first(entries));
         let binding = option.value(list.last(entries));
-        Candidate { role: role; mapped: true; resource: binding.resource; capabilities: first.capabilities; }
-    } else {
-        Candidate { role: role; mapped: false; resource: ""; capabilities: []; }
+        Candidate {
+            role: role;
+            mapped: true;
+            resource: binding.resource;
+            capabilities: first.capabilities;
+        }
+    }
+    else {
+        Candidate {
+            role: role;
+            mapped: false;
+            resource: "";
+            capabilities: [
+            ];
+        }
     }
 }
 
 fn implicit_candidate(role: Role, devices: Map<Device>) -> Candidate {
-    Candidate { role: role; mapped: map.contains(devices, role.id); resource: role.id; capabilities: []; }
+    Candidate {
+        role: role;
+        mapped: map.contains(devices, role.id);
+        resource: role.id;
+        capabilities: [
+        ];
+    }
 }
 
 record CapabilityCheck {
@@ -65,27 +102,47 @@ record CapabilityCheck {
 fn check_capability(name: String, check: CapabilityCheck) -> List<Diagnostic> {
     if !list.contains(check.available, name) {
         issue("E_VENUE_CAPABILITY", "resource `" + check.resource + "` lacks " + check.source + " capability `" + name + "` for role `" + check.role + "`")
-    } else { [] }
+    }
+    else {
+        [
+        ]
+    }
 }
 
 fn check_candidate(c: Candidate, seen: Bool, devices: Map<Device>) -> List<Diagnostic> {
     if !c.mapped {
         issue("E_VENUE_UNBOUND", "production role `" + c.role.id + "` has no venue binding")
-    } else if !map.contains(devices, c.resource) {
+    }
+    else if !map.contains(devices, c.resource) {
         issue("E_VENUE_BINDING", "production role `" + c.role.id + "` binds unknown venue resource `" + c.resource + "`")
-    } else {
+    }
+    else {
         let device = option.value(map.get(devices, c.resource));
         let duplicate = if seen {
             issue("E_VENUE_DUPLICATE_RESOURCE", "venue resource `" + c.resource + "` is bound to more than one role")
-        } else { [] };
+        }
+        else {
+            [
+            ]
+        };
         let kind = if c.role.kind != device.kind {
             issue("E_VENUE_CAPABILITY", "role `" + c.role.id + "` expects kind `" + c.role.kind + "` but resource `" + c.resource + "` is `" + device.kind + "`")
-        } else { [] };
+        }
+        else {
+            [
+            ]
+        };
         let required = list.flat_map_with(c.role.requirements, check_capability, CapabilityCheck {
-            role: c.role.id; resource: c.resource; available: device.capabilities; source: "required";
+            role: c.role.id;
+            resource: c.resource;
+            available: device.capabilities;
+            source: "required";
         });
         let binding = list.flat_map_with(c.capabilities, check_capability, CapabilityCheck {
-            role: c.role.id; resource: c.resource; available: device.capabilities; source: "binding";
+            role: c.role.id;
+            resource: c.resource;
+            available: device.capabilities;
+            source: "binding";
         });
         duplicate + kind + required + binding
     }
@@ -93,14 +150,24 @@ fn check_candidate(c: Candidate, seen: Bool, devices: Map<Device>) -> List<Diagn
 
 fn resolved(c: Candidate, devices: Map<Device>) -> Option<ResolvedBinding> {
     if c.mapped && map.contains(devices, c.resource) {
-        Some(ResolvedBinding { role: c.role.id; resource: c.resource; })
-    } else { None }
+        Some(ResolvedBinding {
+            role: c.role.id;
+            resource: c.resource;
+        })
+    }
+    else {
+        None
+    }
 }
 
 fn check_required(name: String, bindings: Map<ResolvedBinding>) -> List<Diagnostic> {
     if !map.contains(bindings, name) {
         issue("E_VENUE_UNBOUND", "graph binding `" + name + "` has no resolved production role")
-    } else { [] }
+    }
+    else {
+        [
+        ]
+    }
 }
 
 record AssignmentPlan {
@@ -112,18 +179,30 @@ record AssignmentPlan {
 fn plan_bindings(production: Production, venue: Venue, deployment: Option<Deployment>) -> AssignmentPlan {
     let pins = if option.is_some(deployment) {
         deployment_errors(production, venue, option.value(deployment))
-    } else { [] };
+    }
+    else {
+        [
+        ]
+    };
     let candidates = if option.is_some(deployment) {
         let d = option.value(deployment);
         list.map_with(production.roles, explicit_candidate, list.group_by(d.bindings, binding_role))
-    } else {
+    }
+    else {
         list.map_with(production.roles, implicit_candidate, list.index_by(venue.devices, device_id))
     };
     let release = if option.is_some(deployment) {
         let d = option.value(deployment);
         d.release
-    } else { "stop" };
-    AssignmentPlan { candidates: candidates; errors: pins; release: release; }
+    }
+    else {
+        "stop"
+    };
+    AssignmentPlan {
+        candidates: candidates;
+        errors: pins;
+        release: release;
+    }
 }
 
 fn check_assignments(candidates: List<Candidate>, venue: Venue) -> List<Diagnostic> {
@@ -136,11 +215,21 @@ fn finish_resolution(plan: AssignmentPlan, venue: Venue, required: List<String>,
     let release = plan.release;
     let invalid = if release != "stop" && release != "hold" {
         issue("E_VENUE_RELEASE", "unknown deployment release policy `" + release + "`")
-    } else { [] };
+    }
+    else {
+        [
+        ]
+    };
     let errors = inventory + plan.errors + conflicts + missing + invalid;
     if list.is_empty(errors) {
-        Ok(Resolution { bindings: bindings; release: release; })
-    } else { Err(errors) }
+        Ok(Resolution {
+            bindings: bindings;
+            release: release;
+        })
+    }
+    else {
+        Err(errors)
+    }
 }
 
 // The host invokes the same stages separately to bound each pass.

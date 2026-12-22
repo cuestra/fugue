@@ -4,19 +4,35 @@ record Diagnostic {
 }
 
 fn issue(code: String, message: String) -> List<Diagnostic> {
-    [Diagnostic { code: code; message: message; }]
+    [
+        Diagnostic {
+            code: code;
+            message: message;
+        }
+    ]
 }
 
-fn node_id(node: Node) -> String { node.id }
-fn device_id(device: Device) -> String { device.id }
-fn role_id(role: Role) -> String { role.id }
+fn node_id(node: Node) -> String {
+    node.id
+}
+fn device_id(device: Device) -> String {
+    device.id
+}
+fn role_id(role: Role) -> String {
+    role.id
+}
 
 fn id_errors(id: String, seen: Bool, label: String, code: String) -> List<Diagnostic> {
     if string.trim(id) == "" {
         issue(code, label + " has an empty id")
-    } else if seen {
+    }
+    else if seen {
         issue("E_VENUE_DUPLICATE_ID", label + " `" + id + "` is declared twice")
-    } else { [] }
+    }
+    else {
+        [
+        ]
+    }
 }
 
 fn check_node(node: Node, seen: Bool, label: String) -> List<Diagnostic> {
@@ -27,11 +43,19 @@ fn check_device(device: Device, seen: Bool, label: String) -> List<Diagnostic> {
     let ids = id_errors(device.id, seen, label, "E_VENUE_DEVICE");
     let fields = if string.trim(device.kind) == "" || string.trim(device.endpoint) == "" {
         issue("E_VENUE_DEVICE", "venue device `" + device.id + "` needs a kind and endpoint")
-    } else { [] };
+    }
+    else {
+        [
+        ]
+    };
     let limits = device.limits;
     let bounds = if limits.min_pan >= limits.max_pan || limits.min_tilt >= limits.max_tilt {
         issue("E_VENUE_LIMITS", "venue device `" + device.id + "` has reversed limits")
-    } else { [] };
+    }
+    else {
+        [
+        ]
+    };
     ids + fields + bounds
 }
 
@@ -39,10 +63,18 @@ fn check_route(route: Route, nodes: Map<Node>) -> List<Diagnostic> {
     let label = "venue route `" + route.from + "` -> `" + route.to + "`";
     let endpoints = if string.trim(route.from) == "" || string.trim(route.to) == "" || !map.contains(nodes, route.from) || !map.contains(nodes, route.to) {
         issue("E_VENUE_ROUTE", label + " names an unknown node")
-    } else { [] };
+    }
+    else {
+        [
+        ]
+    };
     let protocol = if string.trim(route.protocol) == "" {
         issue("E_VENUE_ROUTE", label + " has no protocol")
-    } else { [] };
+    }
+    else {
+        [
+        ]
+    };
     endpoints + protocol
 }
 
@@ -50,7 +82,11 @@ fn check_role(role: Role, seen: Bool, label: String) -> List<Diagnostic> {
     let ids = id_errors(role.id, seen, label, "E_VENUE_ROLE");
     let kind = if string.trim(role.kind) == "" {
         issue("E_VENUE_ROLE", "production role `" + role.id + "` has an empty kind")
-    } else { [] };
+    }
+    else {
+        [
+        ]
+    };
     ids + kind
 }
 

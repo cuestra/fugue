@@ -1,0 +1,11 @@
+// Example house rule to append to the venue package's validation module.
+// Require a dimmer capability on every fixture before admitting the show.
+fn house_check(device: venue::Device) -> List<venue::Diagnostic> {
+    if device.kind == "fixture" && !list.contains(device.capabilities, "lighting.dimmer") {
+        venue::issue("E_VENUE_CAPABILITY", "house requires a dimmer on `" + device.id + "`")
+    }
+    else {
+        [
+        ]
+    }
+}

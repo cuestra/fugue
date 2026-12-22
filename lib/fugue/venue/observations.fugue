@@ -1,6 +1,10 @@
 // A snapshot supplies evidence only. No function returns a binding or a grant.
-fn observed_id(device: ObservedDevice) -> String { device.id }
-fn capability_key(name: String) -> String { name }
+fn observed_id(device: ObservedDevice) -> String {
+    device.id
+}
+fn capability_key(name: String) -> String {
+    name
+}
 
 fn capability_set(names: List<String>) -> List<String> {
     map.keys(list.index_by(names, capability_key))
@@ -10,14 +14,23 @@ fn compare_device(device: Device, seen: Map<ObservedDevice>) -> List<Diagnostic>
     let observation = map.get(seen, device.id);
     if option.is_none(observation) {
         issue("E_VENUE_OBSERVED_MISSING", "configured device `" + device.id + "` was not observed")
-    } else {
+    }
+    else {
         let found = option.value(observation);
         let identity = if found.kind != device.kind || found.endpoint != device.endpoint {
             issue("E_VENUE_OBSERVED_MISMATCH", "observed device `" + device.id + "` is `" + found.kind + "` at `" + found.endpoint + "`, configured as `" + device.kind + "` at `" + device.endpoint + "`")
-        } else { [] };
+        }
+        else {
+            [
+            ]
+        };
         let caps = if capability_set(device.capabilities) != capability_set(found.capabilities) {
             issue("E_VENUE_OBSERVED_MISMATCH", "observed device `" + device.id + "` capabilities differ from configured inventory")
-        } else { [] };
+        }
+        else {
+            [
+            ]
+        };
         identity + caps
     }
 }
@@ -25,13 +38,21 @@ fn compare_device(device: Device, seen: Map<ObservedDevice>) -> List<Diagnostic>
 fn unexpected(device: ObservedDevice, configured: Map<Device>) -> List<Diagnostic> {
     if !map.contains(configured, device.id) {
         issue("E_VENUE_OBSERVED_UNEXPECTED", "unexpected observed device `" + device.id + "`")
-    } else { [] }
+    }
+    else {
+        [
+        ]
+    }
 }
 
 fn compare_observed(venue: Venue, observed: Observed) -> List<Diagnostic> {
     let identity = if observed.venue != venue.id {
         issue("E_VENUE_OBSERVED_VENUE", "observed snapshot is for venue `" + observed.venue + "`, not configured venue `" + venue.id + "`")
-    } else { [] };
+    }
+    else {
+        [
+        ]
+    };
     let mismatches = list.flat_map_with(venue.devices, compare_device, list.index_by(observed.devices, observed_id));
     let extras = list.flat_map_with(observed.devices, unexpected, list.index_by(venue.devices, device_id));
     identity + mismatches + extras

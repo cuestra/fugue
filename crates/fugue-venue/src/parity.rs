@@ -258,10 +258,7 @@ fn registry_changes_and_failures() {
     let errors = limited.resolve(&p, &g, &v, Some(&d)).unwrap_err();
     assert_eq!(errors[0].code, "E_VENUE_POLICY");
     assert!(errors[0].message.contains("E_PURE_BUDGET"));
-    let malformed = policy::SOURCE.replace(
-        "bindings: bindings; release: release;",
-        "bindings: []; release: release;",
-    );
+    let malformed = policy::SOURCE.replace("bindings: bindings;", "bindings: [];");
     r.register_source_package("venue", &malformed).unwrap();
     let mut policy = VenuePolicy::from_registry(&r).unwrap();
     assert_eq!(

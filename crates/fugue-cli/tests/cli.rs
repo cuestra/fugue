@@ -1559,3 +1559,61 @@ fn run_serve_ui_serves_snapshots_and_authorized_commands() {
     let status = child.wait().unwrap();
     assert!(status.success(), "UI server child failed");
 }
+
+#[test]
+fn preflight_uses_custom_venue_package() {
+    let dir = std::env::temp_dir().join(format!("fugue-house-policy-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/fugue/venue");
+    for file in [
+        "fugue.toml",
+        "binding.fugue",
+        "inventory.fugue",
+        "resolution.fugue",
+        "observations.fugue",
+    ] {
+        std::fs::copy(root.join(file), dir.join(file)).unwrap();
+    }
+    let original = std::fs::read_to_string(root.join("validation.fugue")).unwrap();
+    let example = std::fs::read_to_string(example_path("venue-policy.fugue")).unwrap();
+    let validation = dir.join("validation.fugue");
+    std::fs::write(&validation, &original).unwrap();
+    let production = example_path("lighting-bound.fugue");
+    let venue = example_path("venue-a.fugue");
+    let assets = example_path("assets");
+    let spec = format!("venue={}", dir.display());
+    let lock = dir.join("fugue.lock");
+    let lock = lock.to_str().unwrap();
+    let (code, _, err) = run(
+        &["lock", &production, "--package", &spec, "--lockfile", lock],
+        None,
+    );
+    assert_eq!(code, 0, "{err}");
+    let args = [
+        "preflight",
+        &production,
+        "--venue",
+        &venue,
+        "--asset-root",
+        &assets,
+        "--package",
+        &spec,
+        "--lockfile",
+        lock,
+        "--json",
+    ];
+    let (code, out, err) = run(&args, None);
+    assert_eq!(code, 0, "{out} {err}");
+    let changed = original.replace(
+        "nodes + devices + routes",
+        "nodes + devices + routes + list.flat_map(venue.devices, house_check)",
+    );
+    std::fs::write(&validation, format!("{changed}\n{example}")).unwrap();
+    let (code, out, err) = run(&args, None);
+    assert_eq!(code, 1, "{out} {err}");
+    assert!(
+        out.contains("house requires a dimmer on `front_spot`"),
+        "{out} {err}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

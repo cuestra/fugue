@@ -416,6 +416,16 @@ Script revisions preserve anchors where possible and flag ambiguous/orphaned map
 
 ## 18. Venue and deployment library
 
+The [venue package](../lib/fugue/venue/README.md) implements validation and
+resolution as pure functions. Without a deployment, each role matches a
+same-ID device. An explicit deployment must bind every role and pin the
+production and venue IDs and versions. Device kinds and required capabilities
+must match. Multiple roles cannot claim one resource. The default release
+policy is `stop`, with `hold` allowed explicitly. Observed capabilities are
+compared as sets. Missing, mismatched and unexpected devices produce
+diagnostics without changing any assignments. The host must reject incomplete
+or invalid policy results and surface evaluation failures.
+
 A venue is a versioned inventory of stable device identities, network endpoints, compute nodes, capabilities, geometry, routing, fixture patches and calibration. A production declares typed capability parameters, not hardcoded addresses. A deployment binds these parameters and places operators, pinning both program and venue revisions. IP addresses are locators, not identity or authority. Example:
 
 ```rust

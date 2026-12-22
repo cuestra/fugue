@@ -90,6 +90,7 @@ docs/MILESTONE_8.md    calibrated fixtures, authorized inputs and hybrid visuali
 docs/MILESTONE_9.md    venue inventory, typed bindings, ownership, preflight and cue/timeline plan
 docs/MILESTONE_10.md   browser UI, headless interaction, scripts, rehearsal and agent tooling plan
 docs/MILESTONE_11.md   pure Fugue functions, bounded evaluation and rehearsal policy migration
+docs/MILESTONE_12.md   venue policy, binding resolution and observed inventory in Fugue
 docs/LIGHTING.md       implemented fixture profiles, patches, GDTF subset and sACN output
 docs/CLI.md            implemented text subset, CLI commands, diagnostics and deferrals
 docs/AUDIO_GRAPH.md    implemented A.1–A.6 graph-driven asset, player and CPAL audio profile
@@ -98,7 +99,7 @@ lib/fugue/             source-library root (std, spatial and lighting packages)
 lib/fugue/std/         TOML-manifested source standard library (signal and time packages)
 lib/fugue/spatial/     source spatial records, transforms and aim modules
 lib/fugue/lighting/    source fixture profiles, patches and sACN adapter module
-lib/fugue/venue/       source venue inventory, production roles and deployment bindings
+lib/fugue/venue/       source venue inventory, validation, resolution and observed comparison
 lib/fugue/cue/         source cue-list records and GO/cancel player
 lib/fugue/timeline/    source timeline records and event-crossing player
 lib/fugue/ui/          source panel, layout and widget descriptors
