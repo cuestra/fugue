@@ -130,6 +130,8 @@ Fugue source.
 
 ### 15 — A practical language for libraries
 
+**Plan:** [MILESTONE_15.md](MILESTONE_15.md).
+
 **Goal:** rules read naturally and can be tested without writing Rust.
 
 * Integer literals and explicit numeric conversion.

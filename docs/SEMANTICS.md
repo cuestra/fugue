@@ -536,3 +536,11 @@ values to pure values, invoke `FunctionEnv::call`, verify the complete result,
 and convert it back. Conversion failures include the nested field or index
 path. No host fallback runs after a missing package, signature mismatch or
 evaluation failure.
+
+## 17. Milestone 15 pure language additions
+
+Integer, enum and string operations are evaluated by the shared bounded
+evaluator and obey the same step, depth, collection and byte limits. `match`
+checks its scrutinee once and evaluates only the selected arm. Pure tests use
+the same checker and evaluator with no executor, clock or host capability.
+`fugue test` fails closed on compile diagnostics, false tests and pure errors.

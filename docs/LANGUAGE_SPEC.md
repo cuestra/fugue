@@ -514,3 +514,26 @@ call in handler expressions or lifted operators is rejected at compile time.
 Graphs record each native requirement with name, version, signature, digest and
 profile. Execution, replay and distributed preparation fail closed when a
 required implementation is absent or incompatible.
+
+### 14.4 Integers, enums, strings and pure tests
+
+Integer-shaped decimal literals without a unit are `I64`; literals containing a
+decimal point or time unit remain `F64`/`Duration`. Numeric conversion is
+explicit (`number.from_f64`, `number.to_f64`) and never implicit; bad
+conversions and integer overflow return `E_PURE_ARITHMETIC`.
+
+Enums are declared with named-field or unit variants and constructed with
+`Enum::Variant { field: expr }` or `Enum::Variant`. `match` is an expression;
+arms destructure variant fields, only the selected arm evaluates, and all
+variants must be covered. Missing/duplicate arms produce `E_PURE_MATCH`.
+
+String built-ins are deterministic and locale-independent: `string.length`
+returns UTF-8 byte length; `string.is_empty`, `string.starts_with`,
+`string.ends_with`, `string.join`, `string.from_i64` and `string.from_f64` are
+provided; `<`/`<=`/`>`/`>=` compare UTF-8 bytes. No slicing, normalization or
+Unicode segmentation is provided.
+
+Pure tests use `test "name" { let ...; BoolExpression }`. They run on a fresh
+bounded evaluator with no graph or effects. `fugue test FILE...` reports test
+name and source span on failure and exits non-zero unless all selected tests
+pass.
