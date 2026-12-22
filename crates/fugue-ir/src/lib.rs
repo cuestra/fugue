@@ -27,8 +27,9 @@ pub mod value;
 pub use graph::{
     AssetRef, ClockDecl, Consistency, Direction, Edge, Endpoint, ExecutionClass, Graph, Handler,
     HandlerAction, HandlerActionTarget, HandlerActionValue, HandlerBinding, HandlerStateVar,
-    HandlerStep, ModuleRequirement, OperatorInstance, OverflowPolicy, ParamMap, ParamValue,
-    PortSchema, QueuePolicy, SourceSpan, StateDecl, Structure, StructureValue, Trigger,
+    HandlerStep, ModuleRequirement, NativeModuleRequirement, OperatorInstance, OverflowPolicy,
+    ParamMap, ParamValue, PortSchema, QueuePolicy, SourceSpan, StateDecl, Structure,
+    StructureValue, Trigger,
 };
 pub use ids::{ClockId, EdgeId, HandlerId, ModuleName, NodeName, OperatorId, OriginId};
 pub use schema::{Schema, TypeSchema, element_schema};

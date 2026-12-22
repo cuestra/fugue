@@ -431,6 +431,13 @@ pub struct ModuleRequirement {
     pub version: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeModuleRequirement {
+    pub name: String,
+    pub version: String,
+    pub interface_digest: u64,
+}
+
 /// The value carried by one handler action.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HandlerActionValue {
@@ -606,6 +613,8 @@ pub struct Graph {
     pub states: Vec<StateDecl>,
     /// Native pure functions required by this graph.
     pub native_requirements: Vec<crate::pure::NativeRequirement>,
+    /// Native host modules linked when the graph was compiled.
+    pub native_modules: Vec<NativeModuleRequirement>,
 }
 
 impl Graph {
@@ -625,6 +634,7 @@ impl Graph {
             pure_functions: Vec::new(),
             states: Vec::new(),
             native_requirements: Vec::new(),
+            native_modules: Vec::new(),
         }
     }
 

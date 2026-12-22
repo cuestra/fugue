@@ -734,6 +734,21 @@ impl Executor {
 
         let op_count = ops.len();
         let mut pure_env = FunctionEnv::from_checked(graph.pure_functions.clone());
+        let registry_modules: Vec<fugue_ir::NativeModuleRequirement> = registry
+            .modules()
+            .map(|module| fugue_ir::NativeModuleRequirement {
+                name: module.name.clone(),
+                version: module.version.clone(),
+                interface_digest: module.interface_digest,
+            })
+            .collect();
+        if graph.native_modules != registry_modules {
+            return Err(ExecError::ContractMismatch {
+                operator: OperatorId::new("native-modules"),
+                detail: "linked native modules do not match the graph's module requirements"
+                    .to_owned(),
+            });
+        }
         for requirement in &graph.native_requirements {
             let Some(function) = registry.pure_function(&requirement.name) else {
                 return Err(ExecError::ContractMismatch {

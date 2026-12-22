@@ -126,6 +126,9 @@ impl DeploymentPlan {
                 hash.str(&structure.schema);
                 hash_structure(&mut hash, &structure.value);
             }
+            for module in &node.graph.native_modules {
+                hash.str(&format!("{module:?}"));
+            }
             for requirement in &node.graph.native_requirements {
                 hash.str(&format!("{requirement:?}"));
             }

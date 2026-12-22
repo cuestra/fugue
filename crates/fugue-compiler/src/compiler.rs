@@ -502,6 +502,19 @@ impl<'r> Lowerer<'r> {
         Self {
             registry,
             packages,
+            graph: {
+                let mut graph = Graph::new(name);
+                for module in registry.modules() {
+                    graph
+                        .native_modules
+                        .push(fugue_ir::NativeModuleRequirement {
+                            name: module.name.clone(),
+                            version: module.version.clone(),
+                            interface_digest: module.interface_digest,
+                        });
+                }
+                graph
+            },
             pure: {
                 let mut env = crate::pure::FunctionEnv::new(packages);
                 for function in registry.pure_functions() {
@@ -510,7 +523,6 @@ impl<'r> Lowerer<'r> {
                 env
             },
             pure_names: BTreeSet::new(),
-            graph: Graph::new(name),
             symbols: BTreeMap::new(),
             nodes: BTreeSet::new(),
             clocks: BTreeSet::new(),
