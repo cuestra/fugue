@@ -2031,7 +2031,7 @@ impl<'r> Lowerer<'r> {
             let prior_binding = self.expand_values.insert(expand.item.clone(), item.clone());
             let prior_index = expand.index.as_ref().and_then(|name| {
                 self.constants
-                    .insert(name.clone(), Value::I64(index as i64))
+                    .insert(name.clone(), Value::F64(index as f64))
             });
 
             for member in &expand.body {

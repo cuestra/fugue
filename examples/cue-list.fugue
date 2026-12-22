@@ -1,4 +1,4 @@
-// A cue list with a GO event and an explicit cancel.
+// A cue list with a GO event, navigation inputs and an explicit cancel.
 // Run with:
 //   fugue run examples/cue-list.fugue --advance 2s --virtual
 
@@ -10,11 +10,18 @@ node foh;
 @foh signal marker_x: Signal<F64> = 0.0;
 
 event go: Event<Unit> = time::after(0s);
+event next: Event<Unit> = host::event();
+event back: Event<Unit> = host::event();
+event jump: Event<String> = host::event();
 event cancel: Event<Unit> = time::after(10s);
 
 let player = cue::Player {
     go: go;
+    next: next;
+    back: back;
+    jump: jump;
     cancel: cancel;
+    auto_follow: true;
     cues: [
         cue::Cue {
             id: "one";

@@ -696,6 +696,102 @@ on changed(value) {
 }
 
 #[test]
+fn interactive_cue_player_navigates_fires_and_cancels_auto_follow() {
+    let source = r#"
+import cue;
+import ui;
+signal mark: Signal<F64> = 0.0;
+event go: Event<Unit> = host::event(priority: 10);
+event next: Event<Unit> = host::event();
+event back: Event<Unit> = host::event();
+event jump: Event<String> = host::event();
+event cancel: Event<Unit> = host::event();
+let player = cue::Player {
+    go: go; next: next; back: back; jump: jump; cancel: cancel;
+    auto_follow: false;
+    cues: [
+        cue::Cue { id: "one"; at: 0s; action: => { mark.emit(1.0); }; },
+        cue::Cue { id: "two"; at: 1s; action: => { mark.emit(2.0); }; },
+    ];
+};
+"#;
+    let (code, stdout, stderr) = run(
+        &[
+            "run",
+            "-",
+            "--virtual",
+            "--package-root",
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../lib")
+                .to_str()
+                .unwrap(),
+            "--input",
+            "jump.out=two",
+            "--input",
+            "back.out=()",
+            "--input",
+            "next.out=()",
+            "--input",
+            "go.out=()",
+            "--input",
+            "go.out=()",
+            "--input",
+            "back.out=()",
+        ],
+        Some(source),
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("mark.out = 2"), "{stdout}");
+    assert!(
+        stdout.contains("player__current_id.out = \"two\""),
+        "{stdout}"
+    );
+    assert!(stdout.contains("player__selected.out = 1"), "{stdout}");
+
+    let auto = r#"
+import cue;
+signal mark: Signal<F64> = 0.0;
+event go: Event<Unit> = host::event(priority: 10);
+event next: Event<Unit> = host::event();
+event back: Event<Unit> = host::event();
+event jump: Event<String> = host::event();
+event cancel: Event<Unit> = time::after(500ms);
+let player = cue::Player {
+    go: go; next: next; back: back; jump: jump; cancel: cancel;
+    auto_follow: true;
+    cues: [
+        cue::Cue { id: "one"; at: 0s; action: => { mark.emit(1.0); }; },
+        cue::Cue { id: "two"; at: 1s; action: => { mark.emit(2.0); }; },
+    ];
+};
+event noop: Event<Unit> = host::event();
+on noop { }
+"#;
+    let auto_source = auto.replace("event noop: Event<Unit> = host::event();\non noop { }", "");
+    let auto_source = format!("import time;\n{auto_source}");
+    let (code, stdout, stderr) = run(
+        &[
+            "run",
+            "-",
+            "--virtual",
+            "--advance",
+            "2s",
+            "--package-root",
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../lib")
+                .to_str()
+                .unwrap(),
+            "--input",
+            "go.out=()",
+        ],
+        Some(&auto_source),
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("mark.out = 1"), "{stdout}");
+    assert!(!stdout.contains("mark.out = 2"), "{stdout}");
+}
+
+#[test]
 fn simultaneous_event_priority_and_handler_source_order_are_deterministic() {
     let high_go = r#"
 signal out: Signal<F64> = 0.0;
@@ -1280,6 +1376,151 @@ fn cue_and_timeline_packages_schedule_actions() {
         assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
         assert!(stdout.contains(expected), "{stdout}");
     }
+}
+
+#[test]
+fn cue_player_same_instant_go_and_cancel_follow_declared_priority() {
+    let source = |go_priority: i32, cancel_priority: i32| {
+        format!(
+            r#"
+import cue;
+import time;
+signal mark: Signal<F64> = 0.0;
+event go: Event<Unit> = time::after(delay: 0s, priority: {go_priority});
+event cancel: Event<Unit> = time::after(delay: 0s, priority: {cancel_priority});
+event next: Event<Unit> = host::event();
+event back: Event<Unit> = host::event();
+event jump: Event<String> = host::event();
+let player = cue::Player {{
+    go: go; next: next; back: back; jump: jump; cancel: cancel;
+    auto_follow: true;
+    cues: [
+        cue::Cue {{ id: "one"; at: 0s; action: => {{ mark.emit(1.0); }}; }},
+        cue::Cue {{ id: "two"; at: 1s; action: => {{ mark.emit(2.0); }}; }},
+    ];
+}};
+"#
+        )
+    };
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let library = library.to_str().unwrap();
+    let (code, stdout, stderr) = run(
+        &[
+            "run",
+            "-",
+            "--virtual",
+            "--advance",
+            "2s",
+            "--package-root",
+            library,
+        ],
+        Some(&source(10, 0)),
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("mark.out = 1"), "{stdout}");
+
+    let (code, stdout, stderr) = run(
+        &[
+            "run",
+            "-",
+            "--virtual",
+            "--advance",
+            "2s",
+            "--package-root",
+            library,
+        ],
+        Some(&source(0, 10)),
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("mark.out = 2"), "{stdout}");
+}
+
+#[test]
+fn cue_console_ui_serves_authorized_transport_commands() {
+    let path = example_path("cue-console.fugue");
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fugue"))
+        .args([
+            "run",
+            &path,
+            "--serve-ui",
+            "--capability",
+            "cue.go",
+            "--capability",
+            "cue.nav",
+            "--capability",
+            "cue.cancel",
+            "--advance",
+            "2s",
+            "--ui-bind",
+            "127.0.0.1:0",
+            "--package-root",
+            library.to_str().unwrap(),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let url = line.trim().strip_prefix("ui: ").expect("server URL line");
+    let addr = url
+        .trim_start_matches("http://")
+        .split("/?")
+        .next()
+        .unwrap()
+        .to_owned();
+    let token = url.split("token=").nth(1).unwrap();
+    let page = http_exchange(
+        &addr,
+        &format!("GET /?token={token} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(page.contains("data-fugue-panel=\"cue-console\""), "{page}");
+
+    let send = |widget: &str, command: &str, capability: &str, payload: &str| {
+        let body = format!(
+            r#"{{"widget_id":"{widget}","command_id":"{command}","capability":"{capability}","payload":{payload}}}"#
+        );
+        let response = http_exchange(
+            &addr,
+            &format!(
+                "POST /api/command?token={token} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        let response: Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(response["status"], "accepted");
+    };
+    let snapshot = || {
+        let response = http_exchange(
+            &addr,
+            &format!(
+                "GET /api/snapshot?token={token} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+            ),
+        );
+        let snapshot: Value = serde_json::from_str(&response).unwrap();
+        snapshot
+    };
+
+    send("go", "c1", "cue.go", "null");
+    std::thread::sleep(Duration::from_millis(80));
+    let snap = snapshot();
+    assert_eq!(snap["values"]["marker_x.out"], 1.0);
+    assert_eq!(snap["values"]["player__current_id.out"], "one");
+
+    send("jump", "c2", "cue.nav", "\"two\"");
+    std::thread::sleep(Duration::from_millis(60));
+    send("go", "c3", "cue.go", "null");
+    std::thread::sleep(Duration::from_millis(80));
+    let snap = snapshot();
+    assert_eq!(snap["values"]["marker_x.out"], 2.0);
+    assert_eq!(snap["values"]["player__current_id.out"], "two");
+    assert_eq!(snap["values"]["player__selected.out"], 2.0);
+
+    let status = child.wait().unwrap();
+    assert!(status.success(), "UI server child failed");
 }
 
 #[test]

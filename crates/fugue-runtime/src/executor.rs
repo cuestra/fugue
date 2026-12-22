@@ -1795,6 +1795,11 @@ impl Executor {
         });
 
         for cause in &causes {
+            if let CauseKind::Handler { handler, payload } = &cause.kind
+                && !self.handler_will_act(*handler, payload.as_ref())?
+            {
+                continue;
+            }
             if self.microsteps_used >= self.limits.max_microsteps_per_instant {
                 return Err(ExecError::MicrostepLimit {
                     instant_ns: logical_ns,
@@ -1917,6 +1922,45 @@ impl Executor {
         }
 
         self.run_runnable()
+    }
+
+    fn handler_will_act(
+        &mut self,
+        index: usize,
+        payload: Option<&Value>,
+    ) -> Result<bool, ExecError> {
+        let id = self.handlers[index].id.clone();
+        let payload_name = self.handlers[index].payload_name.clone();
+        let state_vars = self.handlers[index].state_vars.clone();
+        let bindings = self.handlers[index].bindings.clone();
+        let steps = self.handlers[index].steps.clone();
+        let actions = self.handlers[index].actions.clone();
+        if steps.is_empty() {
+            return Ok(!actions.is_empty());
+        }
+        let mut locals = BTreeMap::new();
+        for (name, state) in &state_vars {
+            if let Some(value) = self.state_values.get(state) {
+                locals.insert(name.clone(), value.clone());
+            }
+        }
+        if let Some(name) = payload_name {
+            let value = payload.ok_or_else(|| ExecError::HandlerPayload {
+                handler: id.clone(),
+            })?;
+            locals.insert(name, value_to_pure(value));
+        }
+        for binding in &bindings {
+            let value = self
+                .pure_env
+                .eval_expression(&binding.value, &locals, &self.handler_limits)
+                .map_err(|source| ExecError::HandlerFault {
+                    handler: id.clone(),
+                    source,
+                })?;
+            locals.insert(binding.name.clone(), value);
+        }
+        Ok(!self.select_handler_steps(&steps, &locals, &id)?.is_empty())
     }
 
     fn select_handler_steps(

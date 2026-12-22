@@ -1,8 +1,8 @@
 // Timeline event vocabulary and a deterministic event-crossing player.
 //
-// Events are sorted by their authored offsets and scheduled relative to a
-// start occurrence. Re-starting cancels pending events; stop cancels
-// uncommitted future events without undoing completed actions.
+// A timeline player shares the finite `time::Sequence` implementation:
+// starting cancels pending events and schedules them relative to the start;
+// stopping cancels uncommitted future events without undoing completed actions.
 
 record TimelineEvent {
     at: Duration;
@@ -15,21 +15,13 @@ record Timeline {
     events: List<TimelineEvent>;
 }
 
-module Player(events: List<TimelineEvent>) {
+module Player(events: List<time::Step>) {
     input start: Event<Unit>;
     input stop: Event<Unit>;
 
-    on start {
-        time::cancel_scope();
-    }
-
-    expand (index, event) in events {
-        on start {
-            time::schedule_after(delay: event.at, action: event.action);
-        }
-    }
-
-    on stop {
-        time::cancel_scope();
-    }
+    let sequence = time::Sequence {
+        start: start;
+        stop: stop;
+        steps: events;
+    };
 }

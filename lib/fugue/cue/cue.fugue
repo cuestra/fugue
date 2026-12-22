@@ -1,8 +1,8 @@
-// Cue list vocabulary and a finite cue player.
+// Cue list vocabulary and an interactive cue player.
 //
-// A GO cancels any pending invocation of this player and schedules every cue
-// at its offset. This is the initial auto-follow policy; explicit cancel
-// cancels uncommitted future actions without undoing completed effects.
+// GO fires the selected cue and advances selection. NEXT/BACK move selection
+// without firing; JUMP selects by stable ID. CANCEL clears pending auto-follow
+// actions without undoing committed effects or changing the selection.
 
 record Cue {
     id: String;
@@ -15,17 +15,141 @@ record CueList {
     cues: List<Cue>;
 }
 
-module Player(cues: List<Cue>) {
+module Player(cues: List<Cue>, auto_follow: Bool) {
     input go: Event<Unit>;
+    input next: Event<Unit>;
+    input back: Event<Unit>;
+    input jump: Event<String>;
     input cancel: Event<Unit>;
+
+    // selected is the index of the next cue to fire. It may equal the cue
+    // count after the last cue, with at_end marked true.
+    state selected: F64 = 0.0;
+    state current_id: String = "";
+    state at_end: Bool = false;
+    state fired: F64 = -1.0;
+    state target: F64 = -1.0;
+    state target_id: String = "";
+    state found: Bool = false;
+
+    output selected_index: Signal<F64>;
+    output current: Signal<String>;
+    output ended: Signal<Bool>;
+    selected_index <- selected;
+    current <- current_id;
+    ended <- at_end;
 
     on go {
         time::cancel_scope();
+        fired.emit(-1.0);
     }
 
     expand (index, cue) in cues {
         on go {
-            time::schedule_after(delay: cue.at, action: cue.action);
+            if selected == index && !at_end {
+                fired.emit(index);
+                current_id.emit(cue.id);
+                do cue.action;
+            }
+        }
+    }
+
+    // Auto-follow schedules the immediate successor at its authored delay.
+    expand (i, cue) in cues {
+        expand (j, following) in cues {
+            on go {
+                if auto_follow && fired == i && j == i + 1.0 {
+                    time::schedule_after(delay: following.at, action: following.action);
+                }
+            }
+        }
+    }
+
+    on go {
+        if fired >= 0.0 {
+            selected.emit(fired + 1.0);
+            at_end.emit(true);
+        }
+    }
+
+    expand (index, cue) in cues {
+        on go {
+            if fired >= 0.0 && selected == index {
+                at_end.emit(false);
+            }
+        }
+    }
+
+    on next {
+        time::cancel_scope();
+        target.emit(selected + 1.0);
+        target_id.emit("");
+        found.emit(false);
+    }
+
+    expand (index, cue) in cues {
+        on next {
+            if target == index {
+                target_id.emit(cue.id);
+                found.emit(true);
+            }
+        }
+    }
+
+    on next {
+        if found {
+            selected.emit(target);
+            current_id.emit(target_id);
+            at_end.emit(false);
+        }
+    }
+
+    on back {
+        time::cancel_scope();
+        target.emit(selected - 1.0);
+        target_id.emit("");
+        found.emit(false);
+    }
+
+    expand (index, cue) in cues {
+        on back {
+            if target == index {
+                target_id.emit(cue.id);
+                found.emit(true);
+            }
+        }
+    }
+
+    on back {
+        if found {
+            selected.emit(target);
+            current_id.emit(target_id);
+            at_end.emit(false);
+        }
+    }
+
+    on jump(name) {
+        time::cancel_scope();
+        target.emit(-1.0);
+        target_id.emit("");
+        found.emit(false);
+    }
+
+    expand (index, cue) in cues {
+        on jump(name) {
+            if name == cue.id {
+                target.emit(index);
+                target_id.emit(cue.id);
+                found.emit(true);
+            }
+        }
+    }
+
+    on jump(name) {
+        if found {
+            selected.emit(target);
+            current_id.emit(target_id);
+            at_end.emit(false);
         }
     }
 

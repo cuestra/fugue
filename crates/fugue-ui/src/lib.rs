@@ -213,7 +213,7 @@ pub fn validate_panel(panel: &Panel) -> Vec<UiDiagnostic> {
                 }
                 let kind_ok = matches!(
                     widget.kind.as_str(),
-                    "text" | "button" | "slider" | "toggle" | "indicator"
+                    "text" | "button" | "slider" | "toggle" | "indicator" | "input"
                 );
                 if !kind_ok {
                     diagnostics.push(error(
@@ -231,8 +231,10 @@ pub fn validate_panel(panel: &Panel) -> Vec<UiDiagnostic> {
                         format!("slider `{}` has an invalid range", widget.id),
                     ));
                 }
-                if matches!(widget.kind.as_str(), "button" | "slider" | "toggle")
-                    && (widget.command.trim().is_empty() || widget.capability.trim().is_empty())
+                if matches!(
+                    widget.kind.as_str(),
+                    "button" | "slider" | "toggle" | "input"
+                ) && (widget.command.trim().is_empty() || widget.capability.trim().is_empty())
                 {
                     diagnostics.push(error(
                         "E_UI_WIDGET_COMMAND",

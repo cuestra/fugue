@@ -1,0 +1,38 @@
+// Interactive cue console driven by capability-gated host events.
+// Serve with:
+//   fugue run examples/cue-console.fugue --serve-ui \
+//     --capability cue.go --capability cue.nav --capability cue.cancel \
+//     --advance 2s --ui-bind 127.0.0.1:8787 --package-root lib
+
+import cue;
+import ui;
+node foh;
+signal marker_x: Signal<F64> = 0.0;
+let marker_level = demo.clamp(marker_x);
+event go: Event<Unit> = host::event(priority: 10) capability "cue.go";
+event next: Event<Unit> = host::event() capability "cue.nav";
+event back: Event<Unit> = host::event() capability "cue.nav";
+event jump: Event<String> = host::event(priority: 10) capability "cue.nav";
+event cancel: Event<Unit> = host::event() capability "cue.cancel";
+let player = cue::Player {
+    go: go; next: next; back: back; jump: jump; cancel: cancel;
+    auto_follow: false;
+    cues: [
+        cue::Cue { id: "one"; at: 0s; action: => { marker_x.emit(1.0); }; },
+        cue::Cue { id: "two"; at: 1s; action: => { marker_x.emit(2.0); }; },
+    ];
+};
+structure console: ui::Panel = ui::Panel {
+    id: "cue-console";
+    title: "Cue Console";
+    rows: [ ui::Row { id: "main"; columns: [ ui::Column { id: "control"; widgets: [
+        ui::Widget { id: "current"; kind: "indicator"; label: "Current"; text: ""; min: 0.0; max: 0.0; value: "player__current_id.out"; command: ""; capability: ""; },
+        ui::Widget { id: "marker"; kind: "indicator"; label: "Marker"; text: ""; min: 0.0; max: 0.0; value: "marker_x.out"; command: ""; capability: ""; },
+        ui::Widget { id: "selected"; kind: "indicator"; label: "Selected"; text: ""; min: 0.0; max: 0.0; value: "player__selected.out"; command: ""; capability: ""; },
+        ui::Widget { id: "go"; kind: "button"; label: "GO"; text: ""; min: 0.0; max: 0.0; value: ""; command: "go"; capability: "cue.go"; },
+        ui::Widget { id: "next"; kind: "button"; label: "Next"; text: ""; min: 0.0; max: 0.0; value: ""; command: "next"; capability: "cue.nav"; },
+        ui::Widget { id: "back"; kind: "button"; label: "Back"; text: ""; min: 0.0; max: 0.0; value: ""; command: "back"; capability: "cue.nav"; },
+        ui::Widget { id: "jump"; kind: "input"; label: "Jump to cue"; text: "one"; min: 0.0; max: 0.0; value: ""; command: "jump"; capability: "cue.nav"; },
+        ui::Widget { id: "cancel"; kind: "button"; label: "Cancel"; text: ""; min: 0.0; max: 0.0; value: ""; command: "cancel"; capability: "cue.cancel"; }
+    ]; } ]; } ];
+};

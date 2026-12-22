@@ -16,11 +16,11 @@ let player = timeline::Player {
     start: start;
     stop: stop;
     events: [
-        timeline::TimelineEvent {
+        time::Step {
             at: 0s;
             action: => { marker_x.emit(0.25); };
         },
-        timeline::TimelineEvent {
+        time::Step {
             at: 1s;
             action: => { marker_x.emit(0.75); };
         },

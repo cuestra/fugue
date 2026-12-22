@@ -68,6 +68,7 @@ async function refresh() {{
 function payloadFor(element) {{
   if (element.type === 'range') return Number(element.value);
   if (element.type === 'checkbox') return element.checked;
+  if (element.tagName === 'INPUT' && element.type === 'text') return String(element.value);
   return null;
 }}
 document.addEventListener('input', async (event) => {{
@@ -143,6 +144,23 @@ fn render_widget(html: &mut String, widget: &Widget) {
             html.push_str("\">");
             html.push_str(&escape(&widget.label));
             html.push_str("</button>");
+        }
+        "input" => {
+            html.push_str("<label for=\"");
+            html.push_str(&escape(&widget.id));
+            html.push_str("\">");
+            html.push_str(&escape(&widget.label));
+            html.push_str("</label><input id=\"");
+            html.push_str(&escape(&widget.id));
+            html.push_str("\" type=\"text\" value=\"");
+            html.push_str(&escape(&widget.text));
+            html.push_str("\" data-fugue-binding=\"");
+            html.push_str(&escape(&widget.value));
+            html.push_str("\" data-fugue-command=\"");
+            html.push_str(&escape(&widget.command));
+            html.push_str("\" data-fugue-capability=\"");
+            html.push_str(&escape(&widget.capability));
+            html.push_str("\">");
         }
         "slider" => {
             html.push_str("<label for=\"");
