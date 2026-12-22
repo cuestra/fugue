@@ -16,6 +16,7 @@ pub enum PureType {
     Duration,
     Asset(String),
     Record(String),
+    Enum(String),
     List(Box<PureType>),
     Option(Box<PureType>),
     Result(Box<PureType>, Box<PureType>),
@@ -35,7 +36,7 @@ impl PureType {
                 path: kind.clone(),
                 args: Vec::new(),
             })),
-            PureType::Record(name) => TypeSchema::Named {
+            PureType::Record(name) | PureType::Enum(name) => TypeSchema::Named {
                 path: name.clone(),
                 args: Vec::new(),
             },
@@ -64,6 +65,7 @@ impl PureType {
             PureType::Asset(kind) => format!("Asset<{kind}>"),
             PureType::Duration => "Duration".to_owned(),
             PureType::Record(name) => name.clone(),
+            PureType::Enum(name) => name.clone(),
             PureType::List(inner) => format!("List<{}>", inner.name()),
             PureType::Option(inner) => format!("Option<{}>", inner.name()),
             PureType::Result(ok, err) => format!("Result<{}, {}>", ok.name(), err.name()),
@@ -87,6 +89,11 @@ pub enum PureValue {
     ResultErr(Box<PureValue>),
     Map(BTreeMap<String, PureValue>),
     Record(BTreeMap<String, PureValue>),
+    Enum {
+        enum_name: String,
+        variant: String,
+        fields: BTreeMap<String, PureValue>,
+    },
 }
 
 impl PureValue {
@@ -121,6 +128,7 @@ impl PureValue {
                     .unwrap_or(PureType::Unit),
             )),
             PureValue::Record(_) => PureType::Record("<record>".to_owned()),
+            PureValue::Enum { enum_name, .. } => PureType::Enum(enum_name.clone()),
         }
     }
 
@@ -266,6 +274,10 @@ impl PureType {
                 out.extend_from_slice(b"record:");
                 out.extend_from_slice(name.as_bytes());
             }
+            PureType::Enum(name) => {
+                out.extend_from_slice(b"enum:");
+                out.extend_from_slice(name.as_bytes());
+            }
             PureType::List(inner) => {
                 out.extend_from_slice(b"list<");
                 inner.encode_hash(out);
@@ -330,6 +342,31 @@ pub enum PureKind {
     Record {
         fields: Vec<(String, PureExpr)>,
     },
+    Match {
+        scrutinee: Box<PureExpr>,
+        arms: Vec<PureMatchArm>,
+    },
+    Enum {
+        enum_name: String,
+        variant: String,
+        fields: Vec<(String, PureExpr)>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PurePattern {
+    Wildcard,
+    Variant {
+        enum_name: String,
+        variant: String,
+        fields: Vec<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PureMatchArm {
+    pub pattern: PurePattern,
+    pub body: PureExpr,
 }
 
 #[derive(Clone, Debug, PartialEq)]

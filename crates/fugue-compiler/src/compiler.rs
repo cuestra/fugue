@@ -62,6 +62,7 @@ pub struct PackageRegistry {
     source_records: Vec<(String, RecordDecl)>,
     pub(crate) sources: BTreeMap<String, std::sync::Arc<str>>,
     source_functions: Vec<(String, FunctionDecl)>,
+    source_enums: Vec<(String, crate::ast::EnumDecl)>,
     revision: u64,
 }
 
@@ -77,6 +78,9 @@ impl fugue_pure::PureRegistry for PackageRegistry {
     }
     fn function_decls(&self) -> Vec<(String, crate::ast::FunctionDecl)> {
         self.source_functions.clone()
+    }
+    fn enum_decls(&self) -> Vec<(String, crate::ast::EnumDecl)> {
+        self.source_enums.clone()
     }
 }
 
@@ -115,8 +119,10 @@ impl PackageRegistry {
         self.source_modules.retain(|(package, _)| package != name);
         self.source_records.retain(|(package, _)| package != name);
         self.source_functions.retain(|(package, _)| package != name);
+        self.source_enums.retain(|(package, _)| package != name);
         for item in parsed.items {
             match item {
+                Item::Enum(declaration) => self.source_enums.push((name.to_owned(), declaration)),
                 Item::Module(module) => self.source_modules.push((name.to_owned(), module)),
                 Item::Record(record) => self.source_records.push((name.to_owned(), record)),
                 Item::Function(function) => self.source_functions.push((name.to_owned(), function)),
@@ -545,6 +551,7 @@ impl<'r> Lowerer<'r> {
                         local.source_functions.push(("__program".into(), f.clone()));
                     }
                     Item::Record(r) => local.source_records.push(("__program".into(), r.clone())),
+                    Item::Enum(e) => local.source_enums.push(("__program".into(), e.clone())),
                     _ => {}
                 }
             }
@@ -637,6 +644,7 @@ impl<'r> Lowerer<'r> {
                 Item::Asset(_) => {}
                 Item::Module(module) => self.lower_module(module),
                 Item::Function(_) => {}
+                Item::Enum(_) => {}
                 Item::Structure(_) => {}
                 Item::Unsupported(unsupported) => self.unsupported_decl(unsupported),
             }
@@ -1293,6 +1301,14 @@ impl<'r> Lowerer<'r> {
                     .iter()
                     .any(|binding| self.expression_references_runtime(&binding.value))
                     || self.expression_references_runtime(result)
+            }
+            Expr::Match {
+                scrutinee, arms, ..
+            } => {
+                self.expression_references_runtime(scrutinee)
+                    || arms
+                        .iter()
+                        .any(|arm| self.expression_references_runtime(&arm.body))
             }
         }
     }
@@ -3288,7 +3304,7 @@ impl<'r> Lowerer<'r> {
                 );
                 None
             }
-            Expr::If { span, .. } | Expr::Block { span, .. } => {
+            Expr::If { span, .. } | Expr::Block { span, .. } | Expr::Match { span, .. } => {
                 self.error(
                     "E_UNSUPPORTED_EXPRESSION",
                     "pure function expressions are only supported inside `fn` declarations",
@@ -4524,6 +4540,22 @@ impl<'r> Lowerer<'r> {
                 else_branch: Box::new(self.transform_handler_expr(else_branch, locals)),
                 span: *span,
             },
+            Expr::Match {
+                scrutinee,
+                arms,
+                span,
+            } => Expr::Match {
+                scrutinee: Box::new(self.transform_handler_expr(scrutinee, locals)),
+                arms: arms
+                    .iter()
+                    .map(|arm| crate::ast::MatchArm {
+                        pattern: arm.pattern.clone(),
+                        body: self.transform_handler_expr(&arm.body, locals),
+                        span: arm.span,
+                    })
+                    .collect(),
+                span: *span,
+            },
             Expr::Block {
                 bindings,
                 result,
@@ -4777,6 +4809,12 @@ fn expression_contains_call(expr: &Expr) -> bool {
                 .any(|binding| expression_contains_call(&binding.value))
                 || expression_contains_call(result)
         }
+        Expr::Match {
+            scrutinee, arms, ..
+        } => {
+            expression_contains_call(scrutinee)
+                || arms.iter().any(|arm| expression_contains_call(&arm.body))
+        }
     }
 }
 
@@ -4816,6 +4854,14 @@ fn expression_uses_local(expr: &Expr, locals: &BTreeMap<String, crate::pure::Pur
                 .iter()
                 .any(|binding| expression_uses_local(&binding.value, locals))
                 || expression_uses_local(result, locals)
+        }
+        Expr::Match {
+            scrutinee, arms, ..
+        } => {
+            expression_uses_local(scrutinee, locals)
+                || arms
+                    .iter()
+                    .any(|arm| expression_uses_local(&arm.body, locals))
         }
     }
 }
@@ -4861,6 +4907,7 @@ fn item_span(item: &Item) -> Span {
         Item::Binding(value) => value.span,
         Item::Connection(value) => value.span,
         Item::Record(value) => value.span,
+        Item::Enum(value) => value.span,
         Item::Structure(value) => value.span,
         Item::Handler(value) => value.span,
         Item::Module(value) => value.span,

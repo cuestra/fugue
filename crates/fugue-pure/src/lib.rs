@@ -26,6 +26,9 @@ pub trait PureRegistry {
     fn revision(&self) -> u64;
     fn record_decls(&self) -> Vec<(String, crate::ast::RecordDecl)>;
     fn function_decls(&self) -> Vec<(String, crate::ast::FunctionDecl)>;
+    fn enum_decls(&self) -> Vec<(String, crate::ast::EnumDecl)> {
+        Vec::new()
+    }
 }
 
 /// A checked typed handle to one source package export.
@@ -80,9 +83,17 @@ struct FunctionDef {
 }
 
 #[derive(Clone, Debug)]
+struct EnumDef {
+    name: String,
+    package: String,
+    variants: BTreeMap<String, BTreeMap<String, TypeExpr>>,
+}
+
+#[derive(Clone, Debug)]
 struct World {
     records: BTreeMap<String, RecordDef>,
     functions: BTreeMap<String, FunctionDef>,
+    enums: BTreeMap<String, EnumDef>,
 }
 
 fn build_world<R: PureRegistry + ?Sized>(registry: &R) -> World {
@@ -103,6 +114,31 @@ fn build_world<R: PureRegistry + ?Sized>(registry: &R) -> World {
         );
         let _ = full;
     }
+    let mut enums = BTreeMap::new();
+    for (package, declaration) in registry.enum_decls() {
+        let full = format!("{package}::{}", declaration.name);
+        enums.insert(
+            full,
+            EnumDef {
+                name: declaration.name.clone(),
+                package: package.to_owned(),
+                variants: declaration
+                    .variants
+                    .iter()
+                    .map(|variant| {
+                        (
+                            variant.name.clone(),
+                            variant
+                                .fields
+                                .iter()
+                                .map(|field| (field.name.clone(), field.ty.clone()))
+                                .collect(),
+                        )
+                    })
+                    .collect(),
+            },
+        );
+    }
     let mut functions = BTreeMap::new();
     for (package, function) in registry.function_decls() {
         let full = format!("{package}::{}", function.name);
@@ -122,7 +158,11 @@ fn build_world<R: PureRegistry + ?Sized>(registry: &R) -> World {
             },
         );
     }
-    World { records, functions }
+    World {
+        records,
+        functions,
+        enums,
+    }
 }
 
 #[derive(Default)]
@@ -216,7 +256,7 @@ pub fn value_bytes(value: &PureValue) -> usize {
                     .map(|(key, value)| key.len() + value_bytes(value))
                     .sum::<usize>()
         }
-        PureValue::Record(fields) => {
+        PureValue::Record(fields) | PureValue::Enum { fields, .. } => {
             fields.len() * 48
                 + fields
                     .iter()
@@ -363,6 +403,39 @@ impl FunctionEnv {
         }
     }
 
+    fn lookup_enum(&self, package: &str, name: &str) -> Result<String, PureError> {
+        if self.world.enums.contains_key(name) {
+            return Ok(name.to_owned());
+        }
+        let local = format!("{package}::{name}");
+        if self.world.enums.contains_key(&local) {
+            return Ok(local);
+        }
+        let matches = self
+            .world
+            .enums
+            .keys()
+            .filter(|key| key.rsplit("::").next() == Some(name))
+            .cloned()
+            .collect::<Vec<_>>();
+        match matches.as_slice() {
+            [only] => Ok(only.clone()),
+            [] => Err(error(
+                "E_PURE_UNKNOWN",
+                format!("unknown enum `{name}`"),
+                None,
+            )),
+            _ => Err(error(
+                "E_PURE_UNKNOWN",
+                format!(
+                    "ambiguous enum `{name}`; qualify it as one of {}",
+                    matches.join(", ")
+                ),
+                None,
+            )),
+        }
+    }
+
     fn resolve_type(&self, package: &str, ty: &TypeExpr) -> Result<PureType, PureError> {
         let TypeExpr::Path { path, args, span } = ty;
         let name = path.join("::");
@@ -400,12 +473,19 @@ impl FunctionEnv {
             "Result" if args.len() == 2 => {
                 Ok(PureType::Result(Box::new(unary(0)?), Box::new(unary(1)?)))
             }
-            _ if args.is_empty() => Ok(PureType::Record(
-                self.lookup_record(package, &name).map_err(|mut error| {
-                    error.span = Some(*span);
-                    error
-                })?,
-            )),
+            _ if args.is_empty() => {
+                if let Ok(record) = self.lookup_record(package, &name) {
+                    Ok(PureType::Record(record))
+                } else if let Ok(kind) = self.lookup_enum(package, &name) {
+                    Ok(PureType::Enum(kind))
+                } else {
+                    Err(error(
+                        "E_PURE_UNKNOWN",
+                        format!("unknown type `{name}`"),
+                        Some(*span),
+                    ))
+                }
+            }
             _ => Err(error(
                 "E_PURE_TYPE",
                 format!("unsupported pure type `{name}`"),
@@ -584,6 +664,24 @@ impl<'a> Checker<'a> {
                 })
             }
             Expr::Path { segments, span, .. } => {
+                if segments.len() >= 2 {
+                    let variant_name = segments.last().cloned().unwrap_or_default();
+                    let enum_ref = segments[..segments.len() - 1].join("::");
+                    if let Ok(enum_key) = self.env.lookup_enum(&self.package, &enum_ref)
+                        && let Some(definition) = self.env.world.enums.get(&enum_key)
+                        && definition.variants.contains_key(&variant_name)
+                    {
+                        return Ok(PureExpr {
+                            ty: PureType::Enum(enum_key.clone()),
+                            kind: PureKind::Enum {
+                                enum_name: enum_key,
+                                variant: variant_name,
+                                fields: Vec::new(),
+                            },
+                            span: *span,
+                        });
+                    }
+                }
                 if segments.len() == 1 {
                     let name = &segments[0];
                     if name == "None" {
@@ -686,6 +784,165 @@ impl<'a> Checker<'a> {
                     };
                 }
                 Ok(expr)
+            }
+            Expr::Match {
+                scrutinee,
+                arms,
+                span,
+            } => {
+                let scrutinee = self.check_expr(scrutinee, None)?;
+                let PureType::Enum(enum_key) = scrutinee.ty.clone() else {
+                    return Err(self.error(
+                        "E_PURE_TYPE",
+                        format!("match requires an enum, found {}", scrutinee.ty.name()),
+                        *span,
+                    ));
+                };
+                let definition = self
+                    .env
+                    .world
+                    .enums
+                    .get(&enum_key)
+                    .cloned()
+                    .ok_or_else(|| self.error("E_PURE_UNKNOWN", "enum type disappeared", *span))?;
+                let saved = self.locals.clone();
+                let mut seen = BTreeSet::new();
+                let mut wildcard_seen = false;
+                let mut result_ty: Option<PureType> = None;
+                let mut typed_arms = Vec::new();
+                for arm in arms {
+                    if wildcard_seen {
+                        self.locals = saved.clone();
+                        return Err(self.error(
+                            "E_PURE_MATCH",
+                            "unreachable match arm after wildcard",
+                            arm.span,
+                        ));
+                    }
+                    let (pattern, bindings) = match &arm.pattern {
+                        crate::ast::Pattern::Wildcard => {
+                            wildcard_seen = true;
+                            (fugue_ir::pure::PurePattern::Wildcard, Vec::new())
+                        }
+                        crate::ast::Pattern::Variant { path, fields, span } => {
+                            let variant_name = path.last().cloned().unwrap_or_default();
+                            let enum_ref = path[..path.len().saturating_sub(1)].join("::");
+                            if !enum_ref.is_empty() {
+                                let expected_short =
+                                    enum_key.rsplit("::").next().unwrap_or(&enum_key);
+                                if enum_ref != enum_key
+                                    && enum_ref.rsplit("::").next() != Some(expected_short)
+                                    && enum_ref != definition.name
+                                {
+                                    return Err(self.error(
+                                        "E_PURE_MATCH",
+                                        format!(
+                                            "pattern for enum `{enum_ref}` does not match `{}`",
+                                            definition.name
+                                        ),
+                                        *span,
+                                    ));
+                                }
+                            }
+                            let Some(variant_fields) =
+                                definition.variants.get(&variant_name).cloned()
+                            else {
+                                return Err(self.error(
+                                    "E_PURE_MATCH",
+                                    format!(
+                                        "enum `{}` has no variant `{variant_name}`",
+                                        definition.name
+                                    ),
+                                    *span,
+                                ));
+                            };
+                            if !seen.insert(variant_name.clone()) {
+                                return Err(self.error(
+                                    "E_PURE_MATCH",
+                                    format!("duplicate match arm for variant `{variant_name}`"),
+                                    arm.span,
+                                ));
+                            }
+                            if fields.len() != variant_fields.len()
+                                || fields
+                                    .iter()
+                                    .any(|field| !variant_fields.contains_key(field))
+                            {
+                                return Err(self.error(
+                                    "E_PURE_MATCH",
+                                    format!("variant `{variant_name}` fields do not match its declaration"),
+                                    *span,
+                                ));
+                            }
+                            let mut bound = Vec::new();
+                            for field in fields {
+                                let ty = self
+                                    .env
+                                    .resolve_type(&definition.package, &variant_fields[field])?;
+                                bound.push((field.clone(), ty));
+                            }
+                            (
+                                fugue_ir::pure::PurePattern::Variant {
+                                    enum_name: enum_key.clone(),
+                                    variant: variant_name,
+                                    fields: fields.clone(),
+                                },
+                                bound,
+                            )
+                        }
+                    };
+                    self.locals = saved.clone();
+                    for (name, ty) in &bindings {
+                        self.locals.insert(name.clone(), ty.clone());
+                    }
+                    let body = self.check_expr(&arm.body, result_ty.as_ref())?;
+                    if let Some(existing) = &result_ty {
+                        if existing != &body.ty {
+                            self.locals = saved;
+                            return Err(self.error(
+                                "E_PURE_BRANCH",
+                                format!(
+                                    "match arms have different types {} and {}",
+                                    existing.name(),
+                                    body.ty.name()
+                                ),
+                                arm.span,
+                            ));
+                        }
+                    } else {
+                        result_ty = Some(body.ty.clone());
+                    }
+                    typed_arms.push(fugue_ir::pure::PureMatchArm { pattern, body });
+                }
+                self.locals = saved;
+                if !wildcard_seen {
+                    let missing: Vec<String> = definition
+                        .variants
+                        .keys()
+                        .filter(|name| !seen.contains(*name))
+                        .cloned()
+                        .collect();
+                    if !missing.is_empty() {
+                        return Err(self.error(
+                            "E_PURE_MATCH",
+                            format!(
+                                "non-exhaustive match; missing variants: {}",
+                                missing.join(", ")
+                            ),
+                            *span,
+                        ));
+                    }
+                }
+                let ty = result_ty
+                    .ok_or_else(|| self.error("E_PURE_MATCH", "match has no arms", *span))?;
+                Ok(PureExpr {
+                    ty,
+                    kind: PureKind::Match {
+                        scrutinee: Box::new(scrutinee),
+                        arms: typed_arms,
+                    },
+                    span: *span,
+                })
             }
             Expr::Unary { op, value, span } => {
                 let value = self.check_expr(value, None)?;
@@ -945,6 +1202,74 @@ impl<'a> Checker<'a> {
                 })
             }
             Expr::Construct { path, fields, span } => {
+                if path.len() >= 2 {
+                    let variant_name = path.last().cloned().unwrap_or_default();
+                    let enum_ref = path[..path.len() - 1].join("::");
+                    if let Ok(enum_key) = self.env.lookup_enum(&self.package, &enum_ref)
+                        && let Some(definition) = self.env.world.enums.get(&enum_key).cloned()
+                        && let Some(variant_fields) =
+                            definition.variants.get(&variant_name).cloned()
+                    {
+                        let mut typed_fields = Vec::new();
+                        let mut seen_fields = BTreeMap::new();
+                        for field in fields {
+                            if seen_fields.contains_key(&field.name) {
+                                return Err(self.error(
+                                    "E_PURE_TYPE",
+                                    format!("field `{}` is specified twice", field.name),
+                                    field.span,
+                                ));
+                            }
+                            let Some(field_ty_expr) = variant_fields.get(&field.name) else {
+                                return Err(self.error(
+                                    "E_PURE_TYPE",
+                                    format!(
+                                        "variant `{variant_name}` has no field `{}`",
+                                        field.name
+                                    ),
+                                    field.span,
+                                ));
+                            };
+                            let field_ty =
+                                self.env.resolve_type(&definition.package, field_ty_expr)?;
+                            let value = self.check_expr(&field.value, Some(&field_ty))?;
+                            if value.ty != field_ty {
+                                return Err(self.error(
+                                    "E_PURE_TYPE",
+                                    format!(
+                                        "field `{}` is {} but value is {}",
+                                        field.name,
+                                        field_ty.name(),
+                                        value.ty.name()
+                                    ),
+                                    field.span,
+                                ));
+                            }
+                            seen_fields.insert(field.name.clone(), ());
+                            typed_fields.push((field.name.clone(), value));
+                        }
+                        for field_name in variant_fields.keys() {
+                            if !seen_fields.contains_key(field_name) {
+                                return Err(self.error(
+                                    "E_PURE_TYPE",
+                                    format!(
+                                        "variant `{variant_name}` is missing field `{field_name}`"
+                                    ),
+                                    *span,
+                                ));
+                            }
+                        }
+                        return Ok(PureExpr {
+                            ty: PureType::Enum(enum_key.clone()),
+                            kind: PureKind::Enum {
+                                enum_name: enum_key,
+                                variant: variant_name,
+                                fields: typed_fields,
+                            },
+                            span: *span,
+                        });
+                    }
+                }
                 let name = path.join("::");
                 let record_key =
                     self.env
@@ -1987,6 +2312,45 @@ impl FunctionEnv {
                 }
                 Ok(())
             }
+            (
+                PureValue::Enum {
+                    enum_name,
+                    variant,
+                    fields,
+                },
+                PureType::Enum(kind),
+            ) => {
+                let expected = kind.rsplit("::").next().unwrap_or(kind);
+                let actual = enum_name.rsplit("::").next().unwrap_or(enum_name);
+                if expected != actual {
+                    return Err(mismatch());
+                }
+                if let Some(definition) = self
+                    .world
+                    .enums
+                    .get(enum_name)
+                    .or_else(|| self.world.enums.get(kind))
+                {
+                    let Some(variant_fields) = definition.variants.get(variant) else {
+                        return Err(format!("unknown variant `{variant}`"));
+                    };
+                    if fields.len() != variant_fields.len() {
+                        return Err(format!("variant `{variant}` has the wrong field count"));
+                    }
+                    for (name, field_ty) in variant_fields {
+                        let Some(value) = fields.get(name) else {
+                            return Err(format!("missing variant field `{name}`"));
+                        };
+                        let ty = self
+                            .resolve_type(&definition.package, field_ty)
+                            .map_err(|e| e.to_string())?;
+                        self.host_value_matches(value, &ty)?;
+                    }
+                    Ok(())
+                } else {
+                    Ok(())
+                }
+            }
             (PureValue::Record(fields), PureType::Record(record_key)) => {
                 let record = self
                     .world
@@ -2140,6 +2504,7 @@ impl FunctionEnv {
             world: World {
                 records: BTreeMap::new(),
                 functions: BTreeMap::new(),
+                enums: BTreeMap::new(),
             },
             checked,
             checking: Vec::new(),
@@ -2609,6 +2974,42 @@ impl FunctionEnv {
                 .all(|value| self.value_matches_type(value, inner)),
             (PureValue::ResultOk(value), Result(ok, _)) => self.value_matches_type(value, ok),
             (PureValue::ResultErr(value), Result(_, err)) => self.value_matches_type(value, err),
+            (
+                PureValue::Enum {
+                    enum_name,
+                    variant,
+                    fields,
+                },
+                Enum(name),
+            ) => {
+                let expected = name.rsplit("::").next().unwrap_or(name);
+                let actual = enum_name.rsplit("::").next().unwrap_or(enum_name);
+                if expected != actual {
+                    return false;
+                }
+                let key = self
+                    .lookup_enum("__native", name)
+                    .unwrap_or_else(|_| enum_name.clone());
+                if let Some(definition) = self.world.enums.get(&key) {
+                    let Some(variant_fields) = definition.variants.get(variant) else {
+                        return false;
+                    };
+                    if fields.len() != variant_fields.len() {
+                        return false;
+                    }
+                    variant_fields.iter().all(|(field, field_ty)| {
+                        let Some(value) = fields.get(field) else {
+                            return false;
+                        };
+                        let Ok(ty) = self.resolve_type(&definition.package, field_ty) else {
+                            return false;
+                        };
+                        self.value_matches_type(value, &ty)
+                    })
+                } else {
+                    true
+                }
+            }
             (PureValue::Record(fields), Record(name)) => {
                 let key = self
                     .lookup_record("__native", name)
@@ -2880,6 +3281,71 @@ impl FunctionEnv {
                     state.allocate(&value, expr.span)?;
                     value
                 }
+            }
+            PureKind::Enum {
+                enum_name,
+                variant,
+                fields,
+            } => {
+                let mut evaluated = BTreeMap::new();
+                for (name, value) in fields {
+                    evaluated.insert(name.clone(), self.eval_expr(value, locals, state)?);
+                }
+                PureValue::Enum {
+                    enum_name: enum_name.clone(),
+                    variant: variant.clone(),
+                    fields: evaluated,
+                }
+            }
+            PureKind::Match { scrutinee, arms } => {
+                let value = self.eval_expr(scrutinee, locals, state)?;
+                let PureValue::Enum {
+                    variant, fields, ..
+                } = value
+                else {
+                    return Err(state.error(
+                        "E_PURE_TYPE",
+                        "match scrutinee is not an enum",
+                        expr.span,
+                    ));
+                };
+                let mut selected = None;
+                for arm in arms {
+                    match &arm.pattern {
+                        fugue_ir::pure::PurePattern::Wildcard => {
+                            selected = Some((arm, None));
+                            break;
+                        }
+                        fugue_ir::pure::PurePattern::Variant {
+                            variant: arm_variant,
+                            fields: bind_names,
+                            ..
+                        } if arm_variant == &variant => {
+                            selected = Some((arm, Some(bind_names)));
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                let Some((arm, bind_names)) = selected else {
+                    return Err(state.error("E_PURE_MATCH", "no match arm matched", expr.span));
+                };
+                let saved = locals.clone();
+                if let Some(names) = bind_names {
+                    for name in names {
+                        let value = fields.get(name).cloned().ok_or_else(|| {
+                            state.error(
+                                "E_PURE_MATCH",
+                                format!("missing field `{name}`"),
+                                expr.span,
+                            )
+                        })?;
+                        locals.insert(name.clone(), Arc::new(value));
+                    }
+                }
+                let result = self.eval_expr(&arm.body, locals, state);
+                *locals = saved;
+                result?
             }
             PureKind::Call { target, args } => {
                 let mut values = Vec::with_capacity(args.len());
@@ -3339,6 +3805,17 @@ fn collect_native_names(expr: &PureExpr, out: &mut BTreeSet<(String, String)>) {
                 collect_native_names(value, out);
             }
         }
+        PureKind::Match { scrutinee, arms } => {
+            collect_native_names(scrutinee, out);
+            for arm in arms {
+                collect_native_names(&arm.body, out);
+            }
+        }
+        PureKind::Enum { fields, .. } => {
+            for (_, value) in fields {
+                collect_native_names(value, out);
+            }
+        }
     }
 }
 
@@ -3350,7 +3827,7 @@ fn collection_within(value: &PureValue, limit: u32) -> bool {
         PureValue::Map(values) => {
             values.len() <= limit as usize && values.values().all(|v| collection_within(v, limit))
         }
-        PureValue::Record(fields) => {
+        PureValue::Record(fields) | PureValue::Enum { fields, .. } => {
             fields.len() <= limit as usize && fields.values().all(|v| collection_within(v, limit))
         }
         PureValue::Option(Some(value)) => collection_within(value, limit),

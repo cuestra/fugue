@@ -41,3 +41,45 @@ fn bad_convert() -> I64 { number.from_f64(1.5) }
     let error = pure::check_package(&package("fn wrong() -> F64 { 1 }"), "m15");
     assert!(error.iter().any(|e| e.code == "E_PURE_TYPE"), "{error:?}");
 }
+
+#[test]
+fn enums_construct_and_match_exhaustively() {
+    let registry = package(
+        r#"
+enum Outcome {
+    Matched { new_id: String; },
+    Ambiguous,
+    Orphaned,
+}
+fn pick(outcome: Outcome) -> String {
+    match outcome {
+        Outcome::Matched { new_id } => new_id,
+        Outcome::Ambiguous => "ambiguous",
+        Outcome::Orphaned => "orphaned",
+    }
+}
+fn matched() -> String { pick(Outcome::Matched { new_id: "ok"; }) }
+fn ambiguous() -> String { pick(Outcome::Ambiguous) }
+"#,
+    );
+    assert_eq!(
+        call(&registry, "matched", vec![]).unwrap(),
+        PureValue::String("ok".into())
+    );
+    assert_eq!(
+        call(&registry, "ambiguous", vec![]).unwrap(),
+        PureValue::String("ambiguous".into())
+    );
+
+    let bad = package(
+        r#"
+enum Outcome { A, B }
+fn missing(value: Outcome) -> I64 { match value { Outcome::A => 1 } }
+"#,
+    );
+    let errors = pure::check_package(&bad, "m15");
+    assert!(
+        errors.iter().any(|e| e.code == "E_PURE_MATCH"),
+        "{errors:?}"
+    );
+}

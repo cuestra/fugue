@@ -2,10 +2,10 @@
 
 use crate::ast::{
     ActionStmt, Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl, Connection,
-    ConstructField, DeployStmt, ExpandDecl, Expr, FunctionDecl, FunctionParam, HandlerDecl,
-    HandlerStmt, ImportDecl, Item, Literal, LocalBinding, ModuleDecl, ModuleMember, ModuleParam,
-    ModulePortDirection, NodeDecl, Program, RecordDecl, RecordField, StructureDecl, TypeExpr,
-    UnaryOp, UnsupportedDecl, UseDecl, UseName,
+    ConstructField, DeployStmt, EnumDecl, EnumVariant, ExpandDecl, Expr, FunctionDecl,
+    FunctionParam, HandlerDecl, HandlerStmt, ImportDecl, Item, Literal, LocalBinding, MatchArm,
+    ModuleDecl, ModuleMember, ModuleParam, ModulePortDirection, NodeDecl, Pattern, Program,
+    RecordDecl, RecordField, StructureDecl, TypeExpr, UnaryOp, UnsupportedDecl, UseDecl, UseName,
 };
 use crate::lexer::{Token, TokenKind, lex};
 use crate::source::Span;
@@ -108,6 +108,8 @@ impl Parser {
             Ok(Item::Node(self.parse_node()?))
         } else if self.eat_ident("record") {
             Ok(Item::Record(self.parse_record()?))
+        } else if self.eat_ident("enum") {
+            Ok(Item::Enum(self.parse_enum()?))
         } else if self.eat_ident("structure") {
             Ok(Item::Structure(self.parse_structure()?))
         } else if self.eat_ident("let") {
@@ -268,6 +270,68 @@ impl Parser {
         })
     }
 
+    fn parse_match(&mut self, start: Span) -> Result<Expr, ParseError> {
+        let scrutinee = self.parse_expr()?;
+        self.expect_punct(TokenKind::LBrace)?;
+        let mut arms = Vec::new();
+        while !self.eat_punct(TokenKind::RBrace) {
+            if self.at_eof() {
+                return Err(self.error_here("unterminated match expression"));
+            }
+            let arm_start = self.peek().span;
+            let pattern = if self.eat_ident("_") {
+                Pattern::Wildcard
+            } else {
+                let pstart = self.peek().span;
+                let mut path = vec![self.expect_ident()?];
+                while self.eat_punct(TokenKind::ColonColon) || self.eat_punct(TokenKind::Dot) {
+                    path.push(self.expect_ident()?);
+                }
+                let mut fields = Vec::new();
+                if self.eat_punct(TokenKind::LBrace) {
+                    while !self.eat_punct(TokenKind::RBrace) {
+                        if self.at_eof() {
+                            return Err(self.error_here("unterminated match pattern"));
+                        }
+                        let field = self.expect_ident()?;
+                        if self.eat_punct(TokenKind::Colon) {
+                            return Err(self.error_here("pattern field aliases are not supported; bind the field name directly"));
+                        }
+                        fields.push(field);
+                        if self.eat_punct(TokenKind::Comma) {
+                            continue;
+                        }
+                        self.expect_punct(TokenKind::RBrace)?;
+                        break;
+                    }
+                }
+                Pattern::Variant {
+                    path,
+                    fields,
+                    span: pstart.join(self.previous_span()),
+                }
+            };
+            self.expect_punct(TokenKind::FatArrow)?;
+            let body = self.parse_expr()?;
+            let span = arm_start.join(body.span());
+            arms.push(MatchArm {
+                pattern,
+                body,
+                span,
+            });
+            if self.eat_punct(TokenKind::Comma) {
+                continue;
+            }
+            self.expect_punct(TokenKind::RBrace)?;
+            break;
+        }
+        Ok(Expr::Match {
+            scrutinee: Box::new(scrutinee),
+            arms,
+            span: start.join(self.previous_span()),
+        })
+    }
+
     fn parse_module(&mut self) -> Result<ModuleDecl, ParseError> {
         let start = self.previous_span();
         let name = self.expect_ident()?;
@@ -381,6 +445,53 @@ impl Parser {
             item,
             list,
             body,
+            span: start.join(self.previous_span()),
+        })
+    }
+
+    fn parse_enum(&mut self) -> Result<EnumDecl, ParseError> {
+        let start = self.previous_span();
+        let name = self.expect_ident()?;
+        self.expect_punct(TokenKind::LBrace)?;
+        let mut variants = Vec::new();
+        while !self.eat_punct(TokenKind::RBrace) {
+            if self.at_eof() {
+                return Err(self.error_here("unterminated enum block"));
+            }
+            let variant_start = self.peek().span;
+            let variant_name = self.expect_ident()?;
+            let mut fields = Vec::new();
+            if self.eat_punct(TokenKind::LBrace) {
+                while !self.eat_punct(TokenKind::RBrace) {
+                    if self.at_eof() {
+                        return Err(self.error_here("unterminated enum variant"));
+                    }
+                    let field_start = self.peek().span;
+                    let field_name = self.expect_ident()?;
+                    self.expect_punct(TokenKind::Colon)?;
+                    let ty = self.parse_type()?;
+                    let end = self.expect_semicolon()?;
+                    fields.push(RecordField {
+                        name: field_name,
+                        ty,
+                        span: field_start.join(end),
+                    });
+                }
+            }
+            variants.push(EnumVariant {
+                name: variant_name,
+                fields,
+                span: variant_start.join(self.previous_span()),
+            });
+            if self.eat_punct(TokenKind::Comma) {
+                continue;
+            }
+            self.expect_punct(TokenKind::RBrace)?;
+            break;
+        }
+        Ok(EnumDecl {
+            name,
+            variants,
             span: start.join(self.previous_span()),
         })
     }
@@ -1054,6 +1165,10 @@ impl Parser {
             TokenKind::Ident(name) if name == "if" => {
                 self.position += 1;
                 self.parse_if(start)
+            }
+            TokenKind::Ident(name) if name == "match" => {
+                self.position += 1;
+                self.parse_match(start)
             }
             TokenKind::Ident(name) if name == "true" || name == "false" => {
                 let value = name == "true";

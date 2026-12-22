@@ -53,5 +53,16 @@ fn walk_dependencies(expr: &PureExpr, out: &mut BTreeSet<String>) {
                 walk_dependencies(value, out);
             }
         }
+        PureKind::Match { scrutinee, arms } => {
+            walk_dependencies(scrutinee, out);
+            for arm in arms {
+                walk_dependencies(&arm.body, out);
+            }
+        }
+        PureKind::Enum { fields, .. } => {
+            for (_, value) in fields {
+                walk_dependencies(value, out);
+            }
+        }
     }
 }

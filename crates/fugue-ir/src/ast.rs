@@ -10,6 +10,7 @@ pub struct Program {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Import(ImportDecl),
+    Enum(EnumDecl),
     Use(UseDecl),
     Asset(AssetDecl),
     Clock(ClockDecl),
@@ -127,6 +128,37 @@ pub enum HandlerStmt {
         else_branch: Vec<HandlerStmt>,
         span: Span,
     },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnumDecl {
+    pub name: String,
+    pub variants: Vec<EnumVariant>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnumVariant {
+    pub name: String,
+    pub fields: Vec<RecordField>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pattern {
+    Wildcard,
+    Variant {
+        path: Vec<String>,
+        fields: Vec<String>,
+        span: Span,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MatchArm {
+    pub pattern: Pattern,
+    pub body: Expr,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -351,6 +383,11 @@ pub enum Expr {
         else_branch: Box<Expr>,
         span: Span,
     },
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<MatchArm>,
+        span: Span,
+    },
     Block {
         bindings: Vec<LocalBinding>,
         result: Box<Expr>,
@@ -370,6 +407,7 @@ impl Expr {
             | Expr::List { span, .. }
             | Expr::Construct { span, .. }
             | Expr::Action { span, .. }
+            | Expr::Match { span, .. }
             | Expr::If { span, .. }
             | Expr::Block { span, .. } => *span,
         }
