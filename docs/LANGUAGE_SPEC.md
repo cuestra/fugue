@@ -520,7 +520,8 @@ required implementation is absent or incompatible.
 Integer-shaped decimal literals without a unit are `I64`; literals containing a
 decimal point or time unit remain `F64`/`Duration`. Numeric conversion is
 explicit (`number.from_f64`, `number.to_f64`) and never implicit; bad
-conversions and integer overflow return `E_PURE_ARITHMETIC`.
+conversions and integer overflow return `E_PURE_ARITHMETIC`. `number.is_finite(F64) -> Bool` reports whether a value is
+finite without implicit conversion.
 
 Enums are declared with named-field or unit variants and constructed with
 `Enum::Variant { field: expr }` or `Enum::Variant`. `match` is an expression;

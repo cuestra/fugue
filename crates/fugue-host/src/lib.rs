@@ -784,13 +784,6 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
                     return Ok(ExitCode::from(1));
                 }
             };
-            let diagnostics = fugue_ui::validate_panel(&panel);
-            if !diagnostics.is_empty() {
-                for diagnostic in diagnostics {
-                    eprintln!("{diagnostic}");
-                }
-                return Ok(ExitCode::from(1));
-            }
             let html = fugue_ui_web::render_html(&panel);
             if let Some(path) = &view_output {
                 std::fs::write(path, html)
@@ -1574,13 +1567,6 @@ fn run_graph(
             eprintln!("fugue run: source has no ui::Panel structure for --serve-ui");
             return Ok(ExitCode::from(1));
         };
-        let diagnostics = fugue_ui::validate_panel(&panel);
-        if !diagnostics.is_empty() {
-            for diagnostic in diagnostics {
-                eprintln!("{diagnostic}");
-            }
-            return Ok(ExitCode::from(1));
-        }
         let mut missing = std::collections::BTreeSet::new();
         for row in &panel.rows {
             for column in &row.columns {
