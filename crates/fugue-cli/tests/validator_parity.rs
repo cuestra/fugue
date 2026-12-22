@@ -59,6 +59,15 @@ fn diagnostic_lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
+fn temp_source(name: &str, content: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "fugue-validator-{import}-{name}.fugue",
+        import = std::process::id()
+    ));
+    std::fs::write(&path, content).unwrap();
+    path
+}
+
 #[test]
 fn scene_validator_fixture_is_frozen() {
     let path = fixture("scene.fugue");
@@ -146,6 +155,106 @@ fn invalid_validator_declaration_fails_closed() {
         stdout.contains("E_VALIDATOR_MISSING"),
         "stdout: {stdout}\nstderr: {stderr}"
     );
+}
+
+#[test]
+fn house_rule_example_extends_panel_validation() {
+    let library = repo("lib");
+    let house = repo("examples/house-rules");
+    let content = std::fs::read_to_string(repo("examples/house-rule.fugue")).unwrap();
+    let example = temp_source("house-rule", &content);
+    let (code, stdout, stderr) = run(&[
+        "check",
+        example.to_str().unwrap(),
+        "--package-root",
+        &library,
+    ]);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+
+    let (code, stdout, stderr) = run(&[
+        "check",
+        example.to_str().unwrap(),
+        "--package-root",
+        &library,
+        "--package",
+        &format!("house={house}"),
+    ]);
+    let _ = std::fs::remove_file(&example);
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(
+        diagnostic_lines(&stdout),
+        vec!["error[E_HOUSE_PANEL_TITLE]: house panels need a non-empty title"]
+    );
+}
+
+#[test]
+fn package_selection_replaces_builtin_validator() {
+    let library = repo("lib");
+    let content = std::fs::read_to_string(fixture("ui.fugue")).unwrap();
+    let source = temp_source("ui-replaced", &content);
+    let original = PathBuf::from(repo("lib/fugue/ui"));
+    let replacement =
+        std::env::temp_dir().join(format!("fugue-ui-replacement-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&replacement);
+    std::fs::create_dir_all(&replacement).unwrap();
+    for entry in std::fs::read_dir(&original).unwrap() {
+        let entry = entry.unwrap();
+        let target = replacement.join(entry.file_name());
+        if entry.path().is_dir() {
+            std::fs::create_dir_all(&target).unwrap();
+            for nested in std::fs::read_dir(entry.path()).unwrap() {
+                let nested = nested.unwrap();
+                std::fs::copy(nested.path(), target.join(nested.file_name())).unwrap();
+            }
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+    let validation = replacement.join("validation.fugue");
+    let text = std::fs::read_to_string(&validation).unwrap();
+    std::fs::write(&validation, text.replace("E_UI_PANEL", "E_UI_REPLACED")).unwrap();
+    let (code, stdout, stderr) = run(&[
+        "ui",
+        "preview",
+        source.to_str().unwrap(),
+        "--package-root",
+        &library,
+        "--package",
+        &format!("ui={}", replacement.display()),
+    ]);
+    let _ = std::fs::remove_file(&source);
+    let _ = std::fs::remove_dir_all(&replacement);
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(
+        diagnostic_lines(&stderr),
+        vec![
+            "error[E_UI_REPLACED]: panel id is empty",
+            "error[E_UI_DUPLICATE_ID]: UI id `r` is declared twice",
+            "error[E_UI_WIDGET_RANGE]: slider `level` has an invalid range",
+            "error[E_UI_WIDGET_COMMAND]: interactive widget `level` needs a command and capability",
+            "error[E_UI_WIDGET_KIND]: widget `mystery` has unknown kind `knob`",
+        ]
+    );
+}
+
+#[test]
+fn package_validator_cannot_suppress_core_errors() {
+    let library = repo("lib");
+    let house = repo("examples/house-rules");
+    let source = "signal x: Signal<F64> = 0.0;\nlet y = missing.op(x);\n";
+    let (code, stdout, stderr) = run_with_stdin(
+        &[
+            "check",
+            "-",
+            "--package-root",
+            &library,
+            "--package",
+            &format!("house={house}"),
+        ],
+        Some(source),
+    );
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("E_UNKNOWN_OPERATOR"), "stdout: {stdout}");
 }
 
 #[test]

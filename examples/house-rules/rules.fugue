@@ -1,0 +1,19 @@
+// House rule layered on top of the stock ui::Panel validator.
+fn validate_house_panel(
+    _descriptor: check::Descriptor,
+    panel: ui::Panel,
+    _graph: check::GraphSummary
+) -> List<check::Diagnostic> {
+    if string.trim(panel.title) == "" {
+        [
+            check::Diagnostic {
+                code: "E_HOUSE_PANEL_TITLE";
+                message: "house panels need a non-empty title";
+            },
+        ]
+    }
+    else {
+        [
+        ]
+    }
+}

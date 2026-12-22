@@ -13,8 +13,14 @@ struct Server {
 
 impl Server {
     fn start() -> Self {
+        Self::start_with(&[])
+    }
+
+    fn start_with(extra: &[String]) -> Self {
+        let mut args = vec!["lsp".to_owned(), "--stdio".to_owned()];
+        args.extend(extra.iter().cloned());
         let mut child = Command::new(env!("CARGO_BIN_EXE_fugue"))
-            .args(["lsp", "--stdio"])
+            .args(&args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -301,5 +307,57 @@ fn lsp_provides_completion_hover_definition_and_symbols() {
     assert!(labels.contains(&"Constant"), "{completion}");
     assert!(labels.contains(&"Identity"), "{completion}");
 
+    server.close();
+}
+
+#[test]
+fn lsp_runs_package_declared_house_validator() {
+    use std::path::PathBuf;
+
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let library = repo.join("lib").to_string_lossy().into_owned();
+    let house = repo
+        .join("examples/house-rules")
+        .to_string_lossy()
+        .into_owned();
+    let mut server = Server::start_with(&[
+        "--package-root".to_owned(),
+        library,
+        "--package".to_owned(),
+        format!("house={house}"),
+    ]);
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"capabilities": {}}
+    }));
+    let _ = server.until(|message| message.get("id") == Some(&json!(1)));
+    server.send(&json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+
+    let uri = "file:///tmp/fugue-lsp-house-rule.fugue";
+    let text = include_str!("../../../examples/house-rule.fugue");
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+            "textDocument": {
+                "uri": uri,
+                "languageId": "fugue",
+                "version": 1,
+                "text": text
+            }
+        }
+    }));
+    let diagnostics = server
+        .until(|message| message.get("method") == Some(&json!("textDocument/publishDiagnostics")));
+    let codes = diagnostics
+        .pointer("/params/diagnostics")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|diagnostic| diagnostic.get("code").and_then(Value::as_str))
+        .collect::<Vec<_>>();
+    assert!(codes.contains(&"E_HOUSE_PANEL_TITLE"), "{diagnostics}");
     server.close();
 }
