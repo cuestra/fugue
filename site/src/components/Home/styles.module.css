@@ -127,11 +127,15 @@
 }
 
 .codeDots span:first-child {
-  background: #f59e0b;
+  background: #00d9ee;
 }
 
 .codeDots span:nth-child(2) {
-  background: #14b8a6;
+  background: #526cf5;
+}
+
+.codeDots span:nth-child(3) {
+  background: #a34cf5;
 }
 
 .codeFilename {

@@ -1,11 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Fugue">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#111827"/>
-      <stop offset="1" stop-color="#0b4b57"/>
-    </linearGradient>
-  </defs>
-  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
-  <path d="M13 21h25c7 0 7 10 0 10H24" fill="none" stroke="#fbbf24" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M51 43H26c-7 0-7-10 0-10h14" fill="none" stroke="#5eead4" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Fugue logo">
+<defs>
+<linearGradient id="top" x1="0" y1="1" x2=".8" y2="0" gradientUnits="objectBoundingBox"><stop stop-color="#526cf5"/><stop offset=".55" stop-color="#08b5ef"/><stop offset="1" stop-color="#00d9ee"/></linearGradient>
+<linearGradient id="middle" x1="0" y1="1" x2=".8" y2="0"><stop stop-color="#a34cf5"/><stop offset=".55" stop-color="#6960f5"/><stop offset="1" stop-color="#258cf4"/></linearGradient>
+<linearGradient id="bottom" x1="0" y1="1" x2=".8" y2="0"><stop stop-color="#dc32f4"/><stop offset="1" stop-color="#8239ef"/></linearGradient>
+</defs>
+<g transform="translate(-132 -53) scale(1.02)">
+<path fill="url(#bottom)" d="M263 960 C302 805 359 716 475 684 C522 671 559 675 586 643 L558 744 C540 801 489 787 429 811 C355 838 305 893 263 960Z"/>
+<path fill="url(#middle)" d="M292 832 C321 714 331 624 379 563 C435 492 513 449 607 453 C749 456 869 502 952 428 C925 541 878 603 792 602 C701 602 632 580 563 584 C448 588 352 667 292 832Z"/>
+<path fill="url(#top)" d="M350 585 C376 496 393 410 424 361 C480 270 574 231 664 233 C817 236 939 280 1026 203 C1004 323 953 387 866 386 C780 385 704 362 635 365 C509 367 414 450 350 585Z"/>
+</g>
 </svg>
