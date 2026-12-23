@@ -1,0 +1,75 @@
+/**
+ * Global styles for the Fugue documentation site.
+ * Docusaurus/Infima theme variables: https://docusaurus.io/docs/styling-layout
+ */
+
+:root {
+  --ifm-color-primary: #0b7285;
+  --ifm-color-primary-dark: #0a6677;
+  --ifm-color-primary-darker: #095f6f;
+  --ifm-color-primary-darkest: #074e5b;
+  --ifm-color-primary-light: #0d7f93;
+  --ifm-color-primary-lighter: #0e879c;
+  --ifm-color-primary-lightest: #1198b0;
+  --ifm-background-color: #ffffff;
+  --ifm-background-surface-color: #f8fafc;
+  --ifm-card-background-color: #ffffff;
+  --ifm-navbar-background-color: rgba(255, 255, 255, 0.92);
+  --ifm-footer-background-color: #0b1220;
+  --ifm-font-family-base:
+    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    sans-serif;
+  --ifm-font-family-monospace:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
+    monospace;
+  --ifm-code-font-size: 92%;
+  --ifm-navbar-shadow: 0 1px 0 rgba(15, 23, 42, 0.08);
+  --docusaurus-highlighted-code-line-bg: rgba(15, 23, 42, 0.08);
+}
+
+[data-theme='dark'] {
+  --ifm-color-primary: #4dd4e8;
+  --ifm-color-primary-dark: #2ecbe2;
+  --ifm-color-primary-darker: #20c6df;
+  --ifm-color-primary-darkest: #0aa4bc;
+  --ifm-color-primary-light: #6cddeb;
+  --ifm-color-primary-lighter: #7ae0ed;
+  --ifm-color-primary-lightest: #a8ebf4;
+  --ifm-background-color: #0b1220;
+  --ifm-background-surface-color: #111a2e;
+  --ifm-card-background-color: #111a2e;
+  --ifm-navbar-background-color: rgba(11, 18, 32, 0.92);
+  --ifm-footer-background-color: #070c16;
+  --ifm-navbar-shadow: 0 1px 0 rgba(255, 255, 255, 0.08);
+  --docusaurus-highlighted-code-line-bg: rgba(255, 255, 255, 0.1);
+}
+
+.navbar {
+  backdrop-filter: saturate(180%) blur(12px);
+}
+
+.navbar__title {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.navbar__logo {
+  height: 2rem;
+  width: 2rem;
+}
+
+.footer {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.footer__title {
+  color: #cbd5e1;
+}
+
+.footer__link-item {
+  color: #94a3b8;
+}
+
+.footer__link-item:hover {
+  color: #ffffff;
+}
