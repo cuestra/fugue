@@ -279,7 +279,10 @@ literals are `F64` unless a time unit is supplied (`ms` and `s` produce
 `Duration`). Records and deterministic lists are constructed with
 `Record { field: expr; ... }` and `[expr, ...]`; `Some`, `None`, `Ok` and `Err`
 construct optional and result values. `None` requires an expected `Option`
-type from its binding, field, argument or return context.
+type from its binding, field, argument or return context. A record field may
+declare a default expression (`field: Type = expr;`); a constructor may omit
+such a field and the checked default value is used. Defaults are type-checked
+against the field type like explicit constructor values.
 
 Name lookup first searches functions and records declared by the current
 package, then explicit `package::name` references, and otherwise a unique

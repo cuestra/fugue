@@ -2472,3 +2472,111 @@ on go {
     assert_eq!(diagnostic["location"]["column"], 1);
     assert!(diagnostic["location"]["end_line"].as_u64().unwrap() >= 7);
 }
+
+#[test]
+fn validator_diagnostics_report_structure_and_manifest_locations() {
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/validators/scene.fugue");
+    let (code, stdout, stderr) = run(
+        &[
+            "check",
+            fixture.to_str().unwrap(),
+            "--package-root",
+            library.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("  --> "), "{stdout}");
+    assert!(stdout.contains("scene.fugue:"), "{stdout}");
+
+    let (code, stdout, stderr) = run(
+        &[
+            "check",
+            fixture.to_str().unwrap(),
+            "--package-root",
+            library.to_str().unwrap(),
+            "--json",
+        ],
+        None,
+    );
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    let value: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["ok"], false);
+    let diagnostics = value["diagnostics"].as_array().unwrap();
+    let scene = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic["code"] == "E_SCENE_SCHEMA")
+        .expect("scene diagnostic");
+    let location = &scene["location"];
+    assert!(
+        location["file"].as_str().unwrap().ends_with("scene.fugue"),
+        "{scene}"
+    );
+    assert!(location["line"].as_u64().unwrap() > 0);
+    assert!(location["end_column"].as_u64().unwrap() > 0);
+
+    let badvalidator =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/validators/badvalidator");
+    let (code, stdout, stderr) = run(
+        &[
+            "check",
+            "-",
+            "--package-root",
+            library.to_str().unwrap(),
+            "--package",
+            &format!("badvalidator={}", badvalidator.display()),
+            "--json",
+        ],
+        Some("node foh;\n@foh signal level: Signal<F64> = 0.0;\n"),
+    );
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    let value: Value = serde_json::from_str(&stdout).unwrap();
+    let diagnostic = value["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|diagnostic| diagnostic["code"] == "E_VALIDATOR_MISSING")
+        .expect("validator diagnostic");
+    let location = &diagnostic["location"];
+    assert!(
+        location["file"]
+            .as_str()
+            .unwrap()
+            .ends_with("badvalidator/fugue.toml"),
+        "{diagnostic}"
+    );
+    assert_eq!(location["line"], 10, "{diagnostic}");
+    assert_eq!(location["column"], 1, "{diagnostic}");
+    assert_eq!(location["end_line"], 10, "{diagnostic}");
+}
+
+#[test]
+fn check_json_reports_manifest_locations() {
+    let root = std::env::temp_dir().join(format!("fugue-cli-badmanifest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("fugue.toml"), "[package\nname = \"bad\"\n").unwrap();
+    let (code, stdout, stderr) = run(
+        &[
+            "check",
+            "-",
+            "--package",
+            &format!("bad={}", root.display()),
+            "--json",
+        ],
+        Some("signal level: Signal<F64> = 0.0;\n"),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(code, 2, "stdout: {stdout}\nstderr: {stderr}");
+    let value: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["ok"], false);
+    let diagnostic = &value["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "E_PACKAGE");
+    assert!(
+        diagnostic["file"].as_str().unwrap().ends_with("fugue.toml"),
+        "{diagnostic}"
+    );
+    assert!(diagnostic["location"]["line"].as_u64().unwrap() > 0);
+}

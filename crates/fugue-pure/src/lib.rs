@@ -70,6 +70,7 @@ struct RecordDef {
     name: String,
     package: String,
     fields: BTreeMap<String, TypeExpr>,
+    defaults: BTreeMap<String, Expr>,
 }
 
 #[derive(Clone, Debug)]
@@ -109,6 +110,16 @@ fn build_world<R: PureRegistry + ?Sized>(registry: &R) -> World {
                     .fields
                     .iter()
                     .map(|field| (field.name.clone(), field.ty.clone()))
+                    .collect(),
+                defaults: record
+                    .fields
+                    .iter()
+                    .filter_map(|field| {
+                        field
+                            .default
+                            .clone()
+                            .map(|default| (field.name.clone(), default))
+                    })
                     .collect(),
             },
         );
@@ -1324,14 +1335,31 @@ impl<'a> Checker<'a> {
                     seen.insert(field.name.clone(), ());
                     typed_fields.push((field.name.clone(), value));
                 }
-                for name in record.fields.keys() {
-                    if !seen.contains_key(name) {
+                for (name, field_ty_expr) in &record.fields {
+                    if seen.contains_key(name) {
+                        continue;
+                    }
+                    let Some(default_expr) = record.defaults.get(name) else {
                         return Err(self.error(
                             "E_PURE_TYPE",
                             format!("record `{}` is missing field `{name}`", record.name),
                             *span,
                         ));
+                    };
+                    let field_ty = self.env.resolve_type(&record.package, field_ty_expr)?;
+                    let value = self.check_expr(default_expr, Some(&field_ty))?;
+                    if value.ty != field_ty {
+                        return Err(self.error(
+                            "E_PURE_TYPE",
+                            format!(
+                                "field `{name}` default is {} but field type is {}",
+                                value.ty.name(),
+                                field_ty.name()
+                            ),
+                            default_expr.span(),
+                        ));
                     }
+                    typed_fields.push((name.clone(), value));
                 }
                 Ok(PureExpr {
                     ty: PureType::Record(record_key),

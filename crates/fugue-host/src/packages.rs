@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 
 use fugue_compiler::ast::Item;
 use fugue_compiler::{PackageRegistry, ValidatorDeclaration, parse};
+use fugue_ir::SourceSpan;
 use fugue_sdk::NativeModuleDescriptor;
 use semver::{Version, VersionReq};
 use toml::Value;
@@ -25,6 +26,60 @@ pub struct PackageOptions {
     pub roots: Vec<String>,
     pub lockfile: Option<String>,
     pub locked: bool,
+}
+
+/// A package manifest, lock, dependency or native-module failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackageDiagnostic {
+    pub code: &'static str,
+    pub message: String,
+    /// Manifest or lock file path when the failure belongs to one.
+    pub file: Option<String>,
+    pub location: Option<SourceSpan>,
+}
+
+impl PackageDiagnostic {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            code: "E_PACKAGE",
+            message: message.into(),
+            file: None,
+            location: None,
+        }
+    }
+
+    pub fn with_file(mut self, file: impl Into<String>) -> Self {
+        self.file = Some(file.into());
+        self
+    }
+
+    pub fn with_location(mut self, location: Option<SourceSpan>) -> Self {
+        if let Some(location) = &location {
+            self.file = Some(location.file.clone());
+        }
+        self.location = location;
+        self
+    }
+}
+
+impl std::fmt::Display for PackageDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for PackageDiagnostic {}
+
+impl From<String> for PackageDiagnostic {
+    fn from(message: String) -> Self {
+        Self::new(message)
+    }
+}
+
+impl From<PackageDiagnostic> for String {
+    fn from(diagnostic: PackageDiagnostic) -> Self {
+        diagnostic.message
+    }
 }
 
 /// One source package held entirely in memory.
@@ -189,7 +244,7 @@ struct LockFile {
 }
 
 /// Discover, resolve, check and load packages for one source file.
-pub fn load(file: &str, options: &PackageOptions) -> Result<PackageRegistry, String> {
+pub fn load(file: &str, options: &PackageOptions) -> Result<PackageRegistry, PackageDiagnostic> {
     load_with_modules(file, options, &[])
 }
 
@@ -197,7 +252,7 @@ pub fn load_with_modules(
     file: &str,
     options: &PackageOptions,
     modules: &[NativeModuleDescriptor],
-) -> Result<PackageRegistry, String> {
+) -> Result<PackageRegistry, PackageDiagnostic> {
     let resolution = resolve(file, options, true, modules)?;
     let mut registry = PackageRegistry::stdlib();
     for candidate in resolution.candidates.values() {
@@ -218,7 +273,7 @@ pub fn load_with_modules(
 pub fn load_memory(
     packages: &[MemoryPackage],
     modules: &[NativeModuleDescriptor],
-) -> Result<PackageRegistry, String> {
+) -> Result<PackageRegistry, PackageDiagnostic> {
     register_memory(&resolve_memory(packages, modules)?)
 }
 
@@ -228,15 +283,17 @@ pub fn load_memory_locked(
     packages: &[MemoryPackage],
     lock: &str,
     modules: &[NativeModuleDescriptor],
-) -> Result<PackageRegistry, String> {
+) -> Result<PackageRegistry, PackageDiagnostic> {
     let candidates = resolve_memory(packages, modules)?;
     let expected = memory_lock(&candidates, modules)?;
-    let actual = LockFile::parse(lock, Path::new(LOCKFILE))?;
+    let actual = LockFile::parse(lock, Path::new(LOCKFILE))
+        .map_err(|message| PackageDiagnostic::new(message).with_file(LOCKFILE))?;
     if expected != actual {
-        return Err(format!(
+        return Err(PackageDiagnostic::new(format!(
             "`{LOCKFILE}` does not match the packages: {}",
             lock_difference(&expected, &actual)
-        ));
+        ))
+        .with_file(LOCKFILE));
     }
     register_memory(&candidates)
 }
@@ -245,7 +302,7 @@ pub fn load_memory_locked(
 pub fn lock_memory(
     packages: &[MemoryPackage],
     modules: &[NativeModuleDescriptor],
-) -> Result<String, String> {
+) -> Result<String, PackageDiagnostic> {
     Ok(memory_lock(&resolve_memory(packages, modules)?, modules)?.to_toml())
 }
 
@@ -257,7 +314,7 @@ pub fn read_with_modules(
     options: &PackageOptions,
     modules: &[NativeModuleDescriptor],
     root: &str,
-) -> Result<Vec<MemoryPackage>, String> {
+) -> Result<Vec<MemoryPackage>, PackageDiagnostic> {
     let read = |path: &Path| {
         std::fs::read_to_string(path)
             .map_err(|error| format!("cannot read `{}`: {error}", path.display()))
@@ -307,7 +364,7 @@ pub fn read_with_modules(
 }
 
 /// The name and version in a directory package's manifest.
-pub fn identity(package: &MemoryPackage) -> Result<(String, String), String> {
+pub fn identity(package: &MemoryPackage) -> Result<(String, String), PackageDiagnostic> {
     let manifest = parse_manifest(
         package.manifest.as_deref().unwrap_or_default(),
         &package_manifest_display(&package.root),
@@ -318,7 +375,7 @@ pub fn identity(package: &MemoryPackage) -> Result<(String, String), String> {
 fn resolve_memory(
     packages: &[MemoryPackage],
     modules: &[NativeModuleDescriptor],
-) -> Result<BTreeMap<String, MemoryCandidate>, String> {
+) -> Result<BTreeMap<String, MemoryCandidate>, PackageDiagnostic> {
     let mut candidates: BTreeMap<String, MemoryCandidate> = BTreeMap::new();
     for package in packages {
         let candidate = memory_candidate(package)?;
@@ -326,7 +383,8 @@ fn resolve_memory(
             return Err(format!(
                 "package `{}` is defined twice in memory (`{}` and `{}`)",
                 candidate.name, existing.source, candidate.source
-            ));
+            )
+            .into());
         }
         candidates.insert(candidate.name.clone(), candidate);
     }
@@ -337,7 +395,7 @@ fn resolve_memory(
 
 fn register_memory(
     candidates: &BTreeMap<String, MemoryCandidate>,
-) -> Result<PackageRegistry, String> {
+) -> Result<PackageRegistry, PackageDiagnostic> {
     let mut registry = PackageRegistry::stdlib();
     for candidate in candidates.values() {
         registry
@@ -348,7 +406,7 @@ fn register_memory(
     Ok(registry)
 }
 
-fn memory_candidate(package: &MemoryPackage) -> Result<MemoryCandidate, String> {
+fn memory_candidate(package: &MemoryPackage) -> Result<MemoryCandidate, PackageDiagnostic> {
     if let Some(manifest_text) = &package.manifest {
         let manifest_path = package_manifest_display(&package.root);
         let manifest = parse_manifest(manifest_text, &manifest_path)?;
@@ -357,7 +415,8 @@ fn memory_candidate(package: &MemoryPackage) -> Result<MemoryCandidate, String> 
                 return Err(format!(
                     "package manifest `{manifest_path}` is named `{}`, not `{expected}`",
                     manifest.name
-                ));
+                )
+                .into());
             }
             Some(expected) => expected.clone(),
             None => manifest.name.clone(),
@@ -393,7 +452,8 @@ fn memory_candidate(package: &MemoryPackage) -> Result<MemoryCandidate, String> 
             return Err(format!(
                 "package `{name}` in `{}` exports no `.fugue` files",
                 package.root
-            ));
+            )
+            .into());
         }
         let files = selected
             .into_iter()
@@ -419,12 +479,14 @@ fn memory_candidate(package: &MemoryPackage) -> Result<MemoryCandidate, String> 
             return Err(format!(
                 "package `{name}` in `{}` exports no `.fugue` files",
                 package.root
-            ));
+            )
+            .into());
         };
         if entries.next().is_some() {
             return Err(format!(
                 "package `{name}` without `fugue.toml` must contain exactly one source file"
-            ));
+            )
+            .into());
         }
         let source_label = if package.root.is_empty() {
             path.clone()
@@ -501,7 +563,7 @@ pub struct PackageReport {
 }
 
 /// Resolve packages without failing on a stale lock, for introspection.
-pub fn report(file: &str, options: &PackageOptions) -> Result<PackageReport, String> {
+pub fn report(file: &str, options: &PackageOptions) -> Result<PackageReport, PackageDiagnostic> {
     report_with_modules(file, options, &[])
 }
 
@@ -509,7 +571,7 @@ pub fn report_with_modules(
     file: &str,
     options: &PackageOptions,
     modules: &[NativeModuleDescriptor],
-) -> Result<PackageReport, String> {
+) -> Result<PackageReport, PackageDiagnostic> {
     let candidates = discover(file, options)?;
     validate_dependencies(&candidates)?;
     validate_native(&candidates, modules)?;
@@ -548,7 +610,7 @@ pub fn report_with_modules(
 }
 
 /// Resolve packages and write or replace `fugue.lock`.
-pub fn write_lock(file: &str, options: &PackageOptions) -> Result<PathBuf, String> {
+pub fn write_lock(file: &str, options: &PackageOptions) -> Result<PathBuf, PackageDiagnostic> {
     write_lock_with_modules(file, options, &[])
 }
 
@@ -556,7 +618,7 @@ pub fn write_lock_with_modules(
     file: &str,
     options: &PackageOptions,
     modules: &[NativeModuleDescriptor],
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, PackageDiagnostic> {
     let resolution = resolve(file, options, false, modules)?;
     let lock_path = resolution.lock_path.clone().ok_or_else(|| {
         "cannot determine where to write fugue.lock; pass `--lockfile PATH`".to_owned()
@@ -578,24 +640,30 @@ fn resolve(
     options: &PackageOptions,
     verify_lock: bool,
     modules: &[NativeModuleDescriptor],
-) -> Result<Resolution, String> {
+) -> Result<Resolution, PackageDiagnostic> {
     let candidates = discover(file, options)?;
     validate_dependencies(&candidates)?;
     validate_native(&candidates, modules)?;
     let lock_path = locate_lock(file, options, !verify_lock);
     if verify_lock {
         if let Some(path) = &lock_path {
-            let expected = lock_for(&candidates, path, modules)?;
-            let actual = LockFile::read(path)?;
+            let lock_file = path.to_string_lossy().into_owned();
+            let expected = lock_for(&candidates, path, modules)
+                .map_err(|message| PackageDiagnostic::new(message).with_file(&lock_file))?;
+            let actual = LockFile::read(path)
+                .map_err(|message| PackageDiagnostic::new(message).with_file(&lock_file))?;
             if expected != actual {
-                return Err(format!(
+                return Err(PackageDiagnostic::new(format!(
                     "`{}` is out of date: {}\nrun `fugue lock` to update it",
                     path.display(),
                     lock_difference(&expected, &actual)
-                ));
+                ))
+                .with_file(lock_file));
             }
         } else if options.locked {
-            return Err("`--locked` requires a fugue.lock; run `fugue lock` first".to_owned());
+            return Err("`--locked` requires a fugue.lock; run `fugue lock` first"
+                .to_owned()
+                .into());
         }
     }
     Ok(Resolution {
@@ -604,7 +672,10 @@ fn resolve(
     })
 }
 
-fn discover(file: &str, options: &PackageOptions) -> Result<BTreeMap<String, Candidate>, String> {
+fn discover(
+    file: &str,
+    options: &PackageOptions,
+) -> Result<BTreeMap<String, Candidate>, PackageDiagnostic> {
     let mut candidates = BTreeMap::new();
     let is_path = is_source_path(file);
     let mut bases = Vec::new();
@@ -628,7 +699,7 @@ fn discover(file: &str, options: &PackageOptions) -> Result<BTreeMap<String, Can
             .split_once('=')
             .expect("package syntax is checked by the CLI");
         if path.is_empty() || name.is_empty() {
-            return Err(format!("package `{spec}` must be NAME=FILE|DIR"));
+            return Err(format!("package `{spec}` must be NAME=FILE|DIR").into());
         }
         let path = Path::new(path);
         if path.is_dir() {
@@ -636,10 +707,9 @@ fn discover(file: &str, options: &PackageOptions) -> Result<BTreeMap<String, Can
         } else if path.is_file() {
             add_file_package(name, path, &mut candidates)?;
         } else {
-            return Err(format!(
-                "package `{name}` path `{}` does not exist",
-                path.display()
-            ));
+            return Err(
+                format!("package `{name}` path `{}` does not exist", path.display()).into(),
+            );
         }
     }
     Ok(candidates)
@@ -653,7 +723,7 @@ fn add_root(
     candidates: &mut BTreeMap<String, Candidate>,
     required: bool,
     replace: bool,
-) -> Result<(), String> {
+) -> Result<(), PackageDiagnostic> {
     if root.join(MANIFEST).is_file() {
         add_package_dir(root, None, replace, candidates)?;
         for child in package_dirs(root, 3)? {
@@ -663,7 +733,7 @@ fn add_root(
     }
     if !root.is_dir() {
         if required {
-            return Err(format!("package root `{}` does not exist", root.display()));
+            return Err(format!("package root `{}` does not exist", root.display()).into());
         }
         return Ok(());
     }
@@ -709,7 +779,7 @@ fn add_package_dir(
     expected_name: Option<&str>,
     explicit: bool,
     candidates: &mut BTreeMap<String, Candidate>,
-) -> Result<(), String> {
+) -> Result<(), PackageDiagnostic> {
     let manifest = load_manifest(directory)?;
     let name = expected_name.unwrap_or(&manifest.name);
     if let Some(expected) = expected_name
@@ -719,17 +789,19 @@ fn add_package_dir(
             "package manifest `{}` is named `{}`, not `{expected}`",
             directory.join(MANIFEST).display(),
             manifest.name
-        ));
+        )
+        .into());
     }
     let files = package_files(directory, &manifest.modules)?;
     if files.is_empty() {
         return Err(format!(
             "package `{name}` in `{}` exports no `.fugue` files",
             directory.display()
-        ));
+        )
+        .into());
     }
     let modules = module_names(&files)?;
-    insert_candidate(
+    Ok(insert_candidate(
         candidates,
         Candidate {
             name: name.to_owned(),
@@ -742,7 +814,7 @@ fn add_package_dir(
             validators: manifest.validators,
         },
         explicit,
-    )
+    )?)
 }
 
 fn add_file_package(
@@ -800,16 +872,32 @@ struct Manifest {
     validators: Vec<ValidatorDeclaration>,
 }
 
-fn load_manifest(directory: &Path) -> Result<Manifest, String> {
+fn load_manifest(directory: &Path) -> Result<Manifest, PackageDiagnostic> {
     let path = directory.join(MANIFEST);
     let text = std::fs::read_to_string(&path)
         .map_err(|error| format!("cannot read `{}`: {error}", path.display()))?;
     parse_manifest(&text, &path.to_string_lossy())
 }
 
-fn parse_manifest(text: &str, path: &str) -> Result<Manifest, String> {
-    let value: Value =
-        toml::from_str(text).map_err(|error| format!("invalid `{path}`: {error}"))?;
+fn parse_manifest(text: &str, path: &str) -> Result<Manifest, PackageDiagnostic> {
+    parse_manifest_inner(text, path).map_err(|error| {
+        if error.file.is_some() {
+            error
+        } else {
+            error.with_file(path)
+        }
+    })
+}
+
+fn parse_manifest_inner(text: &str, path: &str) -> Result<Manifest, PackageDiagnostic> {
+    let value: Value = toml::from_str(text).map_err(|error| {
+        let location = error
+            .span()
+            .map(|span| manifest_location(path, text, span.start, span.end));
+        PackageDiagnostic::new(format!("invalid `{path}`: {error}"))
+            .with_file(path)
+            .with_location(location)
+    })?;
     let package = value
         .get("package")
         .and_then(Value::as_table)
@@ -820,7 +908,7 @@ fn parse_manifest(text: &str, path: &str) -> Result<Manifest, String> {
         .ok_or_else(|| format!("`{path}` [package] has no name"))?
         .to_owned();
     if name.trim().is_empty() {
-        return Err(format!("`{path}` [package].name must not be empty"));
+        return Err(format!("`{path}` [package].name must not be empty").into());
     }
     let version = package
         .get("version")
@@ -894,7 +982,7 @@ fn parse_manifest(text: &str, path: &str) -> Result<Manifest, String> {
         })
         .transpose()?
         .unwrap_or_default();
-    let validators = parse_validators(&value, path, &name)?;
+    let validators = parse_validators(&value, text, path, &name)?;
     Ok(Manifest {
         name,
         version,
@@ -905,22 +993,58 @@ fn parse_manifest(text: &str, path: &str) -> Result<Manifest, String> {
     })
 }
 
+fn manifest_location(path: &str, text: &str, offset: usize, end_offset: usize) -> SourceSpan {
+    let line_col = |offset: usize| -> (u32, u32) {
+        let offset = offset.min(text.len());
+        let before = &text[..offset];
+        let line = before.bytes().filter(|byte| *byte == b'\n').count() as u32 + 1;
+        let line_start = before.rfind('\n').map_or(0, |index| index + 1);
+        let column = text[line_start..offset].chars().count() as u32 + 1;
+        (line, column)
+    };
+    let (line, column) = line_col(offset);
+    let (end_line, end_column) = line_col(end_offset.max(offset));
+    SourceSpan {
+        file: path.to_owned(),
+        line,
+        column,
+        end_line,
+        end_column,
+    }
+}
+
 fn parse_validators(
     manifest: &Value,
+    text: &str,
     path: &str,
     package: &str,
-) -> Result<Vec<ValidatorDeclaration>, String> {
+) -> Result<Vec<ValidatorDeclaration>, PackageDiagnostic> {
     let Some(entries) = manifest.get("validators") else {
         return Ok(Vec::new());
     };
-    let entries = entries
-        .as_array()
-        .ok_or_else(|| format!("`{path}` [[validators]] must be an array of tables"))?;
+    let entries = entries.as_array().ok_or_else(|| {
+        PackageDiagnostic::new(format!(
+            "`{path}` [[validators]] must be an array of tables"
+        ))
+        .with_file(path)
+    })?;
+    let table_offsets = text
+        .match_indices("[[validators]]")
+        .map(|(offset, _)| offset)
+        .collect::<Vec<_>>();
     let mut validators = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
+        let source = table_offsets
+            .get(index)
+            .map(|offset| manifest_location(path, text, *offset, *offset + "[[validators]]".len()));
+        let at = |message: String| {
+            PackageDiagnostic::new(message)
+                .with_file(path)
+                .with_location(source.clone())
+        };
         let table = entry
             .as_table()
-            .ok_or_else(|| format!("`{path}` validators[{index}] must be a table"))?;
+            .ok_or_else(|| at(format!("`{path}` validators[{index}] must be a table")))?;
         let required = |field: &str| -> Result<String, String> {
             let value = table
                 .get(field)
@@ -957,11 +1081,12 @@ fn parse_validators(
         };
         validators.push(ValidatorDeclaration {
             package: package.to_owned(),
-            name: required("name")?,
-            function: required("function")?,
-            schema: optional("schema")?,
-            asset: optional("asset")?,
+            name: required("name").map_err(&at)?,
+            function: required("function").map_err(&at)?,
+            schema: optional("schema").map_err(&at)?,
+            asset: optional("asset").map_err(&at)?,
             order,
+            source,
         });
     }
     Ok(validators)
