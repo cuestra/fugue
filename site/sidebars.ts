@@ -34,7 +34,16 @@ const sidebars: SidebarsConfig = {
       type: 'category',
       label: 'Cookbook',
       link: {type: 'doc', id: 'cookbook/index'},
-      items: [],
+      items: [
+        'cookbook/trigger-sound-on-presence',
+        'cookbook/schedule-and-cancel-cue-sequence',
+        'cookbook/hold-state-across-events',
+        'cookbook/test-timing-with-virtual-time',
+        'cookbook/bind-simple-lights-to-a-venue',
+        'cookbook/build-an-operator-control-panel',
+        'cookbook/add-a-house-validation-rule',
+        'cookbook/deploy-a-show-to-one-node',
+      ],
     },
   ],
 };
