@@ -14,10 +14,12 @@ handler, and expose the committed value as a signal.
 
 ## Prerequisites
 
-- A checkout of the Fugue repository and a Rust toolchain. Run the commands from
-  the repository root.
-- No external assets or extra packages are required; `time::after` and
-  `demo.clamp` come from the built-in CLI registry.
+- The installed `fugue` CLI (`cargo install fugue-lang`, Rust 1.97.1 or
+  newer). Run the commands from the root of a clone of
+  [`cuestra/fugue`](https://github.com/cuestra/fugue), or a directory with the
+  named example files in the same relative paths.
+- The example file from the repository clone. No external assets or extra
+  packages are required; `time::after` and `demo.clamp` are built in.
 
 ## Source
 
@@ -29,7 +31,7 @@ The complete example is `examples/stateful-counter.fugue`:
 ## Command
 
 ```sh
-cargo run -q -p fugue-lang --bin fugue -- run examples/stateful-counter.fugue --virtual
+fugue run examples/stateful-counter.fugue --virtual
 ```
 
 ## Expected output

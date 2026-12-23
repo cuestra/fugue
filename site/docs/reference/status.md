@@ -88,8 +88,9 @@ lower faithfully:
 - Only the `Audio` asset kind is built into the core language/CLI registry along
   with the lighting package's `Gdtf` kind. Other asset kinds need a native host
   module that registers them.
-- The source checkout is currently the supported way to run the CLI; prebuilt
-  release binaries are not available yet.
+- Install the CLI with `cargo install fugue-lang` (Rust 1.97.1 or newer). The
+  installed binary includes the bundled source packages; add
+  `--features cpal-backend` to the install command for real audio output.
 
 See [Diagnostics and CLI](/reference/diagnostics-cli/) for diagnostic codes,
 JSON shapes and the command surface.

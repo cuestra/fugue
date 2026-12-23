@@ -11,6 +11,7 @@
     "clear": "docusaurus clear",
     "serve": "docusaurus serve",
     "check:snippets": "node scripts/check-snippets.mjs",
+    "check:commands": "node scripts/check-docs-commands.mjs",
     "test:snippets": "node --test scripts/remark-example-code.test.mjs",
     "check:examples": "node scripts/check-examples.mjs",
     "test:docs-guards": "node scripts/check-docs-guards.mjs",

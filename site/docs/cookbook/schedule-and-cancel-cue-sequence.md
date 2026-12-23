@@ -14,10 +14,12 @@ have not yet run when a stop or leave event arrives.
 
 ## Prerequisites
 
-- A checkout of the Fugue repository and a Rust toolchain. Run the commands from
-  the repository root.
+- The installed `fugue` CLI (`cargo install fugue-lang`, Rust 1.97.1 or
+  newer). Run the commands from the root of a clone of
+  [`cuestra/fugue`](https://github.com/cuestra/fugue), or a directory with the
+  named example files in the same relative paths.
 - The bundled `time` source package, which provides `time::Sequence` and
-  `time::Step`.
+  `time::Step`, plus the example files from the repository clone.
 
 ## Source
 
@@ -36,8 +38,8 @@ Cancelling the remaining steps from a stop event is
 ## Command
 
 ```sh
-cargo run -q -p fugue-lang --bin fugue -- run examples/sequence-action.fugue --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/sequence-cancel.fugue --virtual
+fugue run examples/sequence-action.fugue --virtual
+fugue run examples/sequence-cancel.fugue --virtual
 ```
 
 ## Expected output

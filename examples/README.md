@@ -1,6 +1,12 @@
 # Fugue examples
 
-These files use the built-in `demo` registry supplied by `fugue-lang`.
+These files use the built-in `demo` registry supplied by `fugue-lang`. Install
+the CLI from crates.io with `cargo install fugue-lang` (Rust 1.97.1 or newer);
+add `--features cpal-backend` for real audio output.
+
+Contributors building from a source checkout can use
+`cargo build -p fugue-lang --bin fugue --locked` and replace `fugue` below with
+`cargo run -q -p fugue-lang --bin fugue --`.
 
 The completed docs tutorial project is in
 [`tutorial/presence-thunder/`](tutorial/presence-thunder/); its README has the
@@ -52,47 +58,47 @@ check, test and virtual-run commands.
 | `package-user.fugue` | Uses a module from `lib/gain.fugue` through `--package lib=...`. |
 | `stdlib.fugue` | Uses `std::{Constant, Identity}` from the `lib/fugue/std` source package through a `use` directive. |
 
-Run them from the repository root:
+With `fugue` installed, run them from the repository root:
 
 ```sh
-cargo run -q -p fugue-lang --bin fugue -- check examples/basic-level.fugue
-cargo run -q -p fugue-lang --bin fugue -- inspect examples/clocked-edge.fugue
-cargo run -q -p fugue-lang --bin fugue -- build examples/two-node-latest.fugue --json
-cargo run -q -p fugue-lang --bin fugue -- inspect examples/audio-lighting.fugue
-cargo run -q -p fugue-lang --bin fugue -- run examples/audio-lighting.fugue
-cargo run -q -p fugue-lang --bin fugue -- run examples/basic-level.fugue --input level=2
-cargo run -q -p fugue-lang --bin fugue -- run examples/events.fugue --input level=0.5 --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/effect-action.fugue --input level=0.5 --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/sequence-action.fugue --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/sequence-cancel.fugue --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/timer-event.fugue --advance 1.1s --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/stateful-counter.fugue --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/scalar-math.fugue --virtual
-cargo run -q -p fugue-lang --bin fugue -- inspect examples/scene-structure.fugue
-cargo run -q -p fugue-lang --bin fugue -- check examples/spatial-transform.fugue --package-root lib
-cargo run -q -p fugue-lang --bin fugue -- check examples/spatial-scene.fugue --package-root lib
-cargo run -q -p fugue-lang --bin fugue -- sim examples/spatial-aim.fugue --virtual
-cargo run -q -p fugue-lang --bin fugue -- check examples/lighting-hybrid.fugue --package-root lib
-cargo run -q -p fugue-lang --bin fugue -- sim examples/lighting-hybrid.fugue --package-root lib --asset-root examples/assets
-cargo run -q -p fugue-lang --bin fugue -- sim examples/lighting-hybrid.fugue --package-root lib --asset-root examples/assets --sacn 127.0.0.1:5568
-cargo run -q -p fugue-lang --bin fugue -- run examples/lighting-bound.fugue --venue examples/venue-a.fugue --asset-root examples/assets --virtual
-cargo run -q -p fugue-lang --bin fugue -- preflight examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib
-cargo run -q -p fugue-lang --bin fugue -- preflight examples/haunted-room.fugue --venue examples/venue-haunted-room-simulated.fugue --asset-root examples/assets --package-root lib
-cargo run -q -p fugue-lang --bin fugue -- preflight examples/haunted-room.fugue --venue examples/venue-haunted-room-pi.fugue --asset-root examples/assets --package-root lib
-cargo run -q -p fugue-lang --bin fugue -- sim examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib
-cargo run -q -p fugue-lang --bin fugue -- run examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib --virtual --sacn 127.0.0.1:5568
-cargo run -q -p fugue-lang --bin fugue -- run examples/presence.fugue --package-root lib --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/one-shot-sound.fugue --package-root lib --asset-root examples/assets --virtual
-cargo run -q -p fugue-lang --bin fugue -- sim examples/lighting-bound.fugue --venue examples/venue-b.fugue --asset-root examples/assets
-cargo run -q -p fugue-lang --bin fugue -- preflight examples/lighting-bound.fugue --venue examples/venue-a.fugue --deployment examples/deployment-a.fugue --asset-root examples/assets --package-root lib
-cargo run -q -p fugue-lang --bin fugue -- viz examples/spatial-scene.fugue --output /tmp/fugue-stage.svg
+fugue check examples/basic-level.fugue
+fugue inspect examples/clocked-edge.fugue
+fugue build examples/two-node-latest.fugue --json
+fugue inspect examples/audio-lighting.fugue
+fugue run examples/audio-lighting.fugue
+fugue run examples/basic-level.fugue --input level=2
+fugue run examples/events.fugue --input level=0.5 --virtual
+fugue run examples/effect-action.fugue --input level=0.5 --virtual
+fugue run examples/sequence-action.fugue --virtual
+fugue run examples/sequence-cancel.fugue --virtual
+fugue run examples/timer-event.fugue --advance 1.1s --virtual
+fugue run examples/stateful-counter.fugue --virtual
+fugue run examples/scalar-math.fugue --virtual
+fugue inspect examples/scene-structure.fugue
+fugue check examples/spatial-transform.fugue
+fugue check examples/spatial-scene.fugue
+fugue sim examples/spatial-aim.fugue --virtual
+fugue check examples/lighting-hybrid.fugue
+fugue sim examples/lighting-hybrid.fugue --asset-root examples/assets
+fugue sim examples/lighting-hybrid.fugue --asset-root examples/assets --sacn 127.0.0.1:5568
+fugue run examples/lighting-bound.fugue --venue examples/venue-a.fugue --asset-root examples/assets --virtual
+fugue preflight examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets
+fugue preflight examples/haunted-room.fugue --venue examples/venue-haunted-room-simulated.fugue --asset-root examples/assets
+fugue preflight examples/haunted-room.fugue --venue examples/venue-haunted-room-pi.fugue --asset-root examples/assets
+fugue sim examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets
+fugue run examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --virtual --sacn 127.0.0.1:5568
+fugue run examples/presence.fugue --virtual
+fugue run examples/one-shot-sound.fugue --virtual
+fugue sim examples/lighting-bound.fugue --venue examples/venue-b.fugue --asset-root examples/assets
+fugue preflight examples/lighting-bound.fugue --venue examples/venue-a.fugue --deployment examples/deployment-a.fugue --asset-root examples/assets
+fugue viz examples/spatial-scene.fugue --output /tmp/fugue-stage.svg
 # sequence examples require `import time;`
-cargo run -q -p fugue-lang --bin fugue -- run examples/sequence-look.fugue
-cargo run -q -p fugue-lang --bin fugue -- run examples/sequence-look.fugue --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/audio-lighting.fugue --virtual --sacn 127.0.0.1:5568
-cargo run -q -p fugue-lang --bin fugue -- run examples/audio-lighting.fugue --virtual --osc 127.0.0.1:9000
-cargo run -q -p fugue-lang --features cpal-backend --bin fugue -- \
-  run examples/sequence-look.fugue --audio /path/to/tone.wav --audio-gain 0.8
+fugue run examples/sequence-look.fugue
+fugue run examples/sequence-look.fugue --virtual
+fugue run examples/audio-lighting.fugue --virtual --sacn 127.0.0.1:5568
+fugue run examples/audio-lighting.fugue --virtual --osc 127.0.0.1:9000
+# With the cpal-backend feature installed:
+fugue run examples/sequence-look.fugue --audio /path/to/tone.wav --audio-gain 0.8
 ```
 
 `check` exits zero with no output for a valid file. `inspect` and `build` print a
@@ -126,11 +132,14 @@ one node.
 `ui::Panel` schema without rebuilding the host:
 
 ```sh
-cargo run -q -p fugue-lang --bin fugue -- check examples/house-rule.fugue --package-root lib
-cargo run -q -p fugue-lang --bin fugue -- check examples/house-rule.fugue --package-root lib --package house=examples/house-rules
+fugue check examples/house-rule.fugue
+fugue lock examples/house-rule.fugue \
+  --package house=examples/house-rules --lockfile /tmp/fugue-house.lock
+fugue check examples/house-rule.fugue \
+  --package house=examples/house-rules --lockfile /tmp/fugue-house.lock
 ```
 
-The first command succeeds with the stock `ui` package. The second adds
+The first command succeeds with the stock `ui` package. The last command adds
 `E_HOUSE_PANEL_TITLE`. To replace a built-in rule set, copy its package (for
 example `lib/fugue/ui`) into a project directory, edit its `validation.fugue`,
 and select it with `--package ui=house/ui`; no host rebuild is needed. Core

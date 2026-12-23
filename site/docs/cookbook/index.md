@@ -11,9 +11,12 @@ and CLI. Each recipe follows the same shape: the problem, prerequisites,
 complete source transcluded from the repository examples, the exact command,
 verified expected output, why it works, variations and limits.
 
-Every command runs from the source checkout with the Cargo-built CLI, because
-prebuilt `fugue` binaries are not available yet. The recipes link to the
-language reference for syntax and semantics instead of repeating them.
+Every recipe uses the `fugue` CLI installed with `cargo install fugue-lang`
+(Rust 1.97.1 or newer). The canonical example sources and assets live in the
+public [`cuestra/fugue`](https://github.com/cuestra/fugue) repository; clone it
+and run the commands from its root, or download the files named in a recipe into
+the same relative paths. Each recipe links to the language reference for syntax
+and semantics instead of repeating them.
 
 ## Recipes
 

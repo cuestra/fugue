@@ -9,7 +9,7 @@ sidebar_position: 8
 
 Source packages extend Fugue without changing the compiler. This page covers
 imports, `fugue.toml`, dependency locks, package validators, nested native
-crates and the packages already bundled with the checkout.
+crates and the packages bundled with the CLI.
 
 ## Imports and `use`
 
@@ -58,9 +58,10 @@ explicit package imports are considered.
 
 ## Package discovery
 
-The resolver discovers directory packages from `lib/fugue` under the working
-directory, the source file's directory, and the checkout the CLI was built from.
-It also uses:
+The resolver discovers directory packages from `lib/fugue` under the source
+file's directory and the working directory. The CLI also embeds the standard
+packages from `lib/fugue`, so they resolve without a repository checkout. It
+also uses:
 
 | Option | Effect |
 | --- | --- |
@@ -127,8 +128,8 @@ lock reports a package diagnostic and tells the caller to run `fugue lock`.
 
 ## Bundled packages
 
-These packages are in the checkout and use the same source-package mechanism
-as user packages:
+These packages are bundled with the CLI and use the same source-package
+mechanism as user packages:
 
 | Package | Exports and purpose |
 | --- | --- |

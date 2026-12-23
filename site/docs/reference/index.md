@@ -7,7 +7,7 @@ sidebar_label: Language reference
 # Language reference
 
 This reference documents the **implemented Fugue source language and CLI** in
-the current checkout (`fugue 0.1.1`). It is intentionally narrower than the 0.3
+the current release (`fugue 0.1.1`). It is intentionally narrower than the 0.3
 design draft: it describes what the compiler and runtime accept today.
 
 :::note[Implemented behaviour only]

@@ -17,8 +17,8 @@ deployment.
 Check and test it once more from the repository root:
 
 ```bash
-cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/presence_thunder.fugue
-cargo run -q -p fugue-lang --bin fugue -- test examples/tutorial/presence-thunder/presence_thunder.fugue
+fugue check examples/tutorial/presence-thunder/presence_thunder.fugue
+fugue test examples/tutorial/presence-thunder/presence_thunder.fugue
 ```
 
 ```text
@@ -32,7 +32,7 @@ test re-entering after leaving plays thunder again ... ok
 `fugue inspect` shows the compiled graph summary and deployment-plan revision:
 
 ```bash
-cargo run -q -p fugue-lang --bin fugue -- inspect examples/tutorial/presence-thunder/presence_thunder.fugue
+fugue inspect examples/tutorial/presence-thunder/presence_thunder.fugue
 ```
 
 ```text
@@ -92,23 +92,23 @@ can build a deterministic bundle for the tutorial project and verify it without
 a node:
 
 ```bash
-cargo run -q -p fugue-lang --bin fugue -- bundle build examples/tutorial/presence-thunder/presence_thunder.fugue --out /tmp/presence-thunder.bundle
+fugue bundle build examples/tutorial/presence-thunder/presence_thunder.fugue --out /tmp/presence-thunder.bundle
 ```
 
 ```text
 path: /tmp/presence-thunder.bundle
 bundle: presence_thunder 0.0.0
-digest: blake3:7ff9cede522f60bf1660312fbbaf802d250533e9375e62d759f4c13c4b707995
+digest: blake3:c0fccdf1ba6bdacf1e38c5e996cf22e67560d63191cdb072f804ad4d91581089
 node: foh
 ```
 
 ```bash
-cargo run -q -p fugue-lang --bin fugue -- bundle verify /tmp/presence-thunder.bundle
+fugue bundle verify /tmp/presence-thunder.bundle
 ```
 
 ```text
 bundle: presence_thunder 0.0.0
-digest: blake3:7ff9cede522f60bf1660312fbbaf802d250533e9375e62d759f4c13c4b707995
+digest: blake3:c0fccdf1ba6bdacf1e38c5e996cf22e67560d63191cdb072f804ad4d91581089
 node: foh
 ```
 
@@ -128,9 +128,9 @@ boundaries.
 - Read the full [language reference](/reference/) for the implemented
   language: types, expressions, modules, handlers, packages and testing.
 - Browse the [cookbook](/cookbook/) for task-focused recipes.
-- Explore the other programs under `examples/` in the checkout, especially the
-  venue, lighting and deployment examples once you are ready to leave a single
-  node.
+- Explore the other programs under `examples/` in the repository clone,
+  especially the venue, lighting and deployment examples once you are ready to
+  leave a single node.
 
 You have finished the tutorial: a sensor level becomes a checked, tested
 presence-triggered one-shot sound.

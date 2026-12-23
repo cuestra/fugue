@@ -24,16 +24,8 @@ then stops at `5s`.
 
 ## Run from the repository root
 
-Prebuilt CLI binaries are not available yet, so these commands build and run
-`fugue` from the source checkout:
-
-```sh
-cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/presence_thunder.fugue
-cargo run -q -p fugue-lang --bin fugue -- test examples/tutorial/presence-thunder/presence_thunder.fugue
-cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/presence_thunder.fugue --virtual
-```
-
-If you have already built a `fugue` binary, the same commands are:
+Install the CLI from crates.io with `cargo install fugue-lang` (Rust 1.97.1 or
+newer), then run these commands from the repository root:
 
 ```sh
 fugue check examples/tutorial/presence-thunder/presence_thunder.fugue
@@ -41,10 +33,15 @@ fugue test examples/tutorial/presence-thunder/presence_thunder.fugue
 fugue run examples/tutorial/presence-thunder/presence_thunder.fugue --virtual
 ```
 
+Contributors building from a source checkout can use
+`cargo build -p fugue-lang --bin fugue --locked` or
+`cargo run -q -p fugue-lang --bin fugue --` in place of `fugue`.
+
 `--virtual` runs the sequence instantly without sleeping or opening an audio
-device. In the default CLI build, graph audio verifies and prepares the asset
-and reports its lifecycle; build with `--features cpal-backend` and omit
-`--virtual` to open your default audio output.
+device. In the default CLI install, graph audio verifies and prepares the asset
+and reports its lifecycle; install with `--features cpal-backend`
+(`cargo install fugue-lang --features cpal-backend`) and omit `--virtual` to
+open your default audio output.
 
 The tests should report:
 

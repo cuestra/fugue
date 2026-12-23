@@ -50,6 +50,8 @@ jobs:
         run: pnpm test:snippets
       - name: Validate example transclusions
         run: pnpm check:snippets
+      - name: Check public docs commands
+        run: pnpm check:commands
       - name: Typecheck
         run: pnpm typecheck
       - name: Build site

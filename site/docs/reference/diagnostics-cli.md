@@ -175,7 +175,7 @@ bundle was restored, or the node is faulted.
 
 The milestone-20 Downstage script commands (`fugue script import`, `check`,
 `parse`, `fmt`) and `.ds` asset binding are specified but not implemented in
-this checkout; they do not appear in `fugue help`. Canonical graph artifact
+this release; they do not appear in `fugue help`. Canonical graph artifact
 serialization, broad native package artifact resolution and production
 packaging/installers are also outside the current CLI. See
 [Language status](/reference/status/) for the language-side boundary.

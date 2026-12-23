@@ -4,6 +4,34 @@ A Rust-native runtime for distributed, time-aware, heterogeneous dataflow:
 show control, installations, audio, video, device orchestration. The design and
 the language are drafted in `docs/`.
 
+## Install
+
+Install the `fugue` CLI from crates.io with Rust 1.97.1 or newer:
+
+```sh
+cargo install fugue-lang
+```
+
+For graph audio on a real output device, include the CPAL backend:
+
+```sh
+cargo install fugue-lang --features cpal-backend
+```
+
+On Linux the CPAL feature build needs ALSA development headers and `pkg-config`.
+The installed binary includes the bundled `lib/fugue` source packages, so
+`presence`, `time`, `lighting`, `venue`, `ui` and the other bundled packages
+resolve without a repository checkout.
+
+Contributors working from a source checkout can build the same binary with
+Cargo:
+
+```sh
+cargo build -p fugue-lang --bin fugue --locked
+# or run without installing:
+cargo run -q -p fugue-lang --bin fugue -- --version
+```
+
 ## Documentation
 
 Public documentation is at **<https://fugue.cuestra.io>**, with a hands-on
@@ -18,6 +46,7 @@ root:
 pnpm --dir site install --frozen-lockfile
 pnpm --dir site test:snippets
 pnpm --dir site check:snippets
+pnpm --dir site check:commands
 pnpm --dir site typecheck
 pnpm --dir site build
 pnpm --dir site test:docs-guards
@@ -108,42 +137,50 @@ are resolved by `(kind, version)` at deployment.
 
 ## Try it
 
+From a source checkout, `cargo test` runs 220 integration tests and 2 doctests:
+conformance, validation, semantics, effects, replay, placement, resumable tags,
+wire, distributed control, latest edges, failure injection, QUIC, scenario
+replay, audio contracts, assets, decoding, DSP, the device callback, OSC/sACN
+codecs, UDP loopback, clock mapping, lifecycle, scheduled two-process playback,
+the text frontend, events and handlers, typed actions, compile-time expansion,
+records and action values, formatting, diagnostics, CLI and frontend
+equivalence.
+
+With `fugue` installed as above, run the examples from the repository root (the
+clone supplies `examples/` and its assets):
+
 ```sh
-cargo test          # 220 integration tests and 2 doctests: conformance, validation,
-                    # semantics, effects, replay, placement, resumable tags, wire,
-                    # distributed control, latest edges, failure injection, QUIC,
-                    # scenario replay, audio contracts, assets, decoding, DSP,
-                    # the device callback, OSC/sACN codecs, UDP loopback, clock
-                    # mapping, lifecycle, scheduled two-process playback, the text
-                    # frontend, events and handlers, typed actions, compile-time
-                    # expansion, records and action values, formatting,
-                    # diagnostics, CLI and frontend equivalence
-cargo run -q -p fugue-lang --bin fugue -- check examples/basic-level.fugue
-cargo run -q -p fugue-lang --bin fugue -- fmt examples/basic-level.fugue --check
-cargo run -q -p fugue-lang --bin fugue -- inspect examples/clocked-edge.fugue
-cargo run -q -p fugue-lang --bin fugue -- build examples/two-node-latest.fugue --json
-cargo run -q -p fugue-lang --bin fugue -- run examples/audio-lighting.fugue
-cargo run -q -p fugue-lang --bin fugue -- run examples/events.fugue --input level=0.5 --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/effect-action.fugue --input level=0.5 --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/sequence-action.fugue --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/timer-event.fugue --advance 1.1s --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/stateful-counter.fugue --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/sequence-look.fugue
-cargo run -q -p fugue-lang --bin fugue -- run examples/audio-player.fugue --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/presence.fugue --package-root lib --virtual
-cargo run -q -p fugue-lang --bin fugue -- preflight examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib
-cargo run -q -p fugue-lang --bin fugue -- run examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib --virtual
-cargo run -q -p fugue-lang --bin fugue -- run examples/one-shot-sound.fugue --package-root lib --asset-root examples/assets --virtual
-cargo run -q -p fugue-lang --features cpal-backend --bin fugue -- run examples/audio-player.fugue
-cargo run -q -p fugue-lang --bin fugue -- check examples/package-user.fugue \
-  --package lib=examples/lib/gain.fugue
-cargo run -q -p fugue-lang --bin fugue -- check examples/stdlib.fugue
+fugue check examples/basic-level.fugue
+fugue fmt examples/basic-level.fugue --check
+fugue inspect examples/clocked-edge.fugue
+fugue build examples/two-node-latest.fugue --json
+fugue run examples/audio-lighting.fugue
+fugue run examples/events.fugue --input level=0.5 --virtual
+fugue run examples/effect-action.fugue --input level=0.5 --virtual
+fugue run examples/sequence-action.fugue --virtual
+fugue run examples/timer-event.fugue --advance 1.1s --virtual
+fugue run examples/stateful-counter.fugue --virtual
+fugue run examples/sequence-look.fugue
+fugue run examples/audio-player.fugue --virtual
+fugue run examples/presence.fugue --virtual
+fugue preflight examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets
+fugue run examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --virtual
+fugue run examples/one-shot-sound.fugue --virtual
+# With the cpal-backend feature installed:
+fugue run examples/audio-player.fugue
+fugue lock examples/package-user.fugue \
+  --package lib=examples/lib/gain.fugue \
+  --lockfile /tmp/fugue-package-user.lock
+fugue check examples/package-user.fugue \
+  --package lib=examples/lib/gain.fugue \
+  --lockfile /tmp/fugue-package-user.lock
+fugue check examples/stdlib.fugue
 ```
 
 `fugue run` is real-time by default; add `--virtual` for an instant deterministic
 run. `--sacn HOST:PORT` and `--osc HOST:PORT` transmit recorded effects, and
 `--audio FILE` is a sidecar; graph audio uses the asset-backed `audio.player`
-path and the same `--features cpal-backend` build.
+path and requires the `cpal-backend` feature installed as above.
 
 `examples/audio-lighting.fugue` mirrors the milestone-4 control graph: an audio
 RMS source, a clamp on a control node, and an sACN lighting effect on a lighting
@@ -187,7 +224,8 @@ corruption eviction, pinning, quotas and manifest round-trips.
 Symphonia, checks analytic gain/RMS/peak, exercises the mixer and RMS window,
 and round-trips the rendered WAV. `crates/fugue-media/tests/device.rs` covers
 the callback core; `device_no_alloc.rs` proves that core does not allocate.
-For a manual CPAL run (feature `cpal-backend`, real output device):
+From a source checkout, for a manual CPAL run (feature `cpal-backend`, real
+output device):
 `cargo run -p fugue-lang-core --example cpal_play --features cpal-backend -- FILE.wav`.
 `crates/fugue-io/tests/osc_codec.rs` round-trips every supported OSC argument
 and nested bundles; `osc_udp.rs` exercises loopback, malformed and oversized

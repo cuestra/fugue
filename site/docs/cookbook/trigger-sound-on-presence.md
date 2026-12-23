@@ -14,11 +14,14 @@ it when they leave, and restart it from the beginning on the next entry.
 
 ## Prerequisites
 
-- A checkout of the Fugue repository and a Rust toolchain. Run the commands from
-  the repository root.
+- The installed `fugue` CLI (`cargo install fugue-lang`, Rust 1.97.1 or
+  newer). Run the commands from the root of a clone of
+  [`cuestra/fugue`](https://github.com/cuestra/fugue), or a directory with the
+  named example files in the same relative paths.
 - The bundled `presence` and `time` source packages and the example audio asset
-  `examples/assets/tone.wav`. No prebuilt `fugue` binary is needed; the commands
-  below build and run the CLI from source.
+  `examples/assets/tone.wav` from the repository clone. To play audio on a real
+  output device, install the CLI with `cargo install fugue-lang --features
+  cpal-backend`.
 
 ## Source
 
@@ -30,8 +33,7 @@ The complete show is `examples/one-shot-sound.fugue`:
 ## Command
 
 ```sh
-cargo run -q -p fugue-lang --bin fugue -- run examples/one-shot-sound.fugue \
-  --package-root lib --virtual
+fugue run examples/one-shot-sound.fugue --virtual
 ```
 
 ## Expected output
@@ -91,7 +93,7 @@ presence and one-shot audio ideas to four virtual-time tests, including a
 re-entry within the hold period:
 
 ```sh
-cargo run -q -p fugue-lang --bin fugue -- test \
+fugue test \
   examples/tutorial/presence-thunder/presence_thunder.fugue
 ```
 
@@ -109,9 +111,9 @@ real playback.
 
 ## Limits
 
-- The default CLI build verifies and prepares graph audio and reports its
-  lifecycle; it does not emit sound. Build with `--features cpal-backend` and
-  omit `--virtual` to open your audio output.
+- The default CLI install verifies and prepares graph audio and reports its
+  lifecycle; it does not emit sound. Install with `cargo install fugue-lang
+  --features cpal-backend` and omit `--virtual` to open your audio output.
 - `audio.player` resolves an `Audio` locator from the source file's directory,
   or from the exact directory passed with `--asset-root`. The locator in this
   example already starts with `assets/`, so the command above relies on the

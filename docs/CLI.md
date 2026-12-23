@@ -198,7 +198,7 @@ without opening physical devices:
 ```sh
 fugue preflight examples/lighting-bound.fugue --venue examples/venue-a.fugue \
   --deployment examples/deployment-a.fugue \
-  --asset-root examples/assets --package-root lib --json
+  --asset-root examples/assets --json
 ```
 
 The check covers unique IDs, production roles and bindings, venue routes and
@@ -216,10 +216,10 @@ can preflight against simulated and Raspberry Pi venues:
 ```sh
 fugue preflight examples/haunted-room.fugue \
   --venue examples/venue-haunted-room-simulated.fugue \
-  --asset-root examples/assets --package-root lib
+  --asset-root examples/assets
 fugue preflight examples/haunted-room.fugue \
   --venue examples/venue-haunted-room-pi.fugue \
-  --asset-root examples/assets --package-root lib
+  --asset-root examples/assets
 ```
 
 `--observed FILE` additionally compares a separate observed snapshot and
@@ -347,16 +347,13 @@ fugue run examples/audio-lighting.fugue --virtual --sacn 127.0.0.1:5568
 fugue run examples/audio-lighting.fugue --virtual --osc 127.0.0.1:9000
 fugue run examples/native-semver.fugue --input 'go.out=1.2.3' --virtual
 fugue run examples/audio-player.fugue --virtual
-fugue run examples/presence.fugue --package-root lib --virtual
+fugue run examples/presence.fugue --virtual
 fugue run examples/simple-lights.fugue --venue examples/venue-room.fugue \
-  --asset-root examples/assets --package-root lib --virtual
-fugue run examples/one-shot-sound.fugue --package-root lib \
   --asset-root examples/assets --virtual
-# Requires a build with --features cpal-backend:
-cargo run -p fugue-lang --features cpal-backend --bin fugue -- \
-  run examples/audio-player.fugue
-cargo run -p fugue-lang --features cpal-backend --bin fugue -- \
-  run examples/sequence-look.fugue --audio /path/to/tone.wav --audio-gain 0.8
+fugue run examples/one-shot-sound.fugue --virtual
+# Requires `cargo install fugue-lang --features cpal-backend`:
+fugue run examples/audio-player.fugue
+fugue run examples/sequence-look.fugue --audio /path/to/tone.wav --audio-gain 0.8
 ```
 
 Behavior:
@@ -409,8 +406,8 @@ Behavior:
   deployment command. Graph `audio.player` nodes are the graph-driven path;
   `--audio FILE` is a sidecar fallback and cannot be combined with them;
 * `--audio FILE` decodes a sidecar file and plays it on the default CPAL output
-  when built with `--features cpal-backend`; it requires real-time mode, and the
-  file duration extends the default run end when `--advance` is omitted.
+  when installed with `--features cpal-backend`; it requires real-time mode, and
+  the file duration extends the default run end when `--advance` is omitted.
   `--audio-gain` defaults to `1.0`. It cannot be combined with graph
   `audio.player` nodes. On Linux the feature build needs ALSA development
   headers and `pkg-config`; no audio device is opened by CI tests;
@@ -453,7 +450,7 @@ virtual head and a physical fixture adapter in one deterministic run:
 
 ```sh
 fugue sim examples/spatial-aim.fugue --virtual
-fugue sim examples/lighting-hybrid.fugue --package-root lib \
+fugue sim examples/lighting-hybrid.fugue \
   --asset-root examples/assets --sacn 127.0.0.1:5568
 ```
 
@@ -516,7 +513,7 @@ delta/resnapshot protocol and interactive controls remain follow-up work.
 Renders a validated `ui::Panel` structure as a static, accessible HTML page:
 
 ```sh
-fugue ui preview examples/ui-panel.fugue --package-root lib --output /tmp/panel.html
+fugue ui preview examples/ui-panel.fugue --output /tmp/panel.html
 ```
 
 Widgets expose `data-fugue-widget`, binding and command/capability metadata;
@@ -534,7 +531,7 @@ options as `check`:
 
 ```sh
 fugue lsp
-fugue lsp --package-root lib/fugue/std
+fugue lsp --package-root packages
 ```
 
 The editor client is in `editors/vscode`. It is still intentionally small:
@@ -699,7 +696,7 @@ trip, plus registry and package introspection output.
   diagnostics and whole-document formatting. Deployment commands are in
   §9, with a step-by-step guide in [`docs/DEPLOYMENT.md`](DEPLOYMENT.md).
 * Canonical graph artifact serialization; `build --json` is a summary.
-* Production CLI packaging, shell installation and credential handling.
+* Prebuilt standalone CLI installers, shell installation and credential handling.
 
 ## 8. Native modules and Cargo hosts
 
@@ -710,7 +707,7 @@ and interface digests before compilation or execution; `fugue.lock` version 2
 records exact native entries. Cargo remains the resolver and builder for Rust
 dependencies. `fugue host new DIR` generates a project binary using the
 standard host command surface; by default it depends on the published
-`fugue-lang` crate version (aliased as `fugue-lang`), and `--host-path PATH` selects a source checkout.
+`fugue-lang` crate version (aliased as `fugue-lang`), and `--host-path PATH` selects a local host crate path.
 
 ## 9. Deployment commands and bundles
 
