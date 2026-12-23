@@ -5,11 +5,9 @@ whole-document formatting for `.fugue` files.
 
 ## Build and run
 
-1. Build the language server:
-
-   ```sh
-   cargo build -p fugue-lang --bin fugue
-   ```
+1. Install the CLI with `cargo install fugue-lang` (Rust 1.97.1 or newer).
+   Contributors building the language server from a source checkout can instead
+   run `cargo build -p fugue-lang --bin fugue --locked`.
 
 2. Install the extension dependencies:
 
@@ -26,10 +24,13 @@ Use `fugue.serverArgs` to pass package options, for example:
 
 ```json
 {
-  "fugue.serverPath": "/home/me/src/fugue/target/debug/fugue",
-  "fugue.serverArgs": ["--package-root", "/home/me/src/fugue/lib/fugue/std"]
+  "fugue.serverPath": "/home/me/.cargo/bin/fugue",
+  "fugue.serverArgs": ["--package-root", "packages"]
 }
 ```
+
+Bundled source packages are embedded in the CLI; `--package-root` is only
+needed for your own package directories.
 
 ## Supported features
 

@@ -7,27 +7,28 @@ sidebar_position: 0
 
 # Build a presence-triggered thunder cue
 
-This tutorial builds a **presence-triggered thunder cue** from a clean source
-checkout. It is a hands-on path through the implemented language: a sensor
-level makes a room present, entering plays a one-shot sound, leaving pauses
-it, and a second entry restarts it from the beginning.
+This tutorial builds a **presence-triggered thunder cue** using the installed
+`fugue` CLI and the example files from the public Fugue repository. It is a
+hands-on path through the implemented language: a sensor level makes a room
+present, entering plays a one-shot sound, leaving pauses it, and a second entry
+restarts it from the beginning.
 
 Every chapter ends at a runnable checkpoint, with the exact command and expected
 output. All source code blocks are transcluded from the canonical files under
 `examples/tutorial/presence-thunder/`.
 
-:::info[No prebuilt binaries yet]
+:::info[Before you start]
 
-Prebuilt `fugue` CLI binaries do not exist yet. The first chapter builds the CLI
-from source, and all tutorial commands use
-`cargo run -q -p fugue-lang --bin fugue --` from the repository root.
+Install the CLI with `cargo install fugue-lang` (Rust 1.97.1 or newer) and clone
+[`cuestra/fugue`](https://github.com/cuestra/fugue) for the tutorial sources and
+assets. Chapter 1 shows the setup, version check and where to run the commands.
 
 :::
 
 ## Chapters
 
-1. [Run your first program](/tutorial/first-program/) — build the CLI from a
-   source checkout, write a first graph and run it in virtual time.
+1. [Run your first program](/tutorial/first-program/) — install the CLI, write
+   a first graph and run it in virtual time.
 2. [Signals, nodes and pure operators](/tutorial/signals-nodes-operators/) —
    place bindings on a node, declare host-driven signals and lift a pure
    operator over a signal.
@@ -65,9 +66,9 @@ and `assets/thunder.wav` is the cue used by `audio.player`.
 Run it from the repository root:
 
 ```bash
-cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/presence_thunder.fugue
-cargo run -q -p fugue-lang --bin fugue -- test examples/tutorial/presence-thunder/presence_thunder.fugue
-cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/presence_thunder.fugue --virtual
+fugue check examples/tutorial/presence-thunder/presence_thunder.fugue
+fugue test examples/tutorial/presence-thunder/presence_thunder.fugue
+fugue run examples/tutorial/presence-thunder/presence_thunder.fugue --virtual
 ```
 
 The tests report:

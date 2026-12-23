@@ -73,13 +73,13 @@ examples, and temporal assertions `assert eventually within DURATION EXPR;` and
 From the repository root, check the finished project (no output on success):
 
 ```bash
-cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/presence_thunder.fugue
+fugue check examples/tutorial/presence-thunder/presence_thunder.fugue
 ```
 
 Run the four tests:
 
 ```bash
-cargo run -q -p fugue-lang --bin fugue -- test examples/tutorial/presence-thunder/presence_thunder.fugue
+fugue test examples/tutorial/presence-thunder/presence_thunder.fugue
 ```
 
 ```text
@@ -93,7 +93,7 @@ test re-entering after leaving plays thunder again ... ok
 Run the show in virtual time:
 
 ```bash
-cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/presence_thunder.fugue --virtual
+fugue run examples/tutorial/presence-thunder/presence_thunder.fugue --virtual
 ```
 
 ```text

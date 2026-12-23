@@ -15,10 +15,13 @@ commands.
 
 ## Prerequisites
 
-- A checkout of the Fugue repository and a Rust toolchain. Run the commands from
-  the repository root.
-- The bundled `ui` package. No browser is required for `ui preview`; a browser
-  is needed to interact with the served panel.
+- The installed `fugue` CLI (`cargo install fugue-lang`, Rust 1.97.1 or
+  newer). Run the commands from the root of a clone of
+  [`cuestra/fugue`](https://github.com/cuestra/fugue), or a directory with the
+  named example files in the same relative paths.
+- The bundled `ui` package and `examples/ui-control.fugue` from the repository
+  clone. No browser is required for `ui preview`; a browser is needed to
+  interact with the served panel.
 
 ## Source
 
@@ -32,14 +35,14 @@ The complete runnable panel is `examples/ui-control.fugue`:
 Render a static HTML preview:
 
 ```sh
-cargo run -q -p fugue-lang --bin fugue -- ui preview examples/ui-control.fugue \
+fugue ui preview examples/ui-control.fugue \
   --output /tmp/ui-control.html
 ```
 
 Serve the live panel on loopback and exit after ten seconds:
 
 ```sh
-cargo run -q -p fugue-lang --bin fugue -- run examples/ui-control.fugue \
+fugue run examples/ui-control.fugue \
   --serve-ui --capability lighting.control --advance 10s \
   --ui-bind 127.0.0.1:8787
 ```
@@ -96,7 +99,7 @@ host inputs, and [Diagnostics and CLI](/reference/diagnostics-cli/) for
   examples/ui-panel.fugue --output /tmp/ui-panel.html`.
 - `examples/cue-console.fugue` combines a `cue::Player` with an interactive
   panel and grants separate `cue.go`, `cue.nav` and `cue.cancel` capabilities.
-  It needs `--package-root lib` because it imports the `cue` package.
+  The bundled `cue` package resolves without extra flags.
 - Add more rows and columns to group controls, or use indicators to expose
   additional committed signals. Keep sensitive inputs behind their own
   capability names.

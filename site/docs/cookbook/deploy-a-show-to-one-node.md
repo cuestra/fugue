@@ -16,15 +16,17 @@ the node keeps running.
 
 ## Prerequisites
 
-- A checkout of the Fugue repository and a Rust toolchain on the laptop. Run the
-  commands below from a directory outside the repository, with `REPO` set to the
-  checkout path.
-- `openssl` on the laptop. The node needs the same `fugue` version and must
+- The installed `fugue` CLI (`cargo install fugue-lang`, Rust 1.97.1 or newer)
+  on the laptop and the node. The node needs the same `fugue` version and must
   accept UDP on port `9443` when it listens.
+- A clone of [`cuestra/fugue`](https://github.com/cuestra/fugue) on the laptop
+  for the example show and assets. Run the commands below from a directory
+  outside the repository, with `REPO` set to the clone path.
+- `openssl` on the laptop.
 - The example show `examples/lighting-bound.fugue`, venue
   `examples/venue-a.fugue` and deployment binding
-  `examples/deployment-a.fugue`, plus `examples/assets/` and `lib/` from the
-  checkout. They are transcluded below.
+  `examples/deployment-a.fugue`, plus `examples/assets/`. They are transcluded
+  below.
 - For a local loopback test, both "machines" can be this one machine and the
   node address is `127.0.0.1:9443`. For a second machine, replace the address
   with the node's host name or IP address.
@@ -49,12 +51,17 @@ The role-to-device binding is `examples/deployment-a.fugue`:
 ## Command
 
 On the laptop, create an empty certificate directory outside the repository and
-set `REPO` to your checkout:
+set `REPO` to your repository clone. Copy the example show, venue, deployment
+binding and assets into this directory so the project is self-contained:
 
 ```sh
-REPO=/path/to/your/fugue/checkout
+REPO=/path/to/your/fugue
 mkdir -p ~/fugue-show
 cd ~/fugue-show
+cp "$REPO/examples/lighting-bound.fugue" .
+cp "$REPO/examples/venue-a.fugue" .
+cp "$REPO/examples/deployment-a.fugue" .
+cp -r "$REPO/examples/assets" .
 ```
 
 ### 1. Make certificates
@@ -116,24 +123,22 @@ directory on the node and run the next command there. For a local test, run it
 in this directory. Keep the node running in this terminal:
 
 ```sh
-RUST_MIN_STACK=16777216 cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-lang --bin fugue -- node serve --config node.toml
+fugue node serve --config node.toml
 ```
 
-In a second terminal, set `REPO` and return to the certificate directory before
-building the bundle.
+In a second terminal, return to the certificate directory before building the
+bundle.
 
 ### 3. Build and verify a bundle
 
 ```sh
-cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-lang --bin fugue -- bundle build \
-  "$REPO/examples/lighting-bound.fugue" \
-  --venue "$REPO/examples/venue-a.fugue" \
-  --deployment "$REPO/examples/deployment-a.fugue" \
-  --asset-root "$REPO/examples/assets" \
-  --package-root "$REPO/lib" \
+fugue bundle build lighting-bound.fugue \
+  --venue venue-a.fugue \
+  --deployment deployment-a.fugue \
+  --asset-root assets \
   --version 1.0.0 --out show.fgb
 
-cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-lang --bin fugue -- bundle verify show.fgb
+fugue bundle verify show.fgb
 ```
 
 ### 4. Deploy and control the node
@@ -146,9 +151,9 @@ commands:
 NODE=(127.0.0.1:9443 --node foh --ca ca.pem --cert laptop.pem \
   --key laptop-key.pem --expect-spki "$(cat foh.spki)")
 
-cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-lang --bin fugue -- deploy "${NODE[@]}" --bundle show.fgb
-cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-lang --bin fugue -- status "${NODE[@]}"
-cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-lang --bin fugue -- stop "${NODE[@]}"
+fugue deploy "${NODE[@]}" --bundle show.fgb
+fugue status "${NODE[@]}"
+fugue stop "${NODE[@]}"
 ```
 
 For a second machine, use its address such as `foh.local:9443` in place of
@@ -172,12 +177,12 @@ node `foh` listening on 0.0.0.0:9443
 ```
 
 `bundle build` writes `show.fgb` and reports the deterministic bundle digest for
-this checkout and version:
+this revision and version:
 
 ```text
 path: show.fgb
 bundle: lighting-bound 1.0.0
-digest: blake3:e54c8904fbe903ce8b0be8d9ed8305c6be5060f16a348c11674773c7a4cede08
+digest: blake3:4d1107ad32707fb6b2f12b866fa3be9b2c470753e31e7a0fa8278f56db70d939
 node: foh
 ```
 
@@ -186,7 +191,7 @@ without a node:
 
 ```text
 bundle: lighting-bound 1.0.0
-digest: blake3:e54c8904fbe903ce8b0be8d9ed8305c6be5060f16a348c11674773c7a4cede08
+digest: blake3:4d1107ad32707fb6b2f12b866fa3be9b2c470753e31e7a0fa8278f56db70d939
 node: foh
 ```
 
@@ -199,7 +204,7 @@ preparing
 switching
 node: foh
 runtime: running
-current: lighting-bound 1.0.0 blake3:e54c8904fbe903ce8b0be8d9ed8305c6be5060f16a348c11674773c7a4cede08
+current: lighting-bound 1.0.0 blake3:4d1107ad32707fb6b2f12b866fa3be9b2c470753e31e7a0fa8278f56db70d939
 previous: none
 ```
 
@@ -208,9 +213,9 @@ previous: none
 ```text
 node: foh
 runtime: running
-current: lighting-bound 1.0.0 blake3:e54c8904fbe903ce8b0be8d9ed8305c6be5060f16a348c11674773c7a4cede08
+current: lighting-bound 1.0.0 blake3:4d1107ad32707fb6b2f12b866fa3be9b2c470753e31e7a0fa8278f56db70d939
 previous: none
-last good: lighting-bound 1.0.0 blake3:e54c8904fbe903ce8b0be8d9ed8305c6be5060f16a348c11674773c7a4cede08
+last good: lighting-bound 1.0.0 blake3:4d1107ad32707fb6b2f12b866fa3be9b2c470753e31e7a0fa8278f56db70d939
 release: stop
 health: ok
 restarts: 0
@@ -226,7 +231,7 @@ runtime: stopped
 The `bundle build`, `bundle verify`, `deploy`, `status` and `stop` commands
 exit with status `0`; `node serve` stays running until `SIGTERM`. The
 certificate fingerprints above were verified with generated keys; the bundle
-digest is deterministic for this checkout.
+digest is deterministic for this revision.
 
 ## Why it works
 
@@ -242,8 +247,8 @@ digest is deterministic for this checkout.
   may only read status. Add one `[[peer]]` per person or machine.
 - `bundle build` runs the checks the node will run, including package,
   validator, asset and preflight checks. It records the show, venue, deployment
-  binding, packages, assets, lock, validators and native requirements in one
-  bundle with BLAKE3 digests. If a check fails, no bundle is written.
+  binding, bundled packages, assets, lock, validators and native requirements in
+  one bundle with BLAKE3 digests. If a check fails, no bundle is written.
 - `deploy` sends the bundle in stages: `receiving`, `verifying`, `preparing`, then
   `switching`. The old show keeps running until the new one has been checked;
   the switch has a short gap while devices change hands. The node keeps running
@@ -253,10 +258,6 @@ digest is deterministic for this checkout.
   `stop`, the default used by `examples/deployment-a.fugue`, sends zero to every
   sACN universe the show used. `hold` sends nothing, so receivers keep the last
   look for as long as they choose. Audio stops either way.
-- `RUST_MIN_STACK=16777216` raises the stack for the node's async worker in the
-  unoptimised source-checkout build; the default 2 MiB worker stack was not
-  enough to prepare a bundle in this checkout. It does not change the bundle or
-  the controller commands.
 - `SIGTERM` shuts the node down in an orderly way. Fugue does not install a
   boot service yet; use your service manager if the node should start with the
   machine.
@@ -287,7 +288,7 @@ production, venue and deployment structures.
 
 ## Limits
 
-- Deployment is implemented for one-node bundles in this checkout. Multi-node
+- Deployment is implemented for one-node bundles in this release. Multi-node
   placement is visible in plans, but the deployment transport here ships and
   controls one node.
 - All controller commands require TLS flags (`--ca`, `--cert`, `--key`,

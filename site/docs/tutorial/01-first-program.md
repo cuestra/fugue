@@ -7,43 +7,46 @@ sidebar_position: 1
 
 # Run your first program
 
-In this tutorial you build a **presence-triggered thunder cue** from a clean
-checkout of the Fugue repository. By the end, a sensor crossing a threshold
-plays a one-shot thunder sound, leaving pauses it, and a second entry restarts
-it from the beginning.
+In this tutorial you build a **presence-triggered thunder cue** with the
+installed `fugue` CLI and the example files from the public Fugue repository.
+By the end, a sensor crossing a threshold plays a one-shot thunder sound,
+leaving pauses it, and a second entry restarts it from the beginning.
 
-All commands run from the repository root.
+All commands run from the repository root so the example paths and relative
+assets resolve.
 
-:::info[No prebuilt binaries yet]
+:::info[Install the CLI and example files]
 
-Prebuilt `fugue` CLI binaries do not exist yet. The CLI is built from this
-source checkout with Cargo, so every command in the tutorial starts with
-`cargo run -q -p fugue-lang --bin fugue --`. The first invocation compiles the
-crates; later invocations reuse the build.
-
-:::
-
-## Build the CLI
-
-The repository requires Rust 1.97.1 or newer. Build the `fugue` binary once:
+Install the `fugue` CLI from crates.io with Rust 1.97.1 or newer:
 
 ```bash
-cargo build -p fugue-lang --bin fugue
-```
-
-Then ask it for its version:
-
-```bash
-cargo run -q -p fugue-lang --bin fugue -- --version
+cargo install fugue-lang
+fugue --version
 ```
 
 ```text
 fugue 0.1.1
 ```
 
-`cargo build` leaves the binary at `target/debug/fugue`. You can call that
-binary directly once it exists, but the tutorial keeps the `cargo run` form so
-every command works from a clean checkout.
+To play graph audio on a real output device in chapter 5, install the CPAL
+backend as well (`cargo install fugue-lang --features cpal-backend`). On Linux
+that feature needs ALSA development headers and `pkg-config`.
+
+The tutorial sources and assets live in the public repository at
+[`cuestra/fugue`](https://github.com/cuestra/fugue). Clone it and run the
+commands from its root:
+
+```bash
+git clone https://github.com/cuestra/fugue.git
+cd fugue
+```
+
+The `fugue` command is installed globally; the clone supplies only the files
+under `examples/` and their assets. Contributors who want to build the CLI from
+a source checkout can use `cargo build -p fugue-lang --bin fugue --locked` or
+`cargo run -q -p fugue-lang --bin fugue --` in place of `fugue`.
+
+:::
 
 ## A note on virtual time
 
@@ -62,8 +65,8 @@ machine.
 
 ## Write the first program
 
-A clean checkout already contains the completed project and a checkpoint of
-the source at the end of each chapter, under
+The example repository contains the completed project and a checkpoint of the
+source at the end of each chapter, under
 `examples/tutorial/presence-thunder/`. The code below is read directly from the
 chapter 1 checkpoint `01-first-program.fugue`, and the commands run that file.
 If you are typing your own copy, create a file in the same directory (so
@@ -82,13 +85,13 @@ input `level`, and one pure operator instance `demo.clamp` whose output is
 nothing and exits with code 0:
 
 ```bash
-cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/01-first-program.fugue
+fugue check examples/tutorial/presence-thunder/01-first-program.fugue
 ```
 
 Now run it in virtual time:
 
 ```bash
-cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/01-first-program.fugue --virtual
+fugue run examples/tutorial/presence-thunder/01-first-program.fugue --virtual
 ```
 
 ```text

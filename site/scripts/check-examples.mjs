@@ -5,11 +5,7 @@ import {fileURLToPath} from 'node:url';
 
 const siteDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = path.dirname(siteDir);
-const fugueBinary = path.resolve(
-  process.argv[2] ??
-    process.env.FUGUE_BIN ??
-    path.join(repoRoot, 'target', 'debug', 'fugue'),
-);
+const fugueBinary = resolveFugueBinary();
 
 function* walkFiles(directory, pattern) {
   for (const entry of fs.readdirSync(directory, {withFileTypes: true})) {
@@ -20,6 +16,36 @@ function* walkFiles(directory, pattern) {
       yield absolute;
     }
   }
+}
+
+function findOnPath(command) {
+  for (const directory of (process.env.PATH ?? '').split(path.delimiter)) {
+    if (!directory) {
+      continue;
+    }
+    const candidate = path.join(directory, command);
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      if (fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // Keep looking.
+    }
+  }
+  return null;
+}
+
+function resolveFugueBinary() {
+  const explicit = process.argv[2] ?? process.env.FUGUE_BIN;
+  if (explicit) {
+    return path.resolve(explicit);
+  }
+  const sourceBuild = path.join(repoRoot, 'target', 'debug', 'fugue');
+  if (fs.existsSync(sourceBuild)) {
+    return sourceBuild;
+  }
+  return findOnPath('fugue');
 }
 
 function toPosix(value) {
@@ -42,9 +68,9 @@ function addCanonical(relativePath, sources) {
   return key;
 }
 
-if (!fs.existsSync(fugueBinary)) {
+if (!fugueBinary || !fs.existsSync(fugueBinary)) {
   console.error(
-    `fugue CLI not found at ${fugueBinary}; build it with \`cargo build -p fugue-lang --bin fugue --locked\` or set FUGUE_BIN`,
+    'fugue CLI not found; install it with `cargo install fugue-lang`, build it with `cargo build -p fugue-lang --bin fugue --locked`, or set FUGUE_BIN',
   );
   process.exit(1);
 }

@@ -91,6 +91,60 @@ try {
 
   fs.rmSync(brokenExample);
 
+  const baselineCommandsResult = run(
+    process.execPath,
+    [path.join(tempSite, 'scripts', 'check-docs-commands.mjs')],
+    tempSite,
+  );
+  if (baselineCommandsResult.status !== 0) {
+    throw new Error(
+      `check:commands failed on the unmodified docs:\n${outputOf(baselineCommandsResult)}`,
+    );
+  }
+
+  const legacyCommand = path.join(
+    tempSite,
+    'docs',
+    'reference',
+    'guard-legacy-command.md',
+  );
+  fs.writeFileSync(
+    legacyCommand,
+    [
+      '---',
+      'title: Guard legacy command',
+      '---',
+      '',
+      '```sh',
+      'cargo run -q -p fugue-cli --bin fugue -- check show.fugue',
+      '```',
+      '',
+    ].join('\n'),
+  );
+
+  const commandsResult = run(
+    process.execPath,
+    [path.join(tempSite, 'scripts', 'check-docs-commands.mjs')],
+    tempSite,
+  );
+  const commandsOutput = outputOf(commandsResult);
+  if (commandsResult.status === 0) {
+    throw new Error('check:commands unexpectedly passed with a legacy fugue-cli command');
+  }
+  if (
+    !commandsOutput.includes('guard-legacy-command.md:6') ||
+    !commandsOutput.includes('legacy fugue-cli command')
+  ) {
+    throw new Error(
+      `check:commands did not report the legacy command:\n${commandsOutput}`,
+    );
+  }
+  console.log(
+    'Guard OK: legacy fugue-cli and cargo run commands in public docs fail check:commands.',
+  );
+
+  fs.rmSync(legacyCommand);
+
   const brokenLink = path.join(
     tempSite,
     'docs',

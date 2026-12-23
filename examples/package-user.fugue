@@ -1,5 +1,6 @@
-// Load with:
-// fugue check examples/package-user.fugue --package lib=examples/lib/gain.fugue
+// Load from the repository root with a temporary lock:
+// fugue lock examples/package-user.fugue --package lib=examples/lib/gain.fugue --lockfile /tmp/fugue-package-user.lock
+// fugue check examples/package-user.fugue --package lib=examples/lib/gain.fugue --lockfile /tmp/fugue-package-user.lock
 
 import lib;
 

@@ -15,10 +15,12 @@ validator accepts.
 
 ## Prerequisites
 
-- A checkout of the Fugue repository and a Rust toolchain. Run the commands from
-  the repository root.
+- The installed `fugue` CLI (`cargo install fugue-lang`, Rust 1.97.1 or
+  newer). Run the commands from the root of a clone of
+  [`cuestra/fugue`](https://github.com/cuestra/fugue), or a directory with the
+  named example files in the same relative paths.
 - The bundled `ui` and `check` source packages, and the example package under
-  `examples/house-rules/`.
+  `examples/house-rules/` from the repository clone.
 
 ## Source
 
@@ -42,19 +44,19 @@ The panel under test, `examples/house-rule.fugue`:
 First confirm that the stock `ui` package accepts the panel:
 
 ```sh
-cargo run -q -p fugue-lang --bin fugue -- check examples/house-rule.fugue --package-root lib
+fugue check examples/house-rule.fugue
 ```
 
 The repository root `fugue.lock` does not include the example `house` package.
-Select the house package with its own temporary lock so the checkout's lock is
-not changed:
+Select the house package with its own temporary lock so the repository's lock
+is not changed:
 
 ```sh
-cargo run -q -p fugue-lang --bin fugue -- lock examples/house-rule.fugue \
-  --package-root lib --package house=examples/house-rules \
+fugue lock examples/house-rule.fugue \
+  --package house=examples/house-rules \
   --lockfile /tmp/fugue-house.lock
-cargo run -q -p fugue-lang --bin fugue -- check examples/house-rule.fugue \
-  --package-root lib --package house=examples/house-rules \
+fugue check examples/house-rule.fugue \
+  --package house=examples/house-rules \
   --lockfile /tmp/fugue-house.lock
 ```
 
@@ -94,7 +96,7 @@ error[E_HOUSE_PANEL_TITLE]: house panels need a non-empty title
 - The explicit `--package` selection is missing from the repository's existing
   `fugue.lock`, so the recipe writes a temporary lock with `fugue lock
   --lockfile` and passes the same `--lockfile` to `check`. This keeps the
-  repository lockfile untouched and is reproducible on a clean checkout.
+  repository lockfile untouched and is reproducible on a fresh clone.
 
 See [Packages, validators and native modules](/reference/packages/) for package
 manifests, lock files, validator signatures and diagnostic targets, and

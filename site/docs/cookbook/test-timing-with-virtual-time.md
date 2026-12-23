@@ -15,9 +15,12 @@ audio, lighting or the network.
 
 ## Prerequisites
 
-- A checkout of the Fugue repository and a Rust toolchain. Run the commands from
-  the repository root.
-- The bundled `time` package for `Sequence` and `Step`.
+- The installed `fugue` CLI (`cargo install fugue-lang`, Rust 1.97.1 or
+  newer). Run the commands from the root of a clone of
+  [`cuestra/fugue`](https://github.com/cuestra/fugue), or a directory with the
+  named example files in the same relative paths.
+- The bundled `time` package for `Sequence` and `Step`, plus the example files
+  from the repository clone.
 
 ## Source
 
@@ -30,7 +33,7 @@ Timed behavioural tests with `using virtual` are in
 ## Command
 
 ```sh
-cargo run -q -p fugue-lang --bin fugue -- test examples/timed-tests.fugue
+fugue test examples/timed-tests.fugue
 ```
 
 ## Expected output
@@ -72,7 +75,7 @@ complete example is `examples/temporal-tests.fugue`:
 ```
 
 ```sh
-cargo run -q -p fugue-lang --bin fugue -- test examples/temporal-tests.fugue
+fugue test examples/temporal-tests.fugue
 ```
 
 ```text

@@ -15,10 +15,12 @@ a venue inventory and simulate the resolved effects.
 
 ## Prerequisites
 
-- A checkout of the Fugue repository and a Rust toolchain. Run the commands from
-  the repository root.
+- The installed `fugue` CLI (`cargo install fugue-lang`, Rust 1.97.1 or
+  newer). Run the commands from the root of a clone of
+  [`cuestra/fugue`](https://github.com/cuestra/fugue), or a directory with the
+  named example files in the same relative paths.
 - The bundled `lighting` and `venue` source packages, and the fixture profiles
-  and assets under `examples/assets/`.
+  and assets under `examples/assets/` from the repository clone.
 
 ## Source
 
@@ -35,11 +37,11 @@ The venue inventory is `examples/venue-room.fugue`:
 ## Command
 
 ```sh
-cargo run -q -p fugue-lang --bin fugue -- check examples/simple-lights.fugue --package-root lib
-cargo run -q -p fugue-lang --bin fugue -- preflight examples/simple-lights.fugue \
-  --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib
-cargo run -q -p fugue-lang --bin fugue -- sim examples/simple-lights.fugue \
-  --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib
+fugue check examples/simple-lights.fugue
+fugue preflight examples/simple-lights.fugue \
+  --venue examples/venue-room.fugue --asset-root examples/assets
+fugue sim examples/simple-lights.fugue \
+  --venue examples/venue-room.fugue --asset-root examples/assets
 ```
 
 ## Expected output
