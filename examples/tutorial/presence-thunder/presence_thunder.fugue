@@ -1,0 +1,112 @@
+// Presence-triggered thunder cue.
+//
+// A visitor crossing the sensor threshold makes the room present and triggers
+// the thunder player once. Leaving waits for the presence hold time and pauses
+// the cue. The script simulates a visitor entering at 0s, leaving at 1s and
+// re-entering at 3s; the sequence stops at 5s.
+//
+// Run from the repository root:
+//   cargo run -q -p fugue-cli --bin fugue -- run examples/tutorial/presence-thunder/presence_thunder.fugue --virtual
+// Test:
+//   cargo run -q -p fugue-cli --bin fugue -- test examples/tutorial/presence-thunder/presence_thunder.fugue
+
+import presence;
+import time;
+
+asset thunder: Audio = "assets/thunder.wav";
+
+node foh;
+
+// The host drives the sensor level; values at or above the threshold mean a
+// visitor is present.
+@foh signal sensor: Signal<F64> = 0.0;
+@foh signal sound_gain: Signal<F64> = 0.8;
+@foh signal sound_enabled: Signal<Bool> = false;
+
+// Presence emits one enter event when someone arrives, then waits for `hold`
+// of continuous absence before emitting leave.
+@foh let room = presence::Presence {
+    sensor: sensor;
+    threshold: 0.5;
+    hold: 500ms;
+    initially_present: false;
+};
+
+@foh let thunder_sound = audio.player(asset: thunder);
+@foh thunder_sound.gain <- sound_gain;
+@foh thunder_sound.play <- sound_enabled;
+
+// play() is a one-shot trigger: every enter restarts the sound from frame zero.
+on room.enter {
+    thunder_sound.play();
+}
+
+on room.leave {
+    thunder_sound.pause();
+}
+
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(5s);
+
+let script = time::Sequence {
+    start: start;
+    stop: stop;
+    steps: [
+        time::Step {
+            at: 0s;
+            action: => {
+                sensor.emit(1.0);
+            };
+        },
+        time::Step {
+            at: 1s;
+            action: => {
+                sensor.emit(0.0);
+            };
+        },
+        time::Step {
+            at: 3s;
+            action: => {
+                sensor.emit(1.0);
+            };
+        },
+    ];
+};
+
+test "entering plays thunder and leaving waits for the hold" using virtual {
+    emit sensor = 1.0;
+    assert effects count == 2;
+    advance 1s;
+    emit sensor = 0.0;
+    assert no effects during 499ms;
+    advance 1ms;
+    assert effects count == 3;
+}
+
+test "repeating a high reading does not retrigger thunder" using virtual {
+    emit sensor = 1.0;
+    assert effects count == 2;
+    advance 1s;
+    emit sensor = 1.0;
+    assert effects count == 2;
+}
+
+test "returning within the hold cancels the leave" using virtual {
+    emit sensor = 1.0;
+    advance 1s;
+    emit sensor = 0.0;
+    advance 400ms;
+    emit sensor = 1.0;
+    assert no effects during 1s;
+    assert effects count == 2;
+}
+
+test "re-entering after leaving plays thunder again" using virtual {
+    emit sensor = 1.0;
+    advance 1s;
+    emit sensor = 0.0;
+    advance 500ms;
+    advance 1500ms;
+    emit sensor = 1.0;
+    assert effects count == 4;
+}

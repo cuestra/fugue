@@ -2,6 +2,10 @@
 
 These files use the built-in `demo` registry supplied by `fugue-cli`.
 
+The completed docs tutorial project is in
+[`tutorial/presence-thunder/`](tutorial/presence-thunder/); its README has the
+check, test and virtual-run commands.
+
 | File | Shows |
 |---|---|
 | `basic-level.fugue` | The smallest single-node control graph: a host-driven source and one pure operator. |
