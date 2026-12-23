@@ -1,0 +1,29 @@
+// Presence turns the sensor level into enter and leave events.
+//
+// Run from the repository root:
+//   cargo run -q -p fugue-cli --bin fugue -- check examples/tutorial/presence-thunder/03-events-and-presence.fugue
+//   cargo run -q -p fugue-cli --bin fugue -- run examples/tutorial/presence-thunder/03-events-and-presence.fugue --virtual --input sensor=1.0
+
+import presence;
+
+node foh;
+
+@foh signal sensor: Signal<F64> = 0.0;
+@foh signal cue_lamp: Signal<F64> = 0.0;
+
+@foh let room = presence::Presence {
+    sensor: sensor;
+    threshold: 0.5;
+    hold: 500ms;
+    initially_present: false;
+};
+
+@foh let lamp = demo.clamp(cue_lamp);
+
+on room.enter {
+    cue_lamp.emit(1.0);
+}
+
+on room.leave {
+    cue_lamp.emit(0.0);
+}

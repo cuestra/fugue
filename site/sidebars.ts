@@ -12,7 +12,15 @@ const sidebars: SidebarsConfig = {
       type: 'category',
       label: 'Tutorial',
       link: {type: 'doc', id: 'tutorial/index'},
-      items: [],
+      items: [
+        'tutorial/first-program',
+        'tutorial/signals-nodes-operators',
+        'tutorial/events-handlers-presence',
+        'tutorial/time-and-sequences',
+        'tutorial/one-shot-sound',
+        'tutorial/virtual-time-tests',
+        'tutorial/next-steps',
+      ],
     },
     {
       type: 'category',

@@ -1,0 +1,58 @@
+// Time and sequences drive the sensor and stop before the re-entry step.
+//
+// Run from the repository root:
+//   cargo run -q -p fugue-cli --bin fugue -- check examples/tutorial/presence-thunder/04-time-and-sequences.fugue
+//   cargo run -q -p fugue-cli --bin fugue -- run examples/tutorial/presence-thunder/04-time-and-sequences.fugue --virtual
+
+import presence;
+import time;
+
+node foh;
+
+@foh signal sensor: Signal<F64> = 0.0;
+@foh signal cue_lamp: Signal<F64> = 0.0;
+
+@foh let room = presence::Presence {
+    sensor: sensor;
+    threshold: 0.5;
+    hold: 500ms;
+    initially_present: false;
+};
+
+@foh let lamp = demo.clamp(cue_lamp);
+
+on room.enter {
+    cue_lamp.emit(1.0);
+}
+
+on room.leave {
+    cue_lamp.emit(0.0);
+}
+
+event start: Event<Unit> = time::after(0s);
+event stop: Event<Unit> = time::after(2s);
+
+let script = time::Sequence {
+    start: start;
+    stop: stop;
+    steps: [
+        time::Step {
+            at: 0s;
+            action: => {
+                sensor.emit(1.0);
+            };
+        },
+        time::Step {
+            at: 1s;
+            action: => {
+                sensor.emit(0.0);
+            };
+        },
+        time::Step {
+            at: 3s;
+            action: => {
+                sensor.emit(1.0);
+            };
+        },
+    ];
+};
