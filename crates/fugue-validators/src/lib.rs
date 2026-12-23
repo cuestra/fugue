@@ -694,12 +694,11 @@ mod tests {
     use super::*;
     use fugue_compiler::ValidatorDeclaration;
 
-    const CHECK_SOURCE: &str = include_str!("../../../lib/fugue/check/context.fugue");
-
     fn registry(source: &str, validator: ValidatorDeclaration) -> PackageRegistry {
+        let check_source = fugue_stdlib::require("check/context.fugue");
         let mut registry = PackageRegistry::stdlib();
         registry
-            .register_source_package("check", CHECK_SOURCE)
+            .register_source_package("check", check_source)
             .unwrap();
         registry.register_source_package("testpkg", source).unwrap();
         registry.set_validators("testpkg", vec![validator]);
@@ -782,8 +781,6 @@ mod location_tests {
         Structure,
     };
 
-    const CHECK_SOURCE: &str = include_str!("../../../lib/fugue/check/context.fugue");
-
     fn span(file: &str, line: u32) -> SourceSpan {
         SourceSpan {
             file: file.to_owned(),
@@ -808,9 +805,10 @@ fn validate_graph(graph: check::GraphSummary) -> List<check::Diagnostic> {
     ]
 }
 "#;
+        let check_source = fugue_stdlib::require("check/context.fugue");
         let mut registry = PackageRegistry::stdlib();
         registry
-            .register_source_package("check", CHECK_SOURCE)
+            .register_source_package("check", check_source)
             .unwrap();
         registry
             .register_source_package("testpkg", validator_source)

@@ -1,0 +1,37 @@
+// A panel that passes the stock ui::Panel validator but fails the example
+// house rule when the house package is selected.
+//
+// Check with the stock libraries:
+//   fugue check examples/house-rule.fugue --package-root lib
+// Add the house package:
+//   fugue check examples/house-rule.fugue --package-root lib --package house=examples/house-rules
+
+import ui;
+
+structure controls: ui::Panel = ui::Panel {
+    id: "house-controls";
+    title: "";
+    rows: [
+        ui::Row {
+            id: "main";
+            columns: [
+                ui::Column {
+                    id: "labels";
+                    widgets: [
+                        ui::Widget {
+                            id: "note";
+                            kind: "text";
+                            label: "";
+                            text: "House rule example";
+                            min: 0.0;
+                            max: 0.0;
+                            value: "";
+                            command: "";
+                            capability: "";
+                        },
+                    ];
+                },
+            ];
+        },
+    ];
+};

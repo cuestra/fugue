@@ -17,8 +17,8 @@ deployment.
 Check and test it once more from the repository root:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- check examples/tutorial/presence-thunder/presence_thunder.fugue
-cargo run -q -p fugue-cli --bin fugue -- test examples/tutorial/presence-thunder/presence_thunder.fugue
+cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/presence_thunder.fugue
+cargo run -q -p fugue-lang --bin fugue -- test examples/tutorial/presence-thunder/presence_thunder.fugue
 ```
 
 ```text
@@ -32,7 +32,7 @@ test re-entering after leaving plays thunder again ... ok
 `fugue inspect` shows the compiled graph summary and deployment-plan revision:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- inspect examples/tutorial/presence-thunder/presence_thunder.fugue
+cargo run -q -p fugue-lang --bin fugue -- inspect examples/tutorial/presence-thunder/presence_thunder.fugue
 ```
 
 ```text
@@ -92,7 +92,7 @@ can build a deterministic bundle for the tutorial project and verify it without
 a node:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- bundle build examples/tutorial/presence-thunder/presence_thunder.fugue --out /tmp/presence-thunder.bundle
+cargo run -q -p fugue-lang --bin fugue -- bundle build examples/tutorial/presence-thunder/presence_thunder.fugue --out /tmp/presence-thunder.bundle
 ```
 
 ```text
@@ -103,7 +103,7 @@ node: foh
 ```
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- bundle verify /tmp/presence-thunder.bundle
+cargo run -q -p fugue-lang --bin fugue -- bundle verify /tmp/presence-thunder.bundle
 ```
 
 ```text

@@ -20,7 +20,7 @@ output. All source code blocks are transcluded from the canonical files under
 
 Prebuilt `fugue` CLI binaries do not exist yet. The first chapter builds the CLI
 from source, and all tutorial commands use
-`cargo run -q -p fugue-cli --bin fugue --` from the repository root.
+`cargo run -q -p fugue-lang --bin fugue --` from the repository root.
 
 :::
 
@@ -65,9 +65,9 @@ and `assets/thunder.wav` is the cue used by `audio.player`.
 Run it from the repository root:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- check examples/tutorial/presence-thunder/presence_thunder.fugue
-cargo run -q -p fugue-cli --bin fugue -- test examples/tutorial/presence-thunder/presence_thunder.fugue
-cargo run -q -p fugue-cli --bin fugue -- run examples/tutorial/presence-thunder/presence_thunder.fugue --virtual
+cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/presence_thunder.fugue
+cargo run -q -p fugue-lang --bin fugue -- test examples/tutorial/presence-thunder/presence_thunder.fugue
+cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/presence_thunder.fugue --virtual
 ```
 
 The tests report:

@@ -23,7 +23,7 @@ matches. Results are sorted by port when adapted to the Rust `BTreeMap` types.
 
 ## Loading and failure handling
 
-`fugue-cli`'s `packages::load` resolves `fugue.toml`, `fugue.lock` and all
+`fugue-lang`'s `packages::load` resolves `fugue.toml`, `fugue.lock` and all
 source packages into a `PackageRegistry`. A host then constructs
 `FuguePolicy::from_registry(&registry, "rehearsal")` (or `FuguePolicy::load()`
 for the bundled source). Construction type-checks the package and verifies the

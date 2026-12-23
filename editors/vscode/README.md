@@ -8,7 +8,7 @@ whole-document formatting for `.fugue` files.
 1. Build the language server:
 
    ```sh
-   cargo build -p fugue-cli --bin fugue
+   cargo build -p fugue-lang --bin fugue
    ```
 
 2. Install the extension dependencies:

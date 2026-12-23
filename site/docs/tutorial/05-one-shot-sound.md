@@ -65,13 +65,13 @@ restart the cue.
 Check it:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- check examples/tutorial/presence-thunder/05-one-shot-sound.fugue
+cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/05-one-shot-sound.fugue
 ```
 
 Run it in virtual time:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- run examples/tutorial/presence-thunder/05-one-shot-sound.fugue --virtual
+cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/05-one-shot-sound.fugue --virtual
 ```
 
 ```text
@@ -115,7 +115,7 @@ and reports this lifecycle without opening an audio device, which is why the
 build with the CPAL feature and omit `--virtual`:
 
 ```bash
-cargo run -q -p fugue-cli --features cpal-backend --bin fugue -- run examples/tutorial/presence-thunder/05-one-shot-sound.fugue
+cargo run -q -p fugue-lang --features cpal-backend --bin fugue -- run examples/tutorial/presence-thunder/05-one-shot-sound.fugue
 ```
 
 That run takes about five seconds and plays the cue in real time.

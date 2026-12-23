@@ -19,7 +19,7 @@ source
 ```
 
 `fugue-compiler` depends on `fugue-ir` and `fugue-sdk`; it does not depend on
-the runtime, transport, media or clock crates. `fugue-cli` is the only crate in
+the runtime, transport, media or clock crates. `fugue-lang` is the only crate in
 the frontend path that owns process I/O and exit codes.
 
 The parser keeps byte spans on declarations, expressions, statements and edge
@@ -353,9 +353,9 @@ fugue run examples/simple-lights.fugue --venue examples/venue-room.fugue \
 fugue run examples/one-shot-sound.fugue --package-root lib \
   --asset-root examples/assets --virtual
 # Requires a build with --features cpal-backend:
-cargo run -p fugue-cli --features cpal-backend --bin fugue -- \
+cargo run -p fugue-lang --features cpal-backend --bin fugue -- \
   run examples/audio-player.fugue
-cargo run -p fugue-cli --features cpal-backend --bin fugue -- \
+cargo run -p fugue-lang --features cpal-backend --bin fugue -- \
   run examples/sequence-look.fugue --audio /path/to/tone.wav --audio-gain 0.8
 ```
 
@@ -667,7 +667,7 @@ unsupported constructs and resolution diagnostics.
 
 ```sh
 cargo test -p fugue-compiler
-cargo test -p fugue-cli
+cargo test -p fugue-lang
 cargo test --workspace
 ```
 
@@ -709,7 +709,8 @@ package `[native]` requirements against linked module names, semantic versions
 and interface digests before compilation or execution; `fugue.lock` version 2
 records exact native entries. Cargo remains the resolver and builder for Rust
 dependencies. `fugue host new DIR` generates a project binary using the
-standard host command surface.
+standard host command surface; by default it depends on the published
+`fugue-host` crate version, and `--host-path PATH` selects a source checkout.
 
 ## 9. Deployment commands and bundles
 

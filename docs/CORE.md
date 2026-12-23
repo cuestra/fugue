@@ -539,7 +539,7 @@ continues to reject invalid source.
   script assets; Downstage HTML/EPUB export (upstream M2) and PDF;
 - `Stream`/UI/spatial package libraries;
 - native package manifests and registry-backed package artifacts; native pure
-  functions are statically registered and `fugue-cli` still provides the demo
+  functions are statically registered and `fugue-lang` still provides the demo
   registry (Cargo-backed host packages are milestone 16).
 
 ## Native host modules

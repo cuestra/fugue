@@ -185,13 +185,11 @@ struct ScriptPolicy {
     reconcile: ReconcileHandle,
 }
 
-const SOURCE: &str = include_str!("../../../lib/fugue/script/script.fugue");
-
 impl ScriptPolicy {
     fn load() -> Result<Self, String> {
         let mut registry = PackageRegistry::stdlib();
         registry
-            .register_source_package("script", SOURCE)
+            .register_source_package("script", fugue_stdlib::require("script/script.fugue"))
             .map_err(|e| e.message)?;
         let mut env = FunctionEnv::new(&registry);
         if let Some(error) = env.check_package("script").first() {

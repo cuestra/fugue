@@ -238,8 +238,8 @@ fn registry_changes_and_failures() {
     assert!(VenuePolicy::from_registry(&r).is_err());
     let (p, v, d, _) = fixture(2);
     let g = Graph::new("show");
-    let changed =
-        policy::SOURCE.replace("string.trim(role.kind) == \"\"", "role.kind == \"fixture\"");
+    let changed = policy::venue_source()
+        .replace("string.trim(role.kind) == \"\"", "role.kind == \"fixture\"");
     r.register_source_package("venue", &changed).unwrap();
     let mut policy = VenuePolicy::from_registry(&r).unwrap();
     assert_eq!(
@@ -247,8 +247,8 @@ fn registry_changes_and_failures() {
         "E_VENUE_ROLE"
     );
     for source in [
-        policy::SOURCE.replace("fn compare_observed(", "fn renamed("),
-        policy::SOURCE.replace("record Node {", "record Node { extra: String;"),
+        policy::venue_source().replace("fn compare_observed(", "fn renamed("),
+        policy::venue_source().replace("record Node {", "record Node { extra: String;"),
     ] {
         r.register_source_package("venue", &source).unwrap();
         assert!(VenuePolicy::from_registry(&r).is_err());
@@ -260,7 +260,7 @@ fn registry_changes_and_failures() {
     let errors = limited.resolve(&p, &g, &v, Some(&d)).unwrap_err();
     assert_eq!(errors[0].code, "E_VENUE_POLICY");
     assert!(errors[0].message.contains("E_PURE_BUDGET"));
-    let malformed = policy::SOURCE.replace("bindings: bindings;", "bindings: [];");
+    let malformed = policy::venue_source().replace("bindings: bindings;", "bindings: [];");
     r.register_source_package("venue", &malformed).unwrap();
     let mut policy = VenuePolicy::from_registry(&r).unwrap();
     assert_eq!(

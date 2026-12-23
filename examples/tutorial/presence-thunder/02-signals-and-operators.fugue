@@ -1,8 +1,8 @@
 // Signals, nodes and a pure operator.
 //
 // Run from the repository root:
-//   cargo run -q -p fugue-cli --bin fugue -- check examples/tutorial/presence-thunder/02-signals-and-operators.fugue
-//   cargo run -q -p fugue-cli --bin fugue -- run examples/tutorial/presence-thunder/02-signals-and-operators.fugue --virtual
+//   cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/02-signals-and-operators.fugue
+//   cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/02-signals-and-operators.fugue --virtual
 
 node foh;
 

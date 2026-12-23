@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn corpus_is_versioned_and_has_hidden_tests() {
-        let corpus = load_corpus(include_str!("../../../bench/fugue-bench.toml")).unwrap();
+        let corpus = load_corpus(include_str!("../tests/fixtures/fugue-bench.toml")).unwrap();
         assert!(!corpus.version.is_empty());
         assert!(corpus.tasks.len() >= 3);
         assert!(corpus.tasks.iter().all(|task| !task.hidden_test.is_empty()));
@@ -120,7 +120,7 @@ mod tests {
 
     #[test]
     fn report_aggregates_metrics_deterministically() {
-        let corpus = load_corpus(include_str!("../../../bench/fugue-bench.toml")).unwrap();
+        let corpus = load_corpus(include_str!("../tests/fixtures/fugue-bench.toml")).unwrap();
         let id = corpus.tasks[0].id.clone();
         let metrics = BTreeMap::from([(
             id.clone(),

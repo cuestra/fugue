@@ -54,7 +54,7 @@ Use `fugue registry` to list the operators, actions and asset kinds available
 in the current host:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- registry
+cargo run -q -p fugue-lang --bin fugue -- registry
 ```
 
 ## Update the program
@@ -70,13 +70,13 @@ the run report.
 Check it (no output means success):
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- check examples/tutorial/presence-thunder/02-signals-and-operators.fugue
+cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/02-signals-and-operators.fugue
 ```
 
 Run it in virtual time:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- run examples/tutorial/presence-thunder/02-signals-and-operators.fugue --virtual
+cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/02-signals-and-operators.fugue --virtual
 ```
 
 ```text
@@ -93,7 +93,7 @@ effects: none
 Pass a larger input value to see the pure operator run:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- run examples/tutorial/presence-thunder/02-signals-and-operators.fugue --virtual --input sensor=2.0
+cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/02-signals-and-operators.fugue --virtual --input sensor=2.0
 ```
 
 ```text

@@ -64,17 +64,18 @@ fn host_command(args: &[String]) -> Result<ExitCode, String> {
     let Some(directory) = args.get(1) else {
         return Err("`host new` needs a directory".to_owned());
     };
-    let mut host_path = "crates/fugue-host".to_owned();
+    let mut host_path: Option<String> = None;
     let mut modules = Vec::new();
     let mut index = 2;
     while index < args.len() {
         match args[index].as_str() {
             "--host-path" => {
                 index += 1;
-                host_path = args
-                    .get(index)
-                    .ok_or_else(|| "`--host-path` needs a path".to_owned())?
-                    .clone();
+                host_path = Some(
+                    args.get(index)
+                        .ok_or_else(|| "`--host-path` needs a path".to_owned())?
+                        .clone(),
+                );
             }
             "--module" => {
                 index += 1;
@@ -95,8 +96,12 @@ fn host_command(args: &[String]) -> Result<ExitCode, String> {
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("fugue-host-app");
+    let host_dependency = match host_path {
+        Some(path) => format!("fugue-host = {{ path = \"{path}\" }}"),
+        None => format!("fugue-host = \"{}\"", env!("CARGO_PKG_VERSION")),
+    };
     let mut cargo = format!(
-        "[package]\nname = \"{project}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nfugue-host = {{ path = \"{host_path}\" }}\n"
+        "[package]\nname = \"{project}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n{host_dependency}\n"
     );
     let mut with_calls = String::new();
     for spec in &modules {

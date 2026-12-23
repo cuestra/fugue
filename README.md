@@ -21,7 +21,7 @@ pnpm --dir site check:snippets
 pnpm --dir site typecheck
 pnpm --dir site build
 pnpm --dir site test:docs-guards
-cargo build -p fugue-cli --bin fugue --locked
+cargo build -p fugue-lang --bin fugue --locked
 pnpm --dir site check:examples
 ```
 
@@ -70,7 +70,7 @@ mapping with drift/step rejection, absolute executor time, prepared/armed
 scheduled players, PREPARE/ARM/START/STOP over QUIC, start reports and a
 two-process coordinated-playback test. `docs/TIMING.md` records the implemented
 timing profile and measured behavior. Milestone 6 adds `fugue-compiler` and
-`fugue-cli`: a hand-written span-preserving lexer/parser, resolver and v1
+`fugue-lang`: a hand-written span-preserving lexer/parser, resolver and v1
 lowering to the canonical IR, stable diagnostics with rendered source locations,
 `fugue check`, `inspect`, `build` and local `run`, graph-driven single-player
 audio, and a first library-first core slice with modules, constructors,
@@ -94,7 +94,7 @@ crates/fugue-media     BLAKE3 asset store, Symphonia decoder, DSP, offline and o
 crates/fugue-io        dependency-free OSC and sACN/E1.31 codecs and UDP adapters
 crates/fugue-clock     show/local clock mapping, synthetic/system clocks and admission
 crates/fugue-compiler  text frontend: lexer, parser, resolver, v1 IR lowering and diagnostics
-crates/fugue-cli       the `fugue` binary: check, inspect, build, run and lsp
+crates/fugue-lang      the `fugue` binary: check, inspect, build, run and lsp
 crates/fugue-spatial   spatial math primitives and schemas for the Fugue spatial library
 crates/fugue-scene     scene descriptor validation and snapshots
 crates/fugue-sim       virtual spatial devices and deterministic scenarios
@@ -122,6 +122,7 @@ docs/MILESTONE_14.md   typed Rust/Fugue values, export handles and native pure f
 docs/MILESTONE_15.md   integers, enums, strings, fugue test and script policy migration
 docs/MILESTONE_16.md   reusable host, native modules, Cargo projects and native lock entries
 docs/ROADMAP.md        proposed roadmap: show logic in Fugue, Rust and Cargo interop
+docs/RELEASING.md     packaging, crates.io publishing and release procedure
 docs/LIGHTING.md       implemented fixture profiles, patches, GDTF subset and sACN output
 docs/CLI.md            implemented text subset, CLI commands, diagnostics and deferrals
 docs/AUDIO_GRAPH.md    implemented A.1–A.6 graph-driven asset, player and CPAL audio profile
@@ -149,7 +150,7 @@ editors/vscode/        minimal VS Code language client for `fugue lsp`
 Dependency direction is one way: `fugue-ir` ← `fugue-sdk` ← `fugue-runtime`,
 `fugue-ir` ← `fugue-dist`, `fugue-ir` ← `fugue-sdk` ← `fugue-media`,
 `fugue-ir` ← `fugue-clock`, and `fugue-ir` ← `fugue-sdk` ← `fugue-compiler`.
-`fugue-cli` is the process boundary over `fugue-compiler`, `fugue-dist` and the
+`fugue-lang` is the process boundary over `fugue-compiler`, `fugue-dist` and the
 built-in demo registry. `fugue-io` is a standalone protocol/transport crate; the
 audio/OSC bridge lives in the media and demo integration tests. `fugue-demo`
 combines the media, I/O, clock and distributed crates for the two-process demos.
@@ -168,26 +169,26 @@ cargo test          # 220 integration tests and 2 doctests: conformance, validat
                     # frontend, events and handlers, typed actions, compile-time
                     # expansion, records and action values, formatting,
                     # diagnostics, CLI and frontend equivalence
-cargo run -q -p fugue-cli --bin fugue -- check examples/basic-level.fugue
-cargo run -q -p fugue-cli --bin fugue -- fmt examples/basic-level.fugue --check
-cargo run -q -p fugue-cli --bin fugue -- inspect examples/clocked-edge.fugue
-cargo run -q -p fugue-cli --bin fugue -- build examples/two-node-latest.fugue --json
-cargo run -q -p fugue-cli --bin fugue -- run examples/audio-lighting.fugue
-cargo run -q -p fugue-cli --bin fugue -- run examples/events.fugue --input level=0.5 --virtual
-cargo run -q -p fugue-cli --bin fugue -- run examples/effect-action.fugue --input level=0.5 --virtual
-cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-action.fugue --virtual
-cargo run -q -p fugue-cli --bin fugue -- run examples/timer-event.fugue --advance 1.1s --virtual
-cargo run -q -p fugue-cli --bin fugue -- run examples/stateful-counter.fugue --virtual
-cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-look.fugue
-cargo run -q -p fugue-cli --bin fugue -- run examples/audio-player.fugue --virtual
-cargo run -q -p fugue-cli --bin fugue -- run examples/presence.fugue --package-root lib --virtual
-cargo run -q -p fugue-cli --bin fugue -- preflight examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib
-cargo run -q -p fugue-cli --bin fugue -- run examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib --virtual
-cargo run -q -p fugue-cli --bin fugue -- run examples/one-shot-sound.fugue --package-root lib --asset-root examples/assets --virtual
-cargo run -q -p fugue-cli --features cpal-backend --bin fugue -- run examples/audio-player.fugue
-cargo run -q -p fugue-cli --bin fugue -- check examples/package-user.fugue \
+cargo run -q -p fugue-lang --bin fugue -- check examples/basic-level.fugue
+cargo run -q -p fugue-lang --bin fugue -- fmt examples/basic-level.fugue --check
+cargo run -q -p fugue-lang --bin fugue -- inspect examples/clocked-edge.fugue
+cargo run -q -p fugue-lang --bin fugue -- build examples/two-node-latest.fugue --json
+cargo run -q -p fugue-lang --bin fugue -- run examples/audio-lighting.fugue
+cargo run -q -p fugue-lang --bin fugue -- run examples/events.fugue --input level=0.5 --virtual
+cargo run -q -p fugue-lang --bin fugue -- run examples/effect-action.fugue --input level=0.5 --virtual
+cargo run -q -p fugue-lang --bin fugue -- run examples/sequence-action.fugue --virtual
+cargo run -q -p fugue-lang --bin fugue -- run examples/timer-event.fugue --advance 1.1s --virtual
+cargo run -q -p fugue-lang --bin fugue -- run examples/stateful-counter.fugue --virtual
+cargo run -q -p fugue-lang --bin fugue -- run examples/sequence-look.fugue
+cargo run -q -p fugue-lang --bin fugue -- run examples/audio-player.fugue --virtual
+cargo run -q -p fugue-lang --bin fugue -- run examples/presence.fugue --package-root lib --virtual
+cargo run -q -p fugue-lang --bin fugue -- preflight examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib
+cargo run -q -p fugue-lang --bin fugue -- run examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib --virtual
+cargo run -q -p fugue-lang --bin fugue -- run examples/one-shot-sound.fugue --package-root lib --asset-root examples/assets --virtual
+cargo run -q -p fugue-lang --features cpal-backend --bin fugue -- run examples/audio-player.fugue
+cargo run -q -p fugue-lang --bin fugue -- check examples/package-user.fugue \
   --package lib=examples/lib/gain.fugue
-cargo run -q -p fugue-cli --bin fugue -- check examples/stdlib.fugue
+cargo run -q -p fugue-lang --bin fugue -- check examples/stdlib.fugue
 ```
 
 `fugue run` is real-time by default; add `--virtual` for an instant deterministic
@@ -212,7 +213,7 @@ and never the mixed-version `51` that a naive evaluator would publish.
 `crates/fugue-compiler/tests/equivalence.rs` builds the same scalar diamond and a
 clock/edge-policy graph through the text compiler and `GraphBuilder`, then
 asserts semantic graph equality and equal deployment revisions.
-`crates/fugue-cli/tests/cli.rs` exercises check, inspect, build, JSON summaries,
+`crates/fugue-lang/tests/cli.rs` exercises check, inspect, build, JSON summaries,
 diagnostic spans, warning policy and exit codes.
 
 `crates/fugue-runtime/tests/trace.rs` shows the recording boundary: enable

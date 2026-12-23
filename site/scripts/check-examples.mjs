@@ -44,7 +44,7 @@ function addCanonical(relativePath, sources) {
 
 if (!fs.existsSync(fugueBinary)) {
   console.error(
-    `fugue CLI not found at ${fugueBinary}; build it with \`cargo build -p fugue-cli --bin fugue --locked\` or set FUGUE_BIN`,
+    `fugue CLI not found at ${fugueBinary}; build it with \`cargo build -p fugue-lang --bin fugue --locked\` or set FUGUE_BIN`,
   );
   process.exit(1);
 }

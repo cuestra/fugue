@@ -30,7 +30,7 @@ Timed behavioural tests with `using virtual` are in
 ## Command
 
 ```sh
-cargo run -q -p fugue-cli --bin fugue -- test examples/timed-tests.fugue
+cargo run -q -p fugue-lang --bin fugue -- test examples/timed-tests.fugue
 ```
 
 ## Expected output
@@ -72,7 +72,7 @@ complete example is `examples/temporal-tests.fugue`:
 ```
 
 ```sh
-cargo run -q -p fugue-cli --bin fugue -- test examples/temporal-tests.fugue
+cargo run -q -p fugue-lang --bin fugue -- test examples/temporal-tests.fugue
 ```
 
 ```text

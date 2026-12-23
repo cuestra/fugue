@@ -465,7 +465,7 @@ impl FuguePolicy {
     }
 
     pub fn load() -> Result<Self, String> {
-        Self::from_source(include_str!("../../../lib/fugue/rehearsal/preset.fugue"))
+        Self::from_source(fugue_stdlib::require("rehearsal/preset.fugue"))
     }
 
     /// Construct a host policy from an already loaded package registry. The
@@ -1019,7 +1019,7 @@ mod fugue_policy_tests {
     #[test]
     fn policy_loads_through_package_source_changes_and_reports_failures() {
         let base = preset();
-        let original = include_str!("../../../lib/fugue/rehearsal/preset.fugue");
+        let original = fugue_stdlib::require("rehearsal/preset.fugue");
         let changed = original.replace(
             "preset.production == id && preset.production_version == version",
             "false",
