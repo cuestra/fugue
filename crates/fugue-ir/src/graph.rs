@@ -270,7 +270,7 @@ pub enum ExecutionClass {
 
 /// A single operator instance. Ports and execution class are recorded in the
 /// IR so validation never needs the operator registry.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct OperatorInstance {
     pub id: OperatorId,
     pub kind: String,
@@ -312,12 +312,43 @@ impl OperatorInstance {
     }
 }
 
+impl PartialEq for OperatorInstance {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.kind == other.kind
+            && self.version == other.version
+            && self.params == other.params
+            && self.ports == other.ports
+            && self.execution == other.execution
+            && self.capabilities == other.capabilities
+            && self.placement == other.placement
+            && self.externally_driven == other.externally_driven
+            && self.label == other.label
+    }
+}
+
 /// Where a piece of IR came from. Non-semantic.
+///
+/// Lines and columns are 1-based; the end position is exclusive (just after
+/// the source range), matching LSP ranges and compiler byte spans.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceSpan {
     pub file: String,
     pub line: u32,
     pub column: u32,
+    pub end_line: u32,
+    pub end_column: u32,
+}
+
+/// Source locations for non-operator graph items. Non-semantic and excluded
+/// from revision and semantic equality.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SourceIndex {
+    pub edges: BTreeMap<EdgeId, SourceSpan>,
+    pub handlers: BTreeMap<HandlerId, SourceSpan>,
+    pub structures: BTreeMap<String, SourceSpan>,
+    pub clocks: BTreeMap<ClockId, SourceSpan>,
+    pub states: BTreeMap<String, SourceSpan>,
 }
 
 /// One end of an edge.
@@ -590,7 +621,7 @@ pub struct Structure {
 }
 
 /// A graph is finite and its topology is fixed before execution (§2).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Graph {
     pub schema_version: u32,
     pub name: String,
@@ -616,6 +647,28 @@ pub struct Graph {
     pub native_requirements: Vec<crate::pure::NativeRequirement>,
     /// Native host modules linked when the graph was compiled.
     pub native_modules: Vec<NativeModuleRequirement>,
+    /// Non-semantic source metadata for non-operator graph items.
+    pub sources: SourceIndex,
+}
+
+impl PartialEq for Graph {
+    fn eq(&self, other: &Self) -> bool {
+        self.schema_version == other.schema_version
+            && self.name == other.name
+            && self.modules == other.modules
+            && self.nodes == other.nodes
+            && self.clocks == other.clocks
+            && self.operators == other.operators
+            && self.edges == other.edges
+            && self.handlers == other.handlers
+            && self.inputs == other.inputs
+            && self.exports == other.exports
+            && self.structures == other.structures
+            && self.pure_functions == other.pure_functions
+            && self.states == other.states
+            && self.native_requirements == other.native_requirements
+            && self.native_modules == other.native_modules
+    }
 }
 
 impl Graph {
@@ -636,6 +689,7 @@ impl Graph {
             states: Vec::new(),
             native_requirements: Vec::new(),
             native_modules: Vec::new(),
+            sources: SourceIndex::default(),
         }
     }
 
@@ -649,6 +703,32 @@ impl Graph {
 
     pub fn clock(&self, id: &ClockId) -> Option<&ClockDecl> {
         self.clocks.iter().find(|clock| &clock.id == id)
+    }
+
+    /// Source location of an operator, if it was lowered from source.
+    pub fn source_of_operator(&self, id: &OperatorId) -> Option<&SourceSpan> {
+        self.operator(id)
+            .and_then(|operator| operator.source.as_ref())
+    }
+
+    pub fn source_of_edge(&self, id: &EdgeId) -> Option<&SourceSpan> {
+        self.sources.edges.get(id)
+    }
+
+    pub fn source_of_handler(&self, id: &HandlerId) -> Option<&SourceSpan> {
+        self.sources.handlers.get(id)
+    }
+
+    pub fn source_of_structure(&self, id: &str) -> Option<&SourceSpan> {
+        self.sources.structures.get(id)
+    }
+
+    pub fn source_of_clock(&self, id: &ClockId) -> Option<&SourceSpan> {
+        self.sources.clocks.get(id)
+    }
+
+    pub fn source_of_state(&self, id: &str) -> Option<&SourceSpan> {
+        self.sources.states.get(id)
     }
 
     pub fn port(&self, endpoint: &Endpoint) -> Option<&PortSchema> {

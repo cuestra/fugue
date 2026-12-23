@@ -473,8 +473,8 @@ firing, cancellation on an early leave, and committed value observation;
 
 Source spans on graph items are non-semantic metadata. `OperatorInstance`,
 edges, handlers, structures, state/clock declarations and compiled assets record
-a 1-based start/end location; generated items inherit their originating
-expression's span, while fully synthetic items carry none. Compiler, planner,
+a 1-based start/end location with an exclusive end; generated items inherit
+their originating expression's span, while fully synthetic items carry none. Compiler, planner,
 runtime, validator and package diagnostics use those locations in text, JSON
 and LSP output without changing stable codes, messages or ordering. Package
 validators may set `check::Diagnostic.target` to `structure:<id>`,

@@ -188,6 +188,9 @@ fn hash_graph(hash: &mut Fnv, graph: &Graph) {
         states,
         native_requirements,
         native_modules,
+        // Source metadata is editor/tooling data and deliberately excluded
+        // from the semantic revision.
+        sources: _,
     } = graph;
 
     hash.u32(*schema_version);
@@ -1395,6 +1398,7 @@ fn node_graph(graph: &Graph, node: &NodeName) -> Graph {
         states,
         native_requirements,
         native_modules,
+        sources,
     } = graph;
 
     Graph {
@@ -1413,6 +1417,7 @@ fn node_graph(graph: &Graph, node: &NodeName) -> Graph {
         states: states.clone(),
         native_requirements: native_requirements.clone(),
         native_modules: native_modules.clone(),
+        sources: sources.clone(),
     }
 }
 

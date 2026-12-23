@@ -589,8 +589,20 @@ fn edge_semantics_change_the_revision_but_editor_metadata_does_not() {
         file: "show.fugue".to_owned(),
         line: 4,
         column: 2,
+        end_line: 4,
+        end_column: 12,
     });
     metadata.edges[0].label = Some("edge label".to_owned());
+    metadata.sources.edges.insert(
+        metadata.edges[0].id.clone(),
+        SourceSpan {
+            file: "show.fugue".to_owned(),
+            line: 5,
+            column: 3,
+            end_line: 5,
+            end_column: 15,
+        },
+    );
     assert_eq!(
         base_revision,
         plan(&metadata).unwrap().revision(),
@@ -605,6 +617,8 @@ fn edge_semantics_change_the_revision_but_editor_metadata_does_not() {
         file: "elsewhere.fugue".to_owned(),
         line: 99,
         column: 7,
+        end_line: 99,
+        end_column: 20,
     });
     assert_eq!(
         base_revision,
