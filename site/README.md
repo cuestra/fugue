@@ -1,8 +1,8 @@
 # Fugue docs site
 
 The public documentation site for Fugue, served at
-<https://fugue.cuestra.io> once deployed. It lives in `site/` so the repository's
-root `docs/` directory can remain the internal design and milestone record.
+<https://fugue.cuestra.io>. It lives in `site/` so the repository's root `docs/`
+directory can remain the internal design and milestone record.
 
 The site is a Docusaurus 3.10.2 docs-only site. It has no blog, no versioned
 docs and no backend.
@@ -78,7 +78,12 @@ the section landing page and the sidebar category link.
   compiler and runtime accept. Do not publish `LANGUAGE_SPEC.md` as normative or
   present draft syntax as shipped. Mark unsupported features clearly.
 - **Do not link to private sources.** The `fugue` repository is private, so
-  public pages must not link to GitHub or to the root `docs/` directory.
+  public pages must not link to GitHub, the root `docs/` directory or internal
+  design/spec filenames. Set `description` frontmatter on substantial new pages
+  so search and social previews stay meaningful.
+- **Keep metadata current.** The default social image is
+  `static/img/social-card.png`, the sitemap is generated at `/sitemap.xml`, and
+  `static/robots.txt` points crawlers at the sitemap.
 - **Keep the three sections clear.** Tutorial pages teach a sequence, reference
   pages describe exact syntax and behaviour, and cookbook pages solve one task
   with runnable code and expected output.
