@@ -374,7 +374,34 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
         path.clone()
     };
     let registry = registry.clone();
-    let packages = packages::load_with_modules(&file, &package_options, &modules(&registry))?;
+    let packages = match packages::load_with_modules(&file, &package_options, &modules(&registry)) {
+        Ok(packages) => packages,
+        Err(error) => {
+            if command == "check" {
+                if json {
+                    println!(
+                        "{}",
+                        json!({
+                            "ok": false,
+                            "diagnostics": [package_diagnostic_json(&error)],
+                        })
+                    );
+                } else {
+                    eprintln!("error[{}]: {}", error.code, error.message);
+                    let source_map = SourceMap::new(&file, &source);
+                    if let Some(location) = &error.location {
+                        for line in location_lines(location, &source_map) {
+                            eprintln!("{line}");
+                        }
+                    } else if let Some(file) = &error.file {
+                        eprintln!("  --> {file}");
+                    }
+                }
+                return Ok(ExitCode::from(2));
+            }
+            return Err(error.to_string());
+        }
+    };
     let output = compile_file_with_packages("fugue", file, &source, &registry, &packages);
     let lighting_asset_root = asset_root_for(&path, asset_root.as_deref());
     let validator_diagnostics = output
@@ -408,7 +435,7 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
                 );
             } else {
                 render_diagnostics(&output);
-                render_validator_diagnostics(&validator_diagnostics);
+                render_validator_diagnostics(&output.source_map, &validator_diagnostics);
             }
             Ok(if errors {
                 ExitCode::from(1)
@@ -418,7 +445,7 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
         }
         "preflight" => {
             render_diagnostics(&output);
-            render_validator_diagnostics(&validator_diagnostics);
+            render_validator_diagnostics(&output.source_map, &validator_diagnostics);
             if output.has_errors() || !validator_diagnostics.is_empty() {
                 return Ok(ExitCode::from(1));
             }
@@ -527,7 +554,7 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
         }
         "inspect" => {
             render_diagnostics(&output);
-            render_validator_diagnostics(&validator_diagnostics);
+            render_validator_diagnostics(&output.source_map, &validator_diagnostics);
             if output.has_errors() || !validator_diagnostics.is_empty() {
                 return Ok(ExitCode::from(1));
             }
@@ -536,7 +563,7 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
         }
         "build" => {
             render_diagnostics(&output);
-            render_validator_diagnostics(&validator_diagnostics);
+            render_validator_diagnostics(&output.source_map, &validator_diagnostics);
             if output.has_errors() || !validator_diagnostics.is_empty() {
                 return Ok(ExitCode::from(1));
             }
@@ -545,7 +572,7 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
         }
         "viz" => {
             render_diagnostics(&output);
-            render_validator_diagnostics(&validator_diagnostics);
+            render_validator_diagnostics(&output.source_map, &validator_diagnostics);
             if output.has_errors() || !validator_diagnostics.is_empty() {
                 return Ok(ExitCode::from(1));
             }
@@ -628,7 +655,7 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
         }
         "sim" => {
             render_diagnostics(&output);
-            render_validator_diagnostics(&validator_diagnostics);
+            render_validator_diagnostics(&output.source_map, &validator_diagnostics);
             if output.has_errors() || !validator_diagnostics.is_empty() {
                 return Ok(ExitCode::from(1));
             }
@@ -672,7 +699,7 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
         }
         "run" => {
             render_diagnostics(&output);
-            render_validator_diagnostics(&validator_diagnostics);
+            render_validator_diagnostics(&output.source_map, &validator_diagnostics);
             if output.has_errors() || !validator_diagnostics.is_empty() {
                 return Ok(ExitCode::from(1));
             }
@@ -892,9 +919,17 @@ fn render_diagnostics(output: &CompileOutput) {
     }
 }
 
-fn render_validator_diagnostics(diagnostics: &[validators::ValidationDiagnostic]) {
+fn render_validator_diagnostics(
+    source_map: &SourceMap,
+    diagnostics: &[validators::ValidationDiagnostic],
+) {
     for diagnostic in diagnostics {
         println!("{diagnostic}");
+        if let Some(location) = &diagnostic.location {
+            for line in location_lines(location, source_map) {
+                println!("{line}");
+            }
+        }
     }
 }
 
@@ -933,7 +968,17 @@ fn validator_diagnostic_json(diagnostic: &validators::ValidationDiagnostic) -> J
         "severity": "error",
         "code": diagnostic.code,
         "message": diagnostic.message,
-        "location": JsonValue::Null,
+        "location": location_json(diagnostic.location.as_ref()),
+    })
+}
+
+fn package_diagnostic_json(diagnostic: &packages::PackageDiagnostic) -> JsonValue {
+    json!({
+        "severity": "error",
+        "code": diagnostic.code,
+        "message": diagnostic.message,
+        "file": diagnostic.file,
+        "location": location_json(diagnostic.location.as_ref()),
     })
 }
 

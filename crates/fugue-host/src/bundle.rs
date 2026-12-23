@@ -344,7 +344,10 @@ fn check_native(required: &[NativeEntry], registry: &Registry) -> Result<(), Bun
 
 fn load_packages(bundle: &Bundle, registry: &Registry) -> Result<PackageRegistry, BundleError> {
     let manifest = bundle.manifest();
-    let invalid = |message: String| BundleError::new("E_BUNDLE_PACKAGE", message);
+    let invalid = |error: packages::PackageDiagnostic| {
+        BundleError::new("E_BUNDLE_PACKAGE", error.to_string())
+    };
+    let invalid_message = |message: String| BundleError::new("E_BUNDLE_PACKAGE", message);
     let mut packages = Vec::new();
     for entry in &manifest.packages {
         let prefix = format!("{}/", entry.path);
@@ -365,7 +368,7 @@ fn load_packages(bundle: &Bundle, registry: &Registry) -> Result<PackageRegistry
         let package = MemoryPackage::directory(&entry.path, text.unwrap_or_default(), files);
         let (name, version) = packages::identity(&package).map_err(invalid)?;
         if name != entry.name || version != entry.version {
-            return Err(invalid(format!(
+            return Err(invalid_message(format!(
                 "`{}` contains package `{name}` {version}, not `{}` {}",
                 entry.path, entry.name, entry.version
             )));
@@ -378,7 +381,9 @@ fn load_packages(bundle: &Bundle, registry: &Registry) -> Result<PackageRegistry
     } else if packages.is_empty() {
         packages::load_memory(&packages, &modules).map_err(invalid)
     } else {
-        Err(invalid(format!("bundle has packages but no `{LOCK}`")))
+        Err(invalid_message(format!(
+            "bundle has packages but no `{LOCK}`"
+        )))
     }
 }
 

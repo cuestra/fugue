@@ -476,7 +476,11 @@ fn check_asset(asset: check::Asset, profiles: Map<GdtfProfileResult>) -> List<ch
         let result_option = map.get(profiles, asset.locator);
         if option.is_none(result_option) {
             [
-                lighting_diag("E_LIGHTING_ASSET", "cannot load GDTF asset `" + asset.locator + "`: profile was not prepared"),
+                check::Diagnostic {
+                    code: "E_LIGHTING_ASSET";
+                    message: "cannot load GDTF asset `" + asset.locator + "`: profile was not prepared";
+                    target: "asset:" + asset.name;
+                },
             ]
         }
         else {
@@ -488,7 +492,11 @@ fn check_asset(asset: check::Asset, profiles: Map<GdtfProfileResult>) -> List<ch
                     path, error, io_message
                 }
                 => [
-                    lighting_diag("E_LIGHTING_ASSET", "cannot load GDTF asset `" + path + "`: " + error),
+                    check::Diagnostic {
+                        code: "E_LIGHTING_ASSET";
+                        message: "cannot load GDTF asset `" + path + "`: " + error;
+                        target: "asset:" + asset.name;
+                    },
                 ],
             }
         }

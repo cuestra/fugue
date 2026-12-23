@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use fugue_compiler::{CompiledAsset, PackageRegistry, ValidatorDeclaration};
-use fugue_ir::{ExecutionClass, Graph, StructureValue};
+use fugue_ir::{EdgeId, ExecutionClass, Graph, OperatorId, SourceSpan, StructureValue};
 use fugue_lighting::{
     ChannelFunction, GdtfError, GdtfMode as RustGdtfMode, GdtfProfile as RustGdtfProfile,
 };
@@ -103,6 +103,7 @@ struct DescriptorInfo {
 pub struct ValidationDiagnostic {
     pub code: String,
     pub message: String,
+    pub location: Option<SourceSpan>,
 }
 
 impl std::fmt::Display for ValidationDiagnostic {
@@ -111,10 +112,39 @@ impl std::fmt::Display for ValidationDiagnostic {
     }
 }
 
-fn diagnostic(code: impl Into<String>, message: impl Into<String>) -> ValidationDiagnostic {
+fn diagnostic_at(
+    code: impl Into<String>,
+    message: impl Into<String>,
+    location: Option<SourceSpan>,
+) -> ValidationDiagnostic {
     ValidationDiagnostic {
         code: code.into(),
         message: message.into(),
+        location,
+    }
+}
+
+struct ProducedDiagnostic {
+    code: String,
+    message: String,
+    target: String,
+}
+
+fn resolve_target_location(
+    target: &str,
+    graph: &Graph,
+    assets: &[CompiledAsset],
+) -> Option<SourceSpan> {
+    let (kind, id) = target.split_once(':')?;
+    match kind {
+        "structure" => graph.source_of_structure(id).cloned(),
+        "asset" => assets
+            .iter()
+            .find(|asset| asset.name == id)
+            .and_then(|asset| asset.source.clone()),
+        "operator" => graph.source_of_operator(&OperatorId::new(id)).cloned(),
+        "edge" => graph.source_of_edge(&EdgeId::new(id)).cloned(),
+        _ => None,
     }
 }
 
@@ -149,12 +179,13 @@ pub fn validate_with_limits(
     let mut prepared_assets: BTreeMap<String, Result<PureValue, String>> = BTreeMap::new();
     for declaration in validators {
         if !names.insert(declaration.name.clone()) {
-            diagnostics.push(diagnostic(
+            diagnostics.push(diagnostic_at(
                 "E_VALIDATOR_DUPLICATE",
                 format!(
                     "validator `{}` is declared more than once",
                     declaration.name
                 ),
+                declaration.source.clone(),
             ));
             continue;
         }
@@ -166,23 +197,25 @@ pub fn validate_with_limits(
                 } else {
                     "E_VALIDATOR_POLICY"
                 };
-                diagnostics.push(diagnostic(
+                diagnostics.push(diagnostic_at(
                     code,
                     format!(
                         "validator `{}` in package `{}` cannot resolve function `{}`: {error}",
                         declaration.name, declaration.package, declaration.function
                     ),
+                    declaration.source.clone(),
                 ));
                 continue;
             }
         };
         if let Err(message) = check_signature(declaration, &checked) {
-            diagnostics.push(diagnostic(
+            diagnostics.push(diagnostic_at(
                 "E_VALIDATOR_SIGNATURE",
                 format!(
                     "validator `{}` in package `{}` has an incompatible signature: {message}",
                     declaration.name, declaration.package
                 ),
+                declaration.source.clone(),
             ));
             continue;
         }
@@ -195,12 +228,13 @@ pub fn validate_with_limits(
                 match prepared {
                     Ok(value) => Some(value.clone()),
                     Err(message) => {
-                        diagnostics.push(diagnostic(
+                        diagnostics.push(diagnostic_at(
                             "E_VALIDATOR_ASSET",
                             format!(
                                 "validator `{}` cannot prepare asset kind `{kind}`: {message}",
                                 declaration.name
                             ),
+                            declaration.source.clone(),
                         ));
                         continue;
                     }
@@ -226,14 +260,36 @@ pub fn validate_with_limits(
                 if let Some(asset_value) = &asset_value {
                     args.push(asset_value.clone());
                 }
-                run_validator(&mut env, declaration, args, limits, &mut diagnostics);
+                let fallback = graph
+                    .source_of_structure(&structure.id)
+                    .cloned()
+                    .or_else(|| declaration.source.clone());
+                run_validator(
+                    &mut env,
+                    declaration,
+                    args,
+                    limits,
+                    &mut diagnostics,
+                    graph,
+                    assets,
+                    fallback,
+                );
             }
         } else {
             let mut args = vec![summary.clone()];
             if let Some(asset_value) = &asset_value {
                 args.push(asset_value.clone());
             }
-            run_validator(&mut env, declaration, args, limits, &mut diagnostics);
+            run_validator(
+                &mut env,
+                declaration,
+                args,
+                limits,
+                &mut diagnostics,
+                graph,
+                assets,
+                declaration.source.clone(),
+            );
         }
     }
     diagnostics
@@ -245,17 +301,27 @@ fn run_validator(
     args: Vec<PureValue>,
     limits: &EvalLimits,
     diagnostics: &mut Vec<ValidationDiagnostic>,
+    graph: &Graph,
+    assets: &[CompiledAsset],
+    fallback: Option<SourceSpan>,
 ) {
     let result = env.call(&declaration.package, &declaration.function, args, limits);
     match result {
         Ok(value) => match parse_diagnostics(value) {
-            Ok(mut produced) => diagnostics.append(&mut produced),
-            Err(message) => diagnostics.push(diagnostic(
+            Ok(produced) => {
+                for item in produced {
+                    let location = resolve_target_location(&item.target, graph, assets)
+                        .or_else(|| fallback.clone());
+                    diagnostics.push(diagnostic_at(item.code, item.message, location));
+                }
+            }
+            Err(message) => diagnostics.push(diagnostic_at(
                 "E_VALIDATOR_RESULT",
                 format!(
                     "validator `{}` returned an invalid result: {message}",
                     declaration.name
                 ),
+                fallback.or_else(|| declaration.source.clone()),
             )),
         },
         Err(error) => {
@@ -264,9 +330,10 @@ fn run_validator(
             } else {
                 "E_VALIDATOR_POLICY"
             };
-            diagnostics.push(diagnostic(
+            diagnostics.push(diagnostic_at(
                 code,
                 format!("validator `{}` failed: {error}", declaration.name),
+                fallback.or_else(|| declaration.source.clone()),
             ));
         }
     }
@@ -340,7 +407,7 @@ fn type_matches(actual: &PureType, expected: &PureType) -> bool {
     }
 }
 
-fn parse_diagnostics(value: PureValue) -> Result<Vec<ValidationDiagnostic>, String> {
+fn parse_diagnostics(value: PureValue) -> Result<Vec<ProducedDiagnostic>, String> {
     let PureValue::List(items) = value else {
         return Err(format!(
             "expected a list, got {}",
@@ -352,9 +419,15 @@ fn parse_diagnostics(value: PureValue) -> Result<Vec<ValidationDiagnostic>, Stri
         let PureValue::Record(fields) = item else {
             return Err(format!("diagnostic {index} is not a record"));
         };
-        if fields.len() != 2 || !fields.contains_key("code") || !fields.contains_key("message") {
+        if let Some(name) = fields
+            .keys()
+            .find(|name| !matches!(name.as_str(), "code" | "message" | "target"))
+        {
+            return Err(format!("diagnostic {index} has unknown field `{name}`"));
+        }
+        if !fields.contains_key("code") || !fields.contains_key("message") {
             return Err(format!(
-                "diagnostic {index} must contain only `code` and `message`"
+                "diagnostic {index} must contain `code` and `message`"
             ));
         }
         let PureValue::String(code) = fields.get("code").unwrap() else {
@@ -362,6 +435,11 @@ fn parse_diagnostics(value: PureValue) -> Result<Vec<ValidationDiagnostic>, Stri
         };
         let PureValue::String(message) = fields.get("message").unwrap() else {
             return Err(format!("diagnostic {index} `message` must be a String"));
+        };
+        let target = match fields.get("target") {
+            None => String::new(),
+            Some(PureValue::String(target)) => target.clone(),
+            Some(_) => return Err(format!("diagnostic {index} `target` must be a String")),
         };
         if code.is_empty()
             || !code.starts_with("E_")
@@ -373,9 +451,10 @@ fn parse_diagnostics(value: PureValue) -> Result<Vec<ValidationDiagnostic>, Stri
                 "diagnostic {index} has invalid code `{code}`; codes must be E_* identifiers"
             ));
         }
-        diagnostics.push(ValidationDiagnostic {
+        diagnostics.push(ProducedDiagnostic {
             code: code.clone(),
             message: message.clone(),
+            target,
         });
     }
     Ok(diagnostics)
@@ -620,6 +699,7 @@ mod tests {
             schema: None,
             asset: None,
             order: 100,
+            source: None,
         }
     }
 
@@ -675,5 +755,118 @@ fn validate_graph(_graph: check::GraphSummary) -> List<check::Diagnostic> {
         );
         let diagnostics = validate(&bad_result, &Graph::new("show"), &[], Path::new("."));
         assert_eq!(diagnostics[0].code, "E_VALIDATOR_RESULT");
+    }
+}
+
+#[cfg(test)]
+mod location_tests {
+    use super::*;
+    use fugue_compiler::{CompiledAsset, ValidatorDeclaration};
+    use fugue_ir::{
+        Edge, EdgeId, Endpoint, Graph, HandlerId, OperatorInstance, QueuePolicy, SourceSpan,
+        Structure,
+    };
+
+    const CHECK_SOURCE: &str = include_str!("../../../lib/fugue/check/context.fugue");
+
+    fn span(file: &str, line: u32) -> SourceSpan {
+        SourceSpan {
+            file: file.to_owned(),
+            line,
+            column: 1,
+            end_line: line,
+            end_column: 5,
+        }
+    }
+
+    #[test]
+    fn validator_targets_and_fallbacks_resolve_source_locations() {
+        let validator_source = r#"
+fn validate_graph(graph: check::GraphSummary) -> List<check::Diagnostic> {
+    [
+        check::Diagnostic { code: "E_TARGET"; message: "structure"; target: "structure:scene"; },
+        check::Diagnostic { code: "E_TARGET"; message: "asset"; target: "asset:track"; },
+        check::Diagnostic { code: "E_TARGET"; message: "operator"; target: "operator:op"; },
+        check::Diagnostic { code: "E_TARGET"; message: "edge"; target: "edge:e1"; },
+        check::Diagnostic { code: "E_TARGET"; message: "default"; },
+        check::Diagnostic { code: "E_TARGET"; message: "unknown"; target: "structure:missing"; },
+    ]
+}
+"#;
+        let mut registry = PackageRegistry::stdlib();
+        registry
+            .register_source_package("check", CHECK_SOURCE)
+            .unwrap();
+        registry
+            .register_source_package("testpkg", validator_source)
+            .unwrap();
+        registry.set_validators(
+            "testpkg",
+            vec![ValidatorDeclaration {
+                package: "testpkg".to_owned(),
+                name: "testpkg.graph".to_owned(),
+                function: "validate_graph".to_owned(),
+                schema: None,
+                asset: None,
+                order: 100,
+                source: Some(span("lib/fugue/testpkg/fugue.toml", 9)),
+            }],
+        );
+
+        let mut graph = Graph::new("show");
+        graph.structures.push(Structure {
+            id: "scene".to_owned(),
+            schema: "spatial::Scene".to_owned(),
+            value: StructureValue::Unit,
+        });
+        graph
+            .sources
+            .structures
+            .insert("scene".to_owned(), span("main.fugue", 3));
+        let mut operator = OperatorInstance {
+            id: OperatorId::new("op"),
+            kind: "test.op".to_owned(),
+            version: "0.1.0".to_owned(),
+            params: Default::default(),
+            ports: Vec::new(),
+            execution: ExecutionClass::Pure,
+            capabilities: Vec::new(),
+            placement: None,
+            externally_driven: false,
+            label: None,
+            source: Some(span("main.fugue", 4)),
+        };
+        let _ = &mut operator;
+        graph.operators.push(operator);
+        let edge_id = EdgeId::new("e1");
+        graph.edges.push(Edge {
+            id: edge_id.clone(),
+            from: Endpoint::new("op", "out"),
+            to: Endpoint::new("op", "in"),
+            consistency: fugue_ir::Consistency::Consistent,
+            clock: None,
+            timeout: None,
+            queue: QueuePolicy::default(),
+            delay: None,
+            label: None,
+        });
+        graph.sources.edges.insert(edge_id, span("main.fugue", 5));
+        let _ = HandlerId::new("unused");
+        let assets = vec![CompiledAsset {
+            name: "track".to_owned(),
+            kind: "Audio".to_owned(),
+            path: "tone.wav".to_owned(),
+            source: Some(span("main.fugue", 2)),
+        }];
+
+        let diagnostics = validate(&registry, &graph, &assets, Path::new("."));
+        assert_eq!(diagnostics.len(), 6, "{diagnostics:?}");
+        let location = |index: usize| diagnostics[index].location.as_ref().unwrap();
+        assert_eq!(location(0), &span("main.fugue", 3));
+        assert_eq!(location(1), &span("main.fugue", 2));
+        assert_eq!(location(2), &span("main.fugue", 4));
+        assert_eq!(location(3), &span("main.fugue", 5));
+        assert_eq!(location(4), &span("lib/fugue/testpkg/fugue.toml", 9));
+        assert_eq!(location(5), &span("lib/fugue/testpkg/fugue.toml", 9));
     }
 }

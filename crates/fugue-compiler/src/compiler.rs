@@ -84,6 +84,8 @@ pub struct ValidatorDeclaration {
     pub schema: Option<String>,
     pub asset: Option<String>,
     pub order: i64,
+    /// Location of the `[[validators]]` entry in its manifest, when known.
+    pub source: Option<SourceSpan>,
 }
 
 #[derive(Clone, Debug)]

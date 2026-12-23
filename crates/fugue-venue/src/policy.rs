@@ -144,6 +144,7 @@ fn ensure_validation_packages(registry: &mut PackageRegistry) -> Result<(), Stri
                     schema: Some("lighting::Patch".to_owned()),
                     asset: Some("Gdtf".to_owned()),
                     order: 20,
+                    source: None,
                 },
                 ValidatorDeclaration {
                     package: "lighting".to_owned(),
@@ -152,6 +153,7 @@ fn ensure_validation_packages(registry: &mut PackageRegistry) -> Result<(), Stri
                     schema: None,
                     asset: Some("Gdtf".to_owned()),
                     order: 21,
+                    source: None,
                 },
             ],
         );

@@ -3,6 +3,7 @@
 record Diagnostic {
     code: String;
     message: String;
+    target: String = "";
 }
 
 record Descriptor {
