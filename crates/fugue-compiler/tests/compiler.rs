@@ -81,10 +81,7 @@ fn event_registry() -> Registry {
 fn time_packages() -> PackageRegistry {
     let mut packages = PackageRegistry::stdlib();
     packages
-        .register_source_package(
-            "time",
-            include_str!("../../../lib/fugue/std/time/sequence.fugue"),
-        )
+        .register_source_package("time", fugue_stdlib::require("std/time/sequence.fugue"))
         .unwrap();
     packages
 }

@@ -63,17 +63,15 @@ const CODES: &[&str] = &[
     "E_VENUE_UNBOUND",
 ];
 
-pub(super) const SOURCE: &str = concat!(
-    include_str!("../../../lib/fugue/venue/inventory.fugue"),
-    "\n",
-    include_str!("../../../lib/fugue/venue/binding.fugue"),
-    "\n",
-    include_str!("../../../lib/fugue/venue/validation.fugue"),
-    "\n",
-    include_str!("../../../lib/fugue/venue/resolution.fugue"),
-    "\n",
-    include_str!("../../../lib/fugue/venue/observations.fugue")
-);
+pub(super) fn venue_source() -> String {
+    fugue_stdlib::concat(&[
+        "venue/inventory.fugue",
+        "venue/binding.fugue",
+        "venue/validation.fugue",
+        "venue/resolution.fugue",
+        "venue/observations.fugue",
+    ])
+}
 
 type Checklist = Vec<typed::Diagnostic>;
 type ValidateInventory = ExportHandle<(Venue, Production), Checklist>;
@@ -97,16 +95,14 @@ type ResolveExport = ExportHandle<
     Result<typed::Resolution, Checklist>,
 >;
 
-const CHECK_SOURCE: &str = include_str!("../../../lib/fugue/check/context.fugue");
-const LIGHTING_SOURCE: &str = concat!(
-    include_str!("../../../lib/fugue/lighting/profile.fugue"),
-    "\n",
-    include_str!("../../../lib/fugue/lighting/patch.fugue"),
-    "\n",
-    include_str!("../../../lib/fugue/lighting/fixture.fugue"),
-    "\n",
-    include_str!("../../../lib/fugue/lighting/validation.fugue")
-);
+fn lighting_source() -> String {
+    fugue_stdlib::concat(&[
+        "lighting/profile.fugue",
+        "lighting/patch.fugue",
+        "lighting/fixture.fugue",
+        "lighting/validation.fugue",
+    ])
+}
 
 pub struct VenuePolicy {
     pub(super) registry: PackageRegistry,
@@ -127,12 +123,13 @@ fn failure(message: impl Into<String>) -> VenueDiagnostic {
 fn ensure_validation_packages(registry: &mut PackageRegistry) -> Result<(), String> {
     if !registry.has_package("check") {
         registry
-            .register_source_package("check", CHECK_SOURCE)
+            .register_source_package("check", fugue_stdlib::require("check/context.fugue"))
             .map_err(|error| format!("check package: {error}"))?;
     }
     if !registry.has_package("lighting") {
+        let source = lighting_source();
         registry
-            .register_source_package("lighting", LIGHTING_SOURCE)
+            .register_source_package("lighting", &source)
             .map_err(|error| format!("lighting package: {error}"))?;
         registry.set_validators(
             "lighting",
@@ -177,8 +174,9 @@ fn map_diagnostics(list: Vec<typed::Diagnostic>) -> Result<Vec<VenueDiagnostic>,
 impl VenuePolicy {
     pub fn load() -> Result<Self, VenueDiagnostic> {
         let mut registry = PackageRegistry::stdlib();
+        let source = venue_source();
         registry
-            .register_source_package("venue", SOURCE)
+            .register_source_package("venue", &source)
             .map_err(|e| failure(format!("{e:?}")))?;
         Self::checked(&registry)
     }

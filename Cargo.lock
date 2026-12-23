@@ -2597,52 +2597,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "fugue-cli"
-version = "0.1.0"
-dependencies = [
- "fugue-bundle",
- "fugue-compiler",
- "fugue-demo",
- "fugue-dist",
- "fugue-host",
- "fugue-io",
- "fugue-ir",
- "fugue-lighting",
- "fugue-media",
- "fugue-pure",
- "fugue-rehearsal",
- "fugue-runtime",
- "fugue-scene",
- "fugue-sdk",
- "fugue-sim",
- "fugue-spatial",
- "fugue-ui",
- "fugue-ui-web",
- "fugue-venue",
- "fugue-viz",
- "rcgen",
- "semver",
- "serde_json",
- "tokio",
- "toml 0.8.23",
- "tower-lsp-server",
-]
-
-[[package]]
 name = "fugue-clock"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
+ "fugue-lang-ir",
 ]
 
 [[package]]
 name = "fugue-compiler"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-pure",
  "fugue-sdk",
  "fugue-spatial",
+ "fugue-stdlib",
 ]
 
 [[package]]
@@ -2652,7 +2621,7 @@ dependencies = [
  "fugue-clock",
  "fugue-dist",
  "fugue-io",
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-media",
  "fugue-sdk",
  "rcgen",
@@ -2673,7 +2642,7 @@ name = "fugue-dist"
 version = "0.1.0"
 dependencies = [
  "fugue-clock",
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-pure",
  "fugue-runtime",
  "fugue-sdk",
@@ -2702,7 +2671,7 @@ dependencies = [
  "fugue-demo",
  "fugue-dist",
  "fugue-io",
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-lighting",
  "fugue-media",
  "fugue-presence",
@@ -2712,6 +2681,7 @@ dependencies = [
  "fugue-sdk",
  "fugue-sim",
  "fugue-spatial",
+ "fugue-stdlib",
  "fugue-ui",
  "fugue-ui-web",
  "fugue-validators",
@@ -2730,7 +2700,39 @@ name = "fugue-io"
 version = "0.1.0"
 
 [[package]]
-name = "fugue-ir"
+name = "fugue-lang"
+version = "0.1.0"
+dependencies = [
+ "fugue-bundle",
+ "fugue-compiler",
+ "fugue-demo",
+ "fugue-dist",
+ "fugue-host",
+ "fugue-io",
+ "fugue-lang-ir",
+ "fugue-lighting",
+ "fugue-media",
+ "fugue-pure",
+ "fugue-rehearsal",
+ "fugue-runtime",
+ "fugue-scene",
+ "fugue-sdk",
+ "fugue-sim",
+ "fugue-spatial",
+ "fugue-ui",
+ "fugue-ui-web",
+ "fugue-venue",
+ "fugue-viz",
+ "rcgen",
+ "semver",
+ "serde_json",
+ "tokio",
+ "toml 0.8.23",
+ "tower-lsp-server",
+]
+
+[[package]]
+name = "fugue-lang-ir"
 version = "0.1.0"
 
 [[package]]
@@ -2738,7 +2740,7 @@ name = "fugue-lighting"
 version = "0.1.0"
 dependencies = [
  "fugue-gdtf",
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-runtime",
  "fugue-sdk",
 ]
@@ -2747,7 +2749,7 @@ dependencies = [
 name = "fugue-mcp"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-sdk",
  "fugue-tooling",
  "serde_json",
@@ -2761,7 +2763,7 @@ dependencies = [
  "cpal",
  "fugue-clock",
  "fugue-io",
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-sdk",
  "serde",
  "serde_json",
@@ -2772,7 +2774,7 @@ dependencies = [
 name = "fugue-presence"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-runtime",
  "fugue-sdk",
 ]
@@ -2782,7 +2784,7 @@ name = "fugue-pure"
 version = "0.1.0"
 dependencies = [
  "fugue-derive",
- "fugue-ir",
+ "fugue-lang-ir",
 ]
 
 [[package]]
@@ -2791,13 +2793,14 @@ version = "0.1.0"
 dependencies = [
  "fugue-compiler",
  "fugue-pure",
+ "fugue-stdlib",
 ]
 
 [[package]]
 name = "fugue-runtime"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-pure",
  "fugue-sdk",
 ]
@@ -2806,7 +2809,7 @@ dependencies = [
 name = "fugue-scene"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-runtime",
  "fugue-sdk",
 ]
@@ -2817,13 +2820,14 @@ version = "0.1.0"
 dependencies = [
  "fugue-compiler",
  "fugue-pure",
+ "fugue-stdlib",
 ]
 
 [[package]]
 name = "fugue-sdk"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-pure",
 ]
 
@@ -2831,7 +2835,7 @@ dependencies = [
 name = "fugue-sim"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-sdk",
 ]
 
@@ -2839,15 +2843,19 @@ dependencies = [
 name = "fugue-spatial"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-sdk",
 ]
+
+[[package]]
+name = "fugue-stdlib"
+version = "0.1.0"
 
 [[package]]
 name = "fugue-tooling"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-sdk",
  "serde_json",
 ]
@@ -2856,7 +2864,7 @@ dependencies = [
 name = "fugue-ui"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
+ "fugue-lang-ir",
 ]
 
 [[package]]
@@ -2872,9 +2880,10 @@ name = "fugue-validators"
 version = "0.1.0"
 dependencies = [
  "fugue-compiler",
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-lighting",
  "fugue-pure",
+ "fugue-stdlib",
 ]
 
 [[package]]
@@ -2882,9 +2891,10 @@ name = "fugue-venue"
 version = "0.1.0"
 dependencies = [
  "fugue-compiler",
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-lighting",
  "fugue-pure",
+ "fugue-stdlib",
  "fugue-validators",
 ]
 
@@ -2893,7 +2903,7 @@ name = "fugue-viz"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "fugue-ir",
+ "fugue-lang-ir",
  "fugue-scene",
 ]
 

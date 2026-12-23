@@ -36,8 +36,8 @@ Cancelling the remaining steps from a stop event is
 ## Command
 
 ```sh
-cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-action.fugue --virtual
-cargo run -q -p fugue-cli --bin fugue -- run examples/sequence-cancel.fugue --virtual
+cargo run -q -p fugue-lang --bin fugue -- run examples/sequence-action.fugue --virtual
+cargo run -q -p fugue-lang --bin fugue -- run examples/sequence-cancel.fugue --virtual
 ```
 
 ## Expected output

@@ -33,7 +33,7 @@ pnpm clear        # remove generated caches
 from the repository root first:
 
 ```sh
-cargo build -p fugue-cli --bin fugue --locked
+cargo build -p fugue-lang --bin fugue --locked
 pnpm --dir site check:examples
 ```
 
@@ -127,7 +127,7 @@ touch `site/`, `examples/`, `lib/` or the workflow itself:
 - **Build docs** runs the snippet helper tests, transclusion validation,
   TypeScript check, production build and the negative docs guard check. The
   production build treats broken internal links and anchors as errors.
-- **Verify docs examples** builds `fugue-cli` with Rust caching and runs
+- **Verify docs examples** builds `fugue-lang` with Rust caching and runs
   `fugue check` and `fugue test` on every `.fugue` source referenced by the
   tutorial and cookbook docs, plus every file in
   `examples/tutorial/presence-thunder/`.

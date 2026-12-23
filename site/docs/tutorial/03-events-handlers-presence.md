@@ -63,13 +63,13 @@ replaces the lamp with the thunder player.
 Check it:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- check examples/tutorial/presence-thunder/03-events-and-presence.fugue
+cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/03-events-and-presence.fugue
 ```
 
 Run it with a present sensor reading:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- run examples/tutorial/presence-thunder/03-events-and-presence.fugue --virtual --input sensor=1.0
+cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/03-events-and-presence.fugue --virtual --input sensor=1.0
 ```
 
 ```text

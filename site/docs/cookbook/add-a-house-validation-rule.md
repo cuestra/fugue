@@ -42,7 +42,7 @@ The panel under test, `examples/house-rule.fugue`:
 First confirm that the stock `ui` package accepts the panel:
 
 ```sh
-cargo run -q -p fugue-cli --bin fugue -- check examples/house-rule.fugue --package-root lib
+cargo run -q -p fugue-lang --bin fugue -- check examples/house-rule.fugue --package-root lib
 ```
 
 The repository root `fugue.lock` does not include the example `house` package.
@@ -50,10 +50,10 @@ Select the house package with its own temporary lock so the checkout's lock is
 not changed:
 
 ```sh
-cargo run -q -p fugue-cli --bin fugue -- lock examples/house-rule.fugue \
+cargo run -q -p fugue-lang --bin fugue -- lock examples/house-rule.fugue \
   --package-root lib --package house=examples/house-rules \
   --lockfile /tmp/fugue-house.lock
-cargo run -q -p fugue-cli --bin fugue -- check examples/house-rule.fugue \
+cargo run -q -p fugue-lang --bin fugue -- check examples/house-rule.fugue \
   --package-root lib --package house=examples/house-rules \
   --lockfile /tmp/fugue-house.lock
 ```

@@ -29,7 +29,7 @@ The complete example is `examples/stateful-counter.fugue`:
 ## Command
 
 ```sh
-cargo run -q -p fugue-cli --bin fugue -- run examples/stateful-counter.fugue --virtual
+cargo run -q -p fugue-lang --bin fugue -- run examples/stateful-counter.fugue --virtual
 ```
 
 ## Expected output

@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+homepage.workspace = true
+readme.workspace = true
+repository.workspace = true
 
 [features]
 default = []
@@ -13,12 +16,12 @@ cpal-backend = ["fugue-media/cpal-backend"]
 [dependencies]
 fugue-bundle = { workspace = true }
 fugue-compiler = { workspace = true }
-fugue-demo = { path = "../fugue-demo" }
+fugue-demo = { workspace = true }
 fugue-dist = { workspace = true }
 fugue-io = { workspace = true }
 fugue-ir = { workspace = true }
 fugue-pure = { workspace = true }
-fugue-media = { path = "../fugue-media" }
+fugue-media = { workspace = true }
 fugue-runtime = { workspace = true }
 fugue-scene = { workspace = true }
 fugue-sim = { workspace = true }
@@ -31,6 +34,7 @@ fugue-viz = { workspace = true }
 fugue-validators = { workspace = true }
 fugue-spatial = { workspace = true }
 fugue-sdk = { workspace = true }
+fugue-stdlib = { workspace = true }
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

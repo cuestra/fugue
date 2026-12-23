@@ -88,7 +88,7 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
       - name: Build fugue CLI
-        run: cargo build -p fugue-cli --bin fugue --locked
+        run: cargo build -p fugue-lang --bin fugue --locked
       - name: Check canonical tutorial and cookbook examples
         run: node site/scripts/check-examples.mjs
 

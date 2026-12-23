@@ -35,10 +35,10 @@ The venue inventory is `examples/venue-room.fugue`:
 ## Command
 
 ```sh
-cargo run -q -p fugue-cli --bin fugue -- check examples/simple-lights.fugue --package-root lib
-cargo run -q -p fugue-cli --bin fugue -- preflight examples/simple-lights.fugue \
+cargo run -q -p fugue-lang --bin fugue -- check examples/simple-lights.fugue --package-root lib
+cargo run -q -p fugue-lang --bin fugue -- preflight examples/simple-lights.fugue \
   --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib
-cargo run -q -p fugue-cli --bin fugue -- sim examples/simple-lights.fugue \
+cargo run -q -p fugue-lang --bin fugue -- sim examples/simple-lights.fugue \
   --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib
 ```
 

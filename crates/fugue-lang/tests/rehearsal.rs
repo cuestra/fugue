@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use fugue_cli::packages::{PackageOptions, load};
+use fugue_lang::packages::{PackageOptions, load};
 use fugue_rehearsal::{
     EntryPreset, FreshVirtualAdapter, FuguePolicy, SignalValue, compatibility, oracle,
     reconcile_live, restore_virtual,

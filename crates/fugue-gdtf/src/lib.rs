@@ -606,7 +606,7 @@ mod tests {
 
     #[test]
     fn imports_the_committed_profile() {
-        let bytes = include_bytes!("../../../examples/assets/fixtures/spot.gdtf");
+        let bytes = include_bytes!("../tests/fixtures/spot.gdtf");
         let profile = load_bytes(bytes).expect("profile parses");
         assert_eq!(profile.name, "Fugue Spot");
         assert_eq!(profile.modes.len(), 2);
@@ -687,7 +687,7 @@ mod rgb_tests {
 
     #[test]
     fn imports_rgb_color_channels() {
-        let bytes = include_bytes!("../../../examples/assets/fixtures/rgb.gdtf");
+        let bytes = include_bytes!("../tests/fixtures/rgb.gdtf");
         let profile = load_bytes(bytes).expect("RGB profile parses");
         assert_eq!(profile.name, "Fugue RGB");
         let semantics = profile.semantics("RGB").expect("RGB mode");

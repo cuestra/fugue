@@ -116,7 +116,7 @@ directory on the node and run the next command there. For a local test, run it
 in this directory. Keep the node running in this terminal:
 
 ```sh
-RUST_MIN_STACK=16777216 cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-cli --bin fugue -- node serve --config node.toml
+RUST_MIN_STACK=16777216 cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-lang --bin fugue -- node serve --config node.toml
 ```
 
 In a second terminal, set `REPO` and return to the certificate directory before
@@ -125,7 +125,7 @@ building the bundle.
 ### 3. Build and verify a bundle
 
 ```sh
-cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-cli --bin fugue -- bundle build \
+cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-lang --bin fugue -- bundle build \
   "$REPO/examples/lighting-bound.fugue" \
   --venue "$REPO/examples/venue-a.fugue" \
   --deployment "$REPO/examples/deployment-a.fugue" \
@@ -133,7 +133,7 @@ cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-cli --bin fugue -- bund
   --package-root "$REPO/lib" \
   --version 1.0.0 --out show.fgb
 
-cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-cli --bin fugue -- bundle verify show.fgb
+cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-lang --bin fugue -- bundle verify show.fgb
 ```
 
 ### 4. Deploy and control the node
@@ -146,9 +146,9 @@ commands:
 NODE=(127.0.0.1:9443 --node foh --ca ca.pem --cert laptop.pem \
   --key laptop-key.pem --expect-spki "$(cat foh.spki)")
 
-cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-cli --bin fugue -- deploy "${NODE[@]}" --bundle show.fgb
-cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-cli --bin fugue -- status "${NODE[@]}"
-cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-cli --bin fugue -- stop "${NODE[@]}"
+cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-lang --bin fugue -- deploy "${NODE[@]}" --bundle show.fgb
+cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-lang --bin fugue -- status "${NODE[@]}"
+cargo run -q --manifest-path "$REPO/Cargo.toml" -p fugue-lang --bin fugue -- stop "${NODE[@]}"
 ```
 
 For a second machine, use its address such as `foh.local:9443` in place of

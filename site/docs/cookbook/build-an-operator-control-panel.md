@@ -32,14 +32,14 @@ The complete runnable panel is `examples/ui-control.fugue`:
 Render a static HTML preview:
 
 ```sh
-cargo run -q -p fugue-cli --bin fugue -- ui preview examples/ui-control.fugue \
+cargo run -q -p fugue-lang --bin fugue -- ui preview examples/ui-control.fugue \
   --output /tmp/ui-control.html
 ```
 
 Serve the live panel on loopback and exit after ten seconds:
 
 ```sh
-cargo run -q -p fugue-cli --bin fugue -- run examples/ui-control.fugue \
+cargo run -q -p fugue-lang --bin fugue -- run examples/ui-control.fugue \
   --serve-ui --capability lighting.control --advance 10s \
   --ui-bind 127.0.0.1:8787
 ```

@@ -28,9 +28,9 @@ Prebuilt CLI binaries are not available yet, so these commands build and run
 `fugue` from the source checkout:
 
 ```sh
-cargo run -q -p fugue-cli --bin fugue -- check examples/tutorial/presence-thunder/presence_thunder.fugue
-cargo run -q -p fugue-cli --bin fugue -- test examples/tutorial/presence-thunder/presence_thunder.fugue
-cargo run -q -p fugue-cli --bin fugue -- run examples/tutorial/presence-thunder/presence_thunder.fugue --virtual
+cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/presence_thunder.fugue
+cargo run -q -p fugue-lang --bin fugue -- test examples/tutorial/presence-thunder/presence_thunder.fugue
+cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/presence_thunder.fugue --virtual
 ```
 
 If you have already built a `fugue` binary, the same commands are:

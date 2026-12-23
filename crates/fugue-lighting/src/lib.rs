@@ -789,11 +789,14 @@ pub mod patch {
         #[test]
         fn validates_declared_gdtf_assets() {
             let assets = vec![AssetRef::new("Gdtf", "fixtures/spot.gdtf")];
-            let diagnostics = validate_assets(&assets, Path::new("../../examples/assets"));
+            let diagnostics = validate_assets(
+                &assets,
+                Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures")),
+            );
             assert!(diagnostics.is_empty(), "{diagnostics:?}");
             let diagnostics = validate_assets(
                 &[AssetRef::new("Gdtf", "fixtures/missing.gdtf")],
-                Path::new("../../examples/assets"),
+                Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures")),
             );
             assert!(
                 diagnostics
@@ -805,7 +808,7 @@ pub mod patch {
 
         #[test]
         fn validates_a_profile_patch() {
-            let root = Path::new("../../examples/assets");
+            let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"));
             let diagnostics = validate_graph(&graph("fixtures/spot.gdtf", 1.0, 101.0), root);
             assert!(diagnostics.is_empty(), "{diagnostics:?}");
         }
@@ -826,7 +829,10 @@ pub mod patch {
                 unreachable!()
             };
             limits.insert("max_pan".to_owned(), StructureValue::F64(20.0));
-            let diagnostics = validate_graph(&graph, Path::new("../../examples/assets"));
+            let diagnostics = validate_graph(
+                &graph,
+                Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures")),
+            );
             assert!(
                 diagnostics
                     .iter()
@@ -850,7 +856,10 @@ pub mod patch {
             second.insert("id".to_owned(), StructureValue::String("wash".to_owned()));
             second.insert("address".to_owned(), StructureValue::F64(104.0));
             fixtures.push(StructureValue::Record(second));
-            let diagnostics = validate_graph(&graph, Path::new("../../examples/assets"));
+            let diagnostics = validate_graph(
+                &graph,
+                Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures")),
+            );
             assert!(
                 diagnostics
                     .iter()
@@ -1097,7 +1106,7 @@ pub mod encode {
 
         #[test]
         fn encodes_pan_tilt_and_dimmer_channels() {
-            let bytes = include_bytes!("../../../examples/assets/fixtures/spot.gdtf");
+            let bytes = include_bytes!("../tests/fixtures/fixtures/spot.gdtf");
             let profile = fugue_gdtf::load_bytes(bytes).unwrap();
             let channels = encode_fixture(&profile, "Standard", 101, 0.0, 0.0, 0.75).unwrap();
             assert_eq!(
@@ -1129,10 +1138,9 @@ pub mod encode {
 
         #[test]
         fn encodes_only_the_dimmer_and_color_channels() {
-            let spot = fugue_gdtf::load_bytes(include_bytes!(
-                "../../../examples/assets/fixtures/spot.gdtf"
-            ))
-            .unwrap();
+            let spot =
+                fugue_gdtf::load_bytes(include_bytes!("../tests/fixtures/fixtures/spot.gdtf"))
+                    .unwrap();
             let dimmer = encode_dimmer(&spot, "Standard", 101, 0.25).unwrap();
             assert_eq!(
                 dimmer,
@@ -1142,10 +1150,8 @@ pub mod encode {
                 }]
             );
 
-            let rgb = fugue_gdtf::load_bytes(include_bytes!(
-                "../../../examples/assets/fixtures/rgb.gdtf"
-            ))
-            .unwrap();
+            let rgb = fugue_gdtf::load_bytes(include_bytes!("../tests/fixtures/fixtures/rgb.gdtf"))
+                .unwrap();
             let color = encode_rgb(&rgb, "RGB", 11, 0.8, 0.2, 0.4).unwrap();
             assert_eq!(
                 color,
@@ -1168,7 +1174,7 @@ pub mod encode {
 
         #[test]
         fn rejects_a_footprint_past_the_universe() {
-            let bytes = include_bytes!("../../../examples/assets/fixtures/spot.gdtf");
+            let bytes = include_bytes!("../tests/fixtures/fixtures/spot.gdtf");
             let profile = fugue_gdtf::load_bytes(bytes).unwrap();
             let error = encode_fixture(&profile, "Standard", 510, 0.0, 0.0, 0.0).unwrap_err();
             assert!(matches!(error, FixtureError::Address(_)), "{error}");

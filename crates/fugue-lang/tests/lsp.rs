@@ -336,7 +336,7 @@ fn lsp_runs_package_declared_house_validator() {
     server.send(&json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
 
     let uri = "file:///tmp/fugue-lsp-house-rule.fugue";
-    let text = include_str!("../../../examples/house-rule.fugue");
+    let text = include_str!("fixtures/house-rule.fugue");
     server.send(&json!({
         "jsonrpc": "2.0",
         "method": "textDocument/didOpen",

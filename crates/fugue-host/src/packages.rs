@@ -149,12 +149,41 @@ trait PackageDeclaration {
 }
 
 #[derive(Clone, Debug)]
+enum CandidateFile {
+    Path(PathBuf),
+    Embedded {
+        relative: String,
+        display: String,
+        contents: String,
+    },
+}
+
+impl CandidateFile {
+    fn read(&self) -> Result<String, String> {
+        match self {
+            Self::Path(path) => std::fs::read_to_string(path)
+                .map_err(|error| format!("cannot read `{}`: {error}", path.display())),
+            Self::Embedded { contents, .. } => Ok(contents.clone()),
+        }
+    }
+
+    fn display(&self) -> String {
+        match self {
+            Self::Path(path) => path.display().to_string(),
+            Self::Embedded { display, .. } => display.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 struct Candidate {
     name: String,
     version: Version,
-    /// Directory package root or explicit `.fugue` source file.
+    /// Directory package root, explicit `.fugue` source file or embedded label.
     source: PathBuf,
-    files: Vec<PathBuf>,
+    embedded: bool,
+    embedded_manifest: Option<String>,
+    files: Vec<CandidateFile>,
     modules: Vec<String>,
     dependencies: BTreeMap<String, VersionReq>,
     native: BTreeMap<String, VersionReq>,
@@ -323,6 +352,24 @@ pub fn read_with_modules(
         .candidates
         .into_values()
         .map(|candidate| {
+            if candidate.embedded {
+                let manifest = candidate.embedded_manifest.unwrap_or_default();
+                let files = candidate
+                    .files
+                    .iter()
+                    .map(|file| match file {
+                        CandidateFile::Embedded {
+                            relative, contents, ..
+                        } => Ok((relative.clone(), contents.clone())),
+                        CandidateFile::Path(path) => Ok((path.display().to_string(), read(path)?)),
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                return Ok(MemoryPackage::directory(
+                    format!("{root}/{}", candidate.name),
+                    manifest,
+                    files,
+                ));
+            }
             let (base, manifest) = if candidate.source.is_dir() {
                 let manifest = read(&candidate.source.join(MANIFEST))?;
                 (candidate.source.as_path(), manifest)
@@ -343,15 +390,20 @@ pub fn read_with_modules(
             let files = candidate
                 .files
                 .iter()
-                .map(|file| {
-                    let relative = file
-                        .strip_prefix(base)
-                        .unwrap_or(file)
-                        .components()
-                        .map(|part| part.as_os_str().to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join("/");
-                    Ok((relative, read(file)?))
+                .map(|file| match file {
+                    CandidateFile::Path(path) => {
+                        let relative = path
+                            .strip_prefix(base)
+                            .unwrap_or(path)
+                            .components()
+                            .map(|part| part.as_os_str().to_string_lossy())
+                            .collect::<Vec<_>>()
+                            .join("/");
+                        Ok((relative, read(path)?))
+                    }
+                    CandidateFile::Embedded {
+                        relative, contents, ..
+                    } => Ok((relative.clone(), contents.clone())),
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             Ok(MemoryPackage::directory(
@@ -691,6 +743,7 @@ fn discover(
     for base in bases {
         add_root(&base.join("lib/fugue"), &mut candidates, false, false)?;
     }
+    add_embedded_packages(&mut candidates)?;
     for root in &options.roots {
         add_root(Path::new(root), &mut candidates, true, true)?;
     }
@@ -792,7 +845,10 @@ fn add_package_dir(
         )
         .into());
     }
-    let files = package_files(directory, &manifest.modules)?;
+    let files = package_files(directory, &manifest.modules)?
+        .into_iter()
+        .map(CandidateFile::Path)
+        .collect::<Vec<_>>();
     if files.is_empty() {
         return Err(format!(
             "package `{name}` in `{}` exports no `.fugue` files",
@@ -807,6 +863,8 @@ fn add_package_dir(
             name: name.to_owned(),
             version: manifest.version,
             source: directory.to_path_buf(),
+            embedded: false,
+            embedded_manifest: None,
             files,
             modules,
             dependencies: manifest.dependencies,
@@ -815,6 +873,94 @@ fn add_package_dir(
         },
         explicit,
     )?)
+}
+
+fn add_embedded_packages(
+    candidates: &mut BTreeMap<String, Candidate>,
+) -> Result<(), PackageDiagnostic> {
+    for package in fugue_stdlib::packages() {
+        let source_label = if package.root.is_empty() {
+            "fugue-stdlib".to_owned()
+        } else {
+            format!("fugue-stdlib/{}", package.root)
+        };
+        let manifest_path = format!("{source_label}/{MANIFEST}");
+        let manifest_text = package
+            .files
+            .iter()
+            .find(|file| file.path == MANIFEST)
+            .map(|file| file.contents)
+            .ok_or_else(|| {
+                PackageDiagnostic::new(format!("bundled package `{source_label}` has no manifest"))
+                    .with_file(&manifest_path)
+            })?;
+        let manifest = parse_manifest(manifest_text, &manifest_path)?;
+        let selected = if manifest.modules.is_empty() {
+            package
+                .files
+                .iter()
+                .filter(|file| file.path.ends_with(".fugue"))
+                .collect::<Vec<_>>()
+        } else {
+            manifest
+                .modules
+                .iter()
+                .map(|module| {
+                    let relative = if module.ends_with(".fugue") {
+                        module.clone()
+                    } else {
+                        format!("{module}.fugue")
+                    };
+                    package
+                        .files
+                        .iter()
+                        .find(|file| file.path == relative)
+                        .ok_or_else(|| {
+                            PackageDiagnostic::new(format!(
+                                "cannot read `{source_label}/{relative}`: no such bundled file"
+                            ))
+                            .with_file(&manifest_path)
+                        })
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        if selected.is_empty() {
+            return Err(PackageDiagnostic::new(format!(
+                "bundled package `{}` exports no `.fugue` files",
+                manifest.name
+            ))
+            .with_file(&manifest_path));
+        }
+        let mut selected = selected.into_iter().collect::<Vec<_>>();
+        selected.sort_by(|left, right| left.path.cmp(right.path));
+        let files = selected
+            .into_iter()
+            .map(|file| CandidateFile::Embedded {
+                relative: file.path.to_owned(),
+                display: format!("{source_label}/{}", file.path),
+                contents: file.contents.to_owned(),
+            })
+            .collect::<Vec<_>>();
+        let modules = module_names(&files)
+            .map_err(|message| PackageDiagnostic::new(message).with_file(&manifest_path))?;
+        insert_candidate(
+            candidates,
+            Candidate {
+                name: manifest.name.clone(),
+                version: manifest.version,
+                source: PathBuf::from(&source_label),
+                embedded: true,
+                embedded_manifest: Some(manifest_text.to_owned()),
+                files,
+                modules,
+                dependencies: manifest.dependencies,
+                native: manifest.native,
+                validators: manifest.validators,
+            },
+            false,
+        )?;
+    }
+    Ok(())
 }
 
 fn add_file_package(
@@ -828,14 +974,18 @@ fn add_file_package(
             file.display()
         ));
     }
+    let files = vec![CandidateFile::Path(file.to_path_buf())];
+    let modules = module_names(&files)?;
     insert_candidate(
         candidates,
         Candidate {
             name: name.to_owned(),
             version: Version::new(0, 0, 0),
             source: file.to_path_buf(),
-            files: vec![file.to_path_buf()],
-            modules: module_names(&[file.to_path_buf()])?,
+            embedded: false,
+            embedded_manifest: None,
+            files,
+            modules,
             dependencies: BTreeMap::new(),
             native: BTreeMap::new(),
             validators: Vec::new(),
@@ -1119,11 +1269,10 @@ fn package_files(directory: &Path, modules: &[String]) -> Result<Vec<PathBuf>, S
     Ok(files)
 }
 
-fn module_names(files: &[PathBuf]) -> Result<Vec<String>, String> {
+fn module_names(files: &[CandidateFile]) -> Result<Vec<String>, String> {
     let mut names = Vec::new();
     for file in files {
-        let source = std::fs::read_to_string(file)
-            .map_err(|error| format!("cannot read `{}`: {error}", file.display()))?;
+        let source = file.read()?;
         if let Ok(program) = parse(&source) {
             for item in program.items {
                 match item {
@@ -1192,11 +1341,7 @@ fn read_candidate_files(candidate: &Candidate) -> Result<Vec<(String, String)>, 
     candidate
         .files
         .iter()
-        .map(|file| {
-            let text = std::fs::read_to_string(file)
-                .map_err(|error| format!("cannot read `{}`: {error}", file.display()))?;
-            Ok((file.display().to_string(), text))
-        })
+        .map(|file| Ok((file.display(), file.read()?)))
         .collect()
 }
 
@@ -1231,7 +1376,11 @@ fn lock_for(
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     lock_from(candidates, modules, |candidate| {
-        relative_source(&candidate.source, lock_directory)
+        if candidate.embedded {
+            candidate.source.display().to_string()
+        } else {
+            relative_source(&candidate.source, lock_directory)
+        }
     })
 }
 
@@ -1527,4 +1676,61 @@ fn canonical(path: &Path) -> PathBuf {
 
 fn is_source_path(file: &str) -> bool {
     !file.starts_with('<') && file != "-"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_stdlib_packages_are_available_without_a_checkout() {
+        let mut candidates = BTreeMap::new();
+        add_embedded_packages(&mut candidates).unwrap();
+        for name in [
+            "check",
+            "cue",
+            "lighting",
+            "presence",
+            "rehearsal",
+            "script",
+            "spatial",
+            "std",
+            "time",
+            "timeline",
+            "ui",
+            "venue",
+        ] {
+            assert!(candidates.contains_key(name), "missing package `{name}`");
+        }
+        let venue = candidates.get("venue").unwrap();
+        assert!(venue.embedded);
+        assert_eq!(venue.files.len(), 5);
+        let files = read_candidate_files(venue).unwrap();
+        assert!(
+            files
+                .iter()
+                .all(|(path, _)| path.starts_with("fugue-stdlib/venue/"))
+        );
+        assert!(
+            files
+                .iter()
+                .any(|(path, source)| path.ends_with("validation.fugue") && !source.is_empty())
+        );
+        let lock = lock_for(&candidates, Path::new("fugue.lock"), &[]).unwrap();
+        assert_eq!(lock.packages["venue"].source, "fugue-stdlib/venue");
+        assert_eq!(lock.packages["time"].source, "fugue-stdlib/std/time");
+
+        validate_dependencies(&candidates).unwrap();
+        validate_native(&candidates, &[]).unwrap();
+        let mut registry = PackageRegistry::stdlib();
+        for candidate in candidates.values() {
+            let files = read_candidate_files(candidate).unwrap();
+            registry
+                .register_source_package_files(&candidate.name, &files)
+                .unwrap();
+        }
+        for package in ["check", "presence", "std", "time", "venue"] {
+            assert!(registry.has_package(package));
+        }
+    }
 }

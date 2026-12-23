@@ -5,10 +5,14 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+homepage.workspace = true
+readme.workspace = true
+repository.workspace = true
 
 [dependencies]
 fugue-compiler = { workspace = true }
 fugue-pure = { workspace = true }
+fugue-stdlib = { workspace = true }
 
 [features]
 oracle = []

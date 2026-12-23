@@ -55,14 +55,14 @@ re-entry at `3s` can trigger the sound.
 Check it:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- check examples/tutorial/presence-thunder/04-time-and-sequences.fugue
+cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/04-time-and-sequences.fugue
 ```
 
 Run it in virtual time. With no explicit `--advance`, `fugue run` advances
 through the compiler-known schedule and stops at the `2s` stop event:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- run examples/tutorial/presence-thunder/04-time-and-sequences.fugue --virtual
+cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/04-time-and-sequences.fugue --virtual
 ```
 
 ```text

@@ -18,7 +18,7 @@ All commands run from the repository root.
 
 Prebuilt `fugue` CLI binaries do not exist yet. The CLI is built from this
 source checkout with Cargo, so every command in the tutorial starts with
-`cargo run -q -p fugue-cli --bin fugue --`. The first invocation compiles the
+`cargo run -q -p fugue-lang --bin fugue --`. The first invocation compiles the
 crates; later invocations reuse the build.
 
 :::
@@ -28,13 +28,13 @@ crates; later invocations reuse the build.
 The repository requires Rust 1.97.1 or newer. Build the `fugue` binary once:
 
 ```bash
-cargo build -p fugue-cli --bin fugue
+cargo build -p fugue-lang --bin fugue
 ```
 
 Then ask it for its version:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- --version
+cargo run -q -p fugue-lang --bin fugue -- --version
 ```
 
 ```text
@@ -82,13 +82,13 @@ input `level`, and one pure operator instance `demo.clamp` whose output is
 nothing and exits with code 0:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- check examples/tutorial/presence-thunder/01-first-program.fugue
+cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/01-first-program.fugue
 ```
 
 Now run it in virtual time:
 
 ```bash
-cargo run -q -p fugue-cli --bin fugue -- run examples/tutorial/presence-thunder/01-first-program.fugue --virtual
+cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/01-first-program.fugue --virtual
 ```
 
 ```text

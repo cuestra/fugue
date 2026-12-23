@@ -1,0 +1,22 @@
+version = "2026-12-21"
+
+[[task]]
+id = "reactive-diamond"
+category = "reactive"
+prompt = "Create a graph with two pure branches and a consistent join."
+initial = "signal x: Signal<F64> = 1.0;"
+hidden_test = "join publishes only the consistent version"
+
+[[task]]
+id = "venue-preflight"
+category = "venue"
+prompt = "Bind a logical fixture role to a venue and reject an overlapping patch."
+initial = "asset spot: Gdtf = \"fixtures/spot.gdtf\";"
+hidden_test = "preflight reports E_LIGHTING_OVERLAP"
+
+[[task]]
+id = "script-anchor"
+category = "script"
+prompt = "Import a short Downstage scene and anchor a cue to a stable element."
+initial = "# A Short Play\n\n## SCENE 1: Night\n\n> The room is dark.\n\nALLY\nHouse lights down."
+hidden_test = "unchanged element ID survives a script revision"

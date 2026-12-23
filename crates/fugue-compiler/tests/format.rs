@@ -82,7 +82,7 @@ items
 
 #[test]
 fn rehearsal_package_is_canonically_formatted() {
-    let source = include_str!("../../../lib/fugue/rehearsal/preset.fugue");
+    let source = fugue_stdlib::require("rehearsal/preset.fugue");
     assert_eq!(format_source(source).unwrap(), source);
     parse(source).unwrap();
 }

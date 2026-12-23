@@ -30,7 +30,7 @@ The complete show is `examples/one-shot-sound.fugue`:
 ## Command
 
 ```sh
-cargo run -q -p fugue-cli --bin fugue -- run examples/one-shot-sound.fugue \
+cargo run -q -p fugue-lang --bin fugue -- run examples/one-shot-sound.fugue \
   --package-root lib --virtual
 ```
 
@@ -91,7 +91,7 @@ presence and one-shot audio ideas to four virtual-time tests, including a
 re-entry within the hold period:
 
 ```sh
-cargo run -q -p fugue-cli --bin fugue -- test \
+cargo run -q -p fugue-lang --bin fugue -- test \
   examples/tutorial/presence-thunder/presence_thunder.fugue
 ```
 
