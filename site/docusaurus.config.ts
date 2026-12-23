@@ -1,0 +1,112 @@
+import {themes as prismThemes} from 'prism-react-renderer';
+import type {Config} from '@docusaurus/types';
+import type * as Preset from '@docusaurus/preset-classic';
+
+// This runs in Node.js - don't use client-side code here (browser APIs, JSX...).
+const config: Config = {
+  title: 'Fugue',
+  tagline:
+    'A Rust-native runtime for time-aware, heterogeneous dataflow shows and installations',
+  favicon: 'img/favicon.svg',
+
+  // Future flags, see https://docusaurus.io/docs/api/docusaurus-config#future
+  future: {
+    v4: true,
+  },
+
+  url: 'https://fugue.cuestra.io',
+  baseUrl: '/',
+
+  organizationName: 'cuestra',
+  projectName: 'fugue',
+
+  // Fail the build on broken links and anchors.
+  onBrokenLinks: 'throw',
+  onBrokenAnchors: 'throw',
+
+  i18n: {
+    defaultLocale: 'en',
+    locales: ['en'],
+  },
+
+  presets: [
+    [
+      'classic',
+      {
+        docs: {
+          sidebarPath: './sidebars.ts',
+          // Docs-only site: the docs live at /tutorial/, /reference/ and /cookbook/.
+          routeBasePath: '/',
+          // The repository is private, so public pages must not link to source.
+          editUrl: undefined,
+        },
+        blog: false,
+        theme: {
+          customCss: './src/css/custom.css',
+        },
+      } satisfies Preset.Options,
+    ],
+  ],
+
+  themes: [
+    [
+      '@easyops-cn/docusaurus-search-local',
+      {
+        hashed: true,
+        indexDocs: true,
+        indexBlog: false,
+        indexPages: false,
+        docsRouteBasePath: ['/'],
+        language: ['en'],
+        highlightSearchTermsOnTargetPage: true,
+        explicitSearchResultPath: true,
+        searchResultLimits: 8,
+      },
+    ],
+  ],
+
+  themeConfig: {
+    colorMode: {
+      defaultMode: 'light',
+      respectPrefersColorScheme: true,
+    },
+    navbar: {
+      title: 'Fugue',
+      logo: {
+        alt: 'Fugue logo',
+        src: 'img/logo.svg',
+      },
+      items: [
+        {to: '/tutorial/', label: 'Tutorial', position: 'left'},
+        {to: '/reference/', label: 'Language reference', position: 'left'},
+        {to: '/cookbook/', label: 'Cookbook', position: 'left'},
+      ],
+    },
+    footer: {
+      style: 'dark',
+      links: [
+        {
+          title: 'Documentation',
+          items: [
+            {label: 'Tutorial', to: '/tutorial/'},
+            {label: 'Language reference', to: '/reference/'},
+            {label: 'Cookbook', to: '/cookbook/'},
+          ],
+        },
+      ],
+      copyright: `Copyright © ${new Date().getFullYear()} Cuestra. Built with Docusaurus.`,
+    },
+    docs: {
+      sidebar: {
+        hideable: true,
+      },
+    },
+    prism: {
+      theme: prismThemes.github,
+      darkTheme: prismThemes.dracula,
+      additionalLanguages: ['bash', 'json', 'rust', 'toml'],
+    },
+  } satisfies Preset.ThemeConfig,
+};
+
+export default config;

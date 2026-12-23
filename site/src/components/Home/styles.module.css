@@ -1,0 +1,244 @@
+.page {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 1.5rem 1.5rem 4rem;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 3rem;
+  align-items: center;
+  padding: 2.25rem 0 3rem;
+}
+
+.heroCopy {
+  min-width: 0;
+}
+
+.eyebrow,
+.sectionEyebrow {
+  margin: 0 0 0.9rem;
+  color: var(--ifm-color-primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.title {
+  margin: 0 0 1.25rem;
+  font-size: clamp(2.35rem, 5vw, 3.75rem);
+  line-height: 1.06;
+  letter-spacing: -0.035em;
+}
+
+.lead {
+  max-width: 38rem;
+  margin: 0 0 1.6rem;
+  color: var(--ifm-color-emphasis-800);
+  font-size: 1.12rem;
+  line-height: 1.65;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.primaryButton,
+.secondaryButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.6rem;
+  padding: 0.72rem 1.1rem;
+  font-weight: 650;
+  text-decoration: none;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    transform 0.15s ease;
+}
+
+.primaryButton {
+  background: var(--ifm-color-primary);
+  color: #fff;
+}
+
+.primaryButton:hover {
+  background: var(--ifm-color-primary-dark);
+  color: #fff;
+  text-decoration: none;
+  transform: translateY(-1px);
+}
+
+.secondaryButton {
+  border: 1px solid var(--ifm-color-emphasis-300);
+  color: var(--ifm-font-color-base);
+}
+
+.secondaryButton:hover {
+  border-color: var(--ifm-color-primary);
+  color: var(--ifm-color-primary);
+  text-decoration: none;
+  transform: translateY(-1px);
+}
+
+.sourceNote {
+  margin: 0;
+  color: var(--ifm-color-emphasis-600);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.codePanel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--ifm-color-emphasis-200);
+  border-radius: 1rem;
+  background: var(--ifm-background-surface-color);
+  box-shadow: 0 20px 55px rgba(15, 23, 42, 0.16);
+}
+
+.codeHeader {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.65rem 0.9rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: #111827;
+  color: #cbd5e1;
+}
+
+.codeDots {
+  display: inline-flex;
+  gap: 0.35rem;
+}
+
+.codeDots span {
+  width: 0.58rem;
+  height: 0.58rem;
+  border-radius: 50%;
+  background: #475569;
+}
+
+.codeDots span:first-child {
+  background: #f59e0b;
+}
+
+.codeDots span:nth-child(2) {
+  background: #14b8a6;
+}
+
+.codeFilename {
+  overflow: hidden;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codeBlock {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+  font-size: 0.76rem;
+}
+
+.codeBlock :global(.theme-code-block) {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.section {
+  margin-top: 1rem;
+}
+
+.sectionHeading {
+  margin-bottom: 1.25rem;
+}
+
+.sectionHeading h2 {
+  margin: 0;
+  font-size: clamp(1.5rem, 2.6vw, 2rem);
+  letter-spacing: -0.02em;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  min-height: 12rem;
+  padding: 1.4rem;
+  border: 1px solid var(--ifm-color-emphasis-200);
+  border-radius: 0.9rem;
+  background: var(--ifm-card-background-color);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.15s ease;
+}
+
+.card:hover {
+  border-color: var(--ifm-color-primary-lighter);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.1);
+  transform: translateY(-2px);
+}
+
+.cardTitle {
+  margin: 0 0 0.6rem;
+  font-size: 1.22rem;
+}
+
+.cardText {
+  flex: 1;
+  margin: 0 0 1.15rem;
+  color: var(--ifm-color-emphasis-800);
+  line-height: 1.6;
+}
+
+.cardLink {
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.status {
+  margin-top: 2rem;
+  padding: 1rem 1.25rem;
+  border-left: 4px solid var(--ifm-color-primary);
+  border-radius: 0 0.6rem 0.6rem 0;
+  background: var(--ifm-color-emphasis-100);
+  color: var(--ifm-color-emphasis-800);
+  font-size: 0.92rem;
+  line-height: 1.6;
+}
+
+@media (max-width: 996px) {
+  .page {
+    padding-top: 0.75rem;
+  }
+
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2rem;
+    padding-top: 1rem;
+  }
+
+  .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .card {
+    min-height: 0;
+  }
+}
