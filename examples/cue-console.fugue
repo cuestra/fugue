@@ -2,7 +2,7 @@
 // Serve with:
 //   fugue run examples/cue-console.fugue --serve-ui \
 //     --capability cue.go --capability cue.nav --capability cue.cancel \
-//     --advance 2s --ui-bind 127.0.0.1:8787 --package-root lib
+//     --advance 2s --ui-bind 127.0.0.1:8787
 
 import cue;
 import ui;

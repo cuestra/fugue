@@ -1,8 +1,8 @@
 // First program: one node, one host-driven signal and one pure operator.
 //
 // Run from the repository root:
-//   cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/01-first-program.fugue
-//   cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/01-first-program.fugue --virtual
+//   fugue check examples/tutorial/presence-thunder/01-first-program.fugue
+//   fugue run examples/tutorial/presence-thunder/01-first-program.fugue --virtual
 
 node foh;
 

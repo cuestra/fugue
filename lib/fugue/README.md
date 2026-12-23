@@ -26,6 +26,7 @@ in another package or override a built-in package with `--package`. GDTF file
 access, parsing and channel encoding remain in Rust; validators receive only
 immutable typed records.
 
-The loader discovers manifested package directories beneath `lib/fugue`;
-`--package-root lib` also works for nested packages. The repository `fugue.lock`
-records the resolved source paths.
+The loader discovers manifested package directories beneath `lib/fugue` and the
+CLI embeds the bundled packages, so they resolve without a repository checkout.
+`--package-root` can point at additional package directories. The repository
+`fugue.lock` records the resolved source paths.

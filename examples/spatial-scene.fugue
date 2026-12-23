@@ -1,8 +1,8 @@
 // A source-defined scene descriptor using spatial records.
 //
 // Run:
-//   fugue check examples/spatial-scene.fugue --package-root lib
-//   fugue inspect examples/spatial-scene.fugue --package-root lib
+//   fugue check examples/spatial-scene.fugue
+//   fugue inspect examples/spatial-scene.fugue
 
 import spatial;
 import time;

@@ -6,8 +6,8 @@
 // re-entering at 3s; the sequence stops at 5s.
 //
 // Run from the repository root:
-//   cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/05-one-shot-sound.fugue
-//   cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/05-one-shot-sound.fugue --virtual
+//   fugue check examples/tutorial/presence-thunder/05-one-shot-sound.fugue
+//   fugue run examples/tutorial/presence-thunder/05-one-shot-sound.fugue --virtual
 
 import presence;
 import time;

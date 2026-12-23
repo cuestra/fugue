@@ -71,8 +71,8 @@ export default function Home() {
             </Link>
           </div>
           <p className={styles.sourceNote}>
-            The CLI is currently built from a source checkout; prebuilt binaries
-            are not available yet.
+            Install the CLI from crates.io with{' '}
+            <code>cargo install fugue-lang</code>.
           </p>
         </div>
 

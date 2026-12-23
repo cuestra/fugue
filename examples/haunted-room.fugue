@@ -7,10 +7,10 @@
 // Preflight against either venue:
 //   fugue preflight examples/haunted-room.fugue \
 //     --venue examples/venue-haunted-room-simulated.fugue \
-//     --asset-root examples/assets --package-root lib
+//     --asset-root examples/assets
 //   fugue preflight examples/haunted-room.fugue \
 //     --venue examples/venue-haunted-room-pi.fugue \
-//     --asset-root examples/assets --package-root lib
+//     --asset-root examples/assets
 
 import lighting;
 import presence;

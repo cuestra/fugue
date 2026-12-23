@@ -2,9 +2,12 @@
 // house rule when the house package is selected.
 //
 // Check with the stock libraries:
-//   fugue check examples/house-rule.fugue --package-root lib
-// Add the house package:
-//   fugue check examples/house-rule.fugue --package-root lib --package house=examples/house-rules
+//   fugue check examples/house-rule.fugue
+// Add the house package with a temporary lock:
+//   fugue lock examples/house-rule.fugue --package house=examples/house-rules \
+//     --lockfile /tmp/fugue-house.lock
+//   fugue check examples/house-rule.fugue --package house=examples/house-rules \
+//     --lockfile /tmp/fugue-house.lock
 
 import ui;
 

@@ -85,10 +85,10 @@ both venue documents:
 ```sh
 fugue preflight examples/haunted-room.fugue \
   --venue examples/venue-haunted-room-simulated.fugue \
-  --asset-root examples/assets --package-root lib
+  --asset-root examples/assets
 fugue preflight examples/haunted-room.fugue \
   --venue examples/venue-haunted-room-pi.fugue \
-  --asset-root examples/assets --package-root lib
+  --asset-root examples/assets
 ```
 
 The simulated venue uses simulation pin/address metadata and GDTF sACN simple

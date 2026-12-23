@@ -1,12 +1,12 @@
 // One desired aim drives both a virtual moving head and an sACN fixture.
 //
 // Check:
-//   fugue check examples/lighting-hybrid.fugue --package-root lib
+//   fugue check examples/lighting-hybrid.fugue
 // Simulate and send real sACN frames to a loopback or console:
-//   fugue sim examples/lighting-hybrid.fugue --package-root lib \
+//   fugue sim examples/lighting-hybrid.fugue \
 //     --asset-root examples/assets --sacn 127.0.0.1:5568
 // View desired and measured state:
-//   fugue viz examples/lighting-hybrid.fugue --package-root lib
+//   fugue viz examples/lighting-hybrid.fugue
 
 import lighting;
 import spatial;
