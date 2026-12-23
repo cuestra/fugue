@@ -225,6 +225,8 @@ test "timed" using virtual {
     assert effects count >= 1;
     assert effects order == ["demo.command",];
     assert no effects during 500ms;
+    assert eventually within 2s clamped == 0.5;
+    assert always for 500ms clamped <= 1.0;
 }
 "#;
     let program = parse(source).unwrap();
@@ -241,7 +243,7 @@ test "timed" using virtual {
     let TestBody::Virtual(statements) = &tests[1].body else {
         panic!("expected virtual test body");
     };
-    assert_eq!(statements.len(), 8, "{statements:?}");
+    assert_eq!(statements.len(), 10, "{statements:?}");
     assert!(matches!(
         &statements[0],
         TestStmt::Emit { name, value: None, .. } if name == "start"
@@ -274,9 +276,20 @@ test "timed" using virtual {
         &statements[7],
         TestStmt::AssertNoEffectsDuring { .. }
     ));
+    assert!(matches!(
+        &statements[8],
+        TestStmt::AssertEventuallyWithin { .. }
+    ));
+    assert!(matches!(&statements[9], TestStmt::AssertAlwaysFor { .. }));
 
     let error = parse("test \"wrong context\" using mock { }").unwrap_err();
     assert!(error.message.contains("using virtual"), "{}", error.message);
     let error = parse("test \"bad statement\" using virtual { nope; }").unwrap_err();
     assert!(error.message.contains("emit"), "{}", error.message);
+    let error =
+        parse("test \"bad temporal\" using virtual { assert eventually 2s x == 1; }").unwrap_err();
+    assert!(error.message.contains("within"), "{}", error.message);
+    let error =
+        parse("test \"bad always\" using virtual { assert always 2s x == 1; }").unwrap_err();
+    assert!(error.message.contains("for"), "{}", error.message);
 }

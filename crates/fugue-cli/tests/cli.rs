@@ -1786,6 +1786,113 @@ test "value mismatch" using virtual {
 }
 
 #[test]
+fn fugue_test_runs_temporal_assertions() {
+    let path = example_path("temporal-tests.fugue");
+    let (code, stdout, stderr) = run(&["test", &path], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("2 passed, 0 failed"), "{stdout}");
+    assert!(
+        stdout.contains("eventually sees a committed change within the interval ... ok"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("always holds for the inclusive interval before a change ... ok"),
+        "{stdout}"
+    );
+
+    let (code, stdout, stderr) = run(&["test", &path, "--json"], None);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let value: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["passed"], 2);
+    assert_eq!(value["failed"], 0);
+}
+
+#[test]
+fn timed_temporal_assertion_failures_report_observation_and_missing_values() {
+    let always_source = r#"
+import time;
+signal level: Signal<F64> = 0.0;
+let clamped = demo.clamp(level);
+event boost: Event<Unit> = time::after(1s);
+on boost { level.emit(1.0); }
+
+test "endpoint violation" using virtual {
+    assert always for 1s clamped <= 0.5;
+}
+"#;
+    let (code, stdout, stderr) = run(&["test", "-"], Some(always_source));
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stderr.contains("endpoint violation"), "{stderr}");
+    assert!(
+        stderr.contains("`always for 1s` violated at 1s"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("for `clamped <= 0.5`: left 1 <= right 0.5"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("trace excerpt:"), "{stderr}");
+
+    let (code, stdout, stderr) = run(&["test", "-", "--json"], Some(always_source));
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    let value: Value = serde_json::from_str(&stdout).unwrap();
+    let test = &value["tests"][0];
+    assert_eq!(test["kind"], "virtual");
+    assert_eq!(test["status"], "failed");
+    let message = test["message"].as_str().unwrap();
+    assert!(
+        message.contains("`always for 1s` violated at 1s"),
+        "{message}"
+    );
+    assert!(
+        test["trace_excerpt"]
+            .as_array()
+            .is_some_and(|excerpt| !excerpt.is_empty()),
+        "{test}"
+    );
+
+    let eventually_source = r#"
+signal level: Signal<F64> = 0.0;
+let clamped = demo.clamp(level);
+
+test "never true" using virtual {
+    assert eventually within 2s clamped == 0.75;
+}
+"#;
+    let (code, stdout, stderr) = run(&["test", "-"], Some(eventually_source));
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stderr.contains("never true"), "{stderr}");
+    assert!(
+        stderr.contains("`eventually within 2s` did not hold for `clamped == 0.75`"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("in 0s..=2s; last observation at 2s (left 0 == right 0.75)"),
+        "{stderr}"
+    );
+
+    let missing_source = r#"
+event ping: Event<Bool> = host::event();
+
+test "missing observations" using virtual {
+    assert eventually within 1s true || ping;
+    assert always for 1s true || ping;
+}
+"#;
+    let (code, stdout, stderr) = run(&["test", "-"], Some(missing_source));
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stderr.contains("missing observations"), "{stderr}");
+    assert!(
+        stderr.contains("missing committed value for port `ping.out`"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("`eventually within 1s` did not hold"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn preflight_validates_venue_and_deployment_documents() {
     let production = example_path("lighting-bound.fugue");
     let venue = example_path("venue-a.fugue");

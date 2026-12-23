@@ -140,6 +140,7 @@ Runs `test` declarations from one or more source files (or `-` for stdin):
 ```sh
 fugue test examples/pure-tests.fugue
 fugue test examples/timed-tests.fugue
+fugue test examples/temporal-tests.fugue
 fugue test examples/timed-tests.fugue --filter five --json
 ```
 
@@ -162,7 +163,17 @@ time `DURATION` uses `ns`, `us`, `ms` or `s` literals. Statements are:
 * `assert effects order == ["label", ...];` checks cumulative effect labels in
   commit order;
 * `assert no effects during DURATION;` advances by the duration and fails if
-  any effect committed in that inclusive interval.
+  any effect committed in that inclusive interval;
+* `assert eventually within DURATION EXPR;` advances by the duration and
+  succeeds if the Bool expression held at the start or after any committed
+  observation in the inclusive interval; missing committed values never
+  satisfy it;
+* `assert always for DURATION EXPR;` advances by the duration and fails at the
+  first committed observation (or endpoint) where the Bool expression is false
+  or a referenced port has no committed value.
+
+Both temporal assertions advance the full duration. On failure the message and
+JSON include the interval/observation time and operand detail where available.
 
 `--filter NAME` selects tests whose name contains `NAME`. Text output prints
 each passing test and a failure with its name and `file:line:column`, then a
@@ -565,7 +576,7 @@ faithfully.
 | `structure name: Type = constructor;` | elaboration-time structural descriptor lowered to `Graph.structures`; included in the revision |
 | `let a = => { ... };` | elaboration-time action value; use `do a;` in a handler |
 | `test "name" { ... }` and `fugue test FILE...` | runs pure Bool test blocks with `--filter`, reporting name/spans; no graph or effects are created |
-| `test "name" using virtual { ... }` | runs timed behavioural tests against a fresh virtual simulation session: `emit`, `advance`, committed-value `assert`, effect count/order and `assert no effects during`; `--json` reports spans and trace excerpts on failure; no physical I/O |
+| `test "name" using virtual { ... }` | runs timed behavioural tests against a fresh virtual simulation session: `emit`, `advance`, committed-value `assert`, `assert eventually within`, `assert always for`, effect count/order and `assert no effects during`; `--json` reports spans and trace excerpts on failure; no physical I/O |
 | native pure calls such as `semver::parse(text)` | resolved against host-registered `NativeDescriptor` signatures; host-only by default, reactive-safe opt-in, graph requirements checked before run/replay |
 | `event name: Event<T> = operator(...)` | lowered as an event source; `time::every(period, priority?)` is periodic, `time::after(delay, priority?)` is one-shot and `host::event(priority?)` is a capability-gated host event input; `T` must be a supported scalar |
 | `module` with parameters, input/output ports and body declarations | expanded through `let c = Module { parameter: const; input: signal; }`; private scalar/record `state`, `on` handlers and `expand` blocks are expanded |

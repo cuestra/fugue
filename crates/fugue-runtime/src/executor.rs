@@ -2816,6 +2816,11 @@ impl Executor {
         self.epoch
     }
 
+    /// Every observed committed change recorded so far, in commit order.
+    pub fn commit_records(&self) -> &[CommitRecord] {
+        &self.history
+    }
+
     /// Committed changes of one port, in tag order.
     pub fn history(&self, endpoint: &Endpoint) -> Vec<(Tag, Value)> {
         self.history

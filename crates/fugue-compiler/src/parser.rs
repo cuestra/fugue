@@ -345,6 +345,30 @@ impl Parser {
                             self.error_here("expected `count` or `order` after `assert effects`")
                         );
                     }
+                } else if self.eat_ident("eventually") {
+                    if !self.eat_ident("within") {
+                        return Err(self.error_here("expected `within` after `assert eventually`"));
+                    }
+                    let duration = self.parse_expr()?;
+                    let condition = self.parse_expr()?;
+                    let end = self.expect_semicolon()?;
+                    statements.push(TestStmt::AssertEventuallyWithin {
+                        duration,
+                        condition,
+                        span: start.join(end),
+                    });
+                } else if self.eat_ident("always") {
+                    if !self.eat_ident("for") {
+                        return Err(self.error_here("expected `for` after `assert always`"));
+                    }
+                    let duration = self.parse_expr()?;
+                    let condition = self.parse_expr()?;
+                    let end = self.expect_semicolon()?;
+                    statements.push(TestStmt::AssertAlwaysFor {
+                        duration,
+                        condition,
+                        span: start.join(end),
+                    });
                 } else {
                     let condition = self.parse_expr()?;
                     let end = self.expect_semicolon()?;

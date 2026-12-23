@@ -417,15 +417,21 @@ Each timed test compiles the file's graph and runs on a fresh
 mock input capabilities. It never sleeps, opens sockets, audio or devices.
 Statements are `emit NAME;` / `emit NAME = EXPR;`, `advance DURATION;`,
 `assert EXPR;` over committed output ports at the current instant,
-`assert effects count <op> N;`, `assert effects order == ["label", ...];`, and
-`assert no effects during DURATION;`, which advances by the interval and fails on
-any committed effect in it (inclusive). Output ports are named `instance.port`
+`assert effects count <op> N;`, `assert effects order == ["label", ...];`,
+`assert no effects during DURATION;`, `assert eventually within DURATION EXPR;`
+and `assert always for DURATION EXPR;`. `no effects during` advances by the
+interval and fails on any committed effect in it (inclusive). `eventually
+within` advances the full interval and succeeds if `EXPR` held at the start or
+after any committed observation, while `always for` fails at the first
+violating or missing observation, including endpoints. Missing committed values
+never satisfy either temporal predicate. Output ports are named `instance.port`
 or a unique single-output `instance`. Values and durations support scalar pure
 expressions and literals; a missing committed value fails rather than passing.
 Text failures include the source span (`file:line:column`) and a trace excerpt
 of recent trace events and effect tags; `--json` includes per-test spans,
 messages and trace excerpts. `examples/timed-tests.fugue` covers five-second
-firing, cancellation on an early leave, and committed value observation.
+firing, cancellation on an early leave, and committed value observation;
+`examples/temporal-tests.fugue` covers `eventually within` and `always for`.
 
 ## Acceptance
 
@@ -452,6 +458,9 @@ firing, cancellation on an early leave, and committed value observation.
   `fugue test`: the second effect fires at exactly five seconds, leaving at two
   seconds cancels it, and committed values are asserted at instants; broken
   timing fails with a source span and trace excerpt without physical I/O;
+- `examples/temporal-tests.fugue` runs `eventually within` and `always for`
+  assertions over committed observations, including inclusive endpoints and
+  missing-value failure;
 - `examples/native-semver.fugue` calls a registered native pure function wrapping
   the crates.io `semver` crate; typed `FugueValue` conversions and export handles
   replace the venue/rehearsal handwritten adapters;
