@@ -45,6 +45,7 @@ fugue run FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATIO
 fugue sim FILE [--input NAME=VALUE]... [--capability NAME]... [--advance DURATION] [--sacn HOST:PORT] [--venue FILE] [--deployment FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
 fugue viz FILE [--output PATH] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]
 fugue lsp [--registry demo] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked]
+fugue script import|check|parse|fmt                      (see §10; contracted for milestone 20)
 fugue bundle | node | deploy | stop | rollback | status   (see §9)
 fugue --version
 fugue help
@@ -843,3 +844,143 @@ class and node outcome for each is normative there.
 | `E_DEPLOY_RELEASE` | safe/stop output command failed during release/transition; best-effort continue, health degraded |
 | `E_DEPLOY_STORAGE` | node state/bundle storage I/O or corruption; fail closed/faulted |
 | `E_NODE_CRASH` | node crashed/restarted unexpectedly; reported by status after §12.3 recovery |
+
+## 10. Script commands and Downstage integration
+
+**Status — contracted by milestone 20.1; implemented by 20.3.**
+
+The `fugue script` group works on Downstage 1.0 (`.ds`) documents. Downstage
+grammar is not Fugue source and is never parsed as `.fugue`; `.ds` is the
+canonical script document and Fugue projects it into flat anchorable elements
+(see [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) §17.1). The `downstage` native module
+may parse, validate and project source for package code without host I/O, while
+the CLI/import layer owns files. Frozen fixtures live under `fixtures/scripts/`.
+
+### 10.1 Commands
+
+```text
+fugue script import epub FILE -o OUTPUT.ds [--report PATH] [--strict]
+fugue script import gutenberg --input FILE [--format epub|html|txt] -o OUTPUT.ds \
+    [--report PATH] [--strict] [--play-index N] [--strip-line-numbers]
+fugue script check FILE... [--json] [--deny-warnings]
+fugue script parse FILE [--json]
+fugue script fmt FILE... [--check]
+```
+
+`fugue script import` reads local EPUB or Project Gutenberg input through
+`downstage-import`, renders canonical `.ds` with `downstage-render`, writes the
+output file and then parses that canonical text to produce the reported
+elements and locations. `--strict` fails instead of emitting a best-effort
+script when import confidence is low; `--play-index` selects a play from a
+compilation; `--strip-line-numbers` enables the Downstage line-number cleanup.
+`--report PATH` writes the Downstage `ImportReport` JSON verbatim (`source`,
+`adapter`, `findings` with `code`, `severity`, `message` and optional
+`locator`). Import findings preserve Downstage order and codes (`IMPORT_*`);
+locators remain provenance and are not converted to line/column locations.
+Importing without `--strict` succeeds with findings; invalid/unsupported input,
+a strict failure or a failing parser diagnostic exits 1. Network download and
+cache (`--id`/`--offline`/`--cache-dir`) remains in `dsx` rather than the Fugue
+CLI.
+
+`fugue script check` parses and validates each input in argument order. Within
+each file, parser diagnostics come first, followed by validation diagnostics in
+Downstage's order; codes (`DS*`), severity, messages and notes are never
+reordered, merged or rewritten. With `--json` it prints an array matching
+`dsx check --json`:
+
+```json
+[
+  {
+    "path": "play.ds",
+    "ok": false,
+    "diagnostics": [
+      {
+        "severity": "warning",
+        "code": "DS005",
+        "message": "`MOTH` speaks but is not in the dramatis personae",
+        "location": {
+          "file": "play.ds",
+          "line": 14,
+          "column": 1,
+          "end_line": 14,
+          "end_column": 5
+        },
+        "notes": ["use `@NAME` for a deliberate one-off cue"]
+      }
+    ]
+  }
+]
+```
+
+Each diagnostic uses the shared milestone-19 envelope: lowercase `severity`
+(`info`, `warning`, `error`), stable `code` and verbatim `message`, optional
+`location` with 1-based `file`, `line`, `column`, `end_line`, `end_column`
+(end exclusive; Downstage `line_col` uses Unicode scalar columns), and optional
+ordered `notes` when Downstage supplied them. A missing span produces `null` or
+an omitted location; locations are never invented. Text output uses the same
+`error[CODE]: message`/location/caret rendering as other Fugue diagnostics,
+followed by `note:` lines, and prints `<path>: ok` for clean files. Warning-only
+files exit 0 unless `--deny-warnings` is given; any error or denied warning
+exits 1.
+
+`fugue script parse` parses one file without semantic validation. `--json`
+prints:
+
+```json
+{
+  "path": "play.ds",
+  "script": {
+    "id": "downstage",
+    "elements": [
+      {
+        "id": "el-0123456789abcdef",
+        "kind": "dialogue",
+        "speaker": "ALICE",
+        "text": "Hello, world.",
+        "parent": "",
+        "line": 4,
+        "column": 1,
+        "end_line": 4,
+        "end_column": 14,
+        "play": "A Short Play"
+      }
+    ]
+  },
+  "diagnostics": []
+}
+```
+
+Elements are in document order with the block-to-element mapping, parent links,
+play titles and stable FNV-1a IDs defined in LANGUAGE_SPEC §17.1. `parse` exits
+0 when there are no error diagnostics and 1 when parser errors exist. Text mode
+prints the projection and diagnostics for humans.
+
+`fugue script fmt FILE...` parses first (invalid source is reported and never
+rewritten), writes canonical Downstage using `downstage-syntax`, and with
+`--check` exits 1 when a file would change (or contains parse errors). `fugue
+fmt` remains the Fugue `.fugue` formatter; `fugue script fmt` never accepts
+`.fugue` files as Downstage or vice versa.
+
+### 10.2 Exit codes and dependency boundary
+
+`fugue script` follows the shared CLI exit codes: `0` success, `1` parse/
+validation/import error, denied warning or failing `fmt --check`, and `2` usage
+or local I/O error.
+
+`downstage-syntax`, `downstage-script`, `downstage-render` and
+`downstage-import` are published crates.io dependencies pinned in the workspace
+and lockfile; no private git dependency or submodule is used. The adapter and
+`downstage` native module depend only on the syntax/script crates. Only the
+CLI/import layer links `downstage-import`/`downstage-render`, so zip, HTML
+parsing and importer dependencies do not enter `fugue-host`, runtime, WASM or
+deployment artifacts. Package manifests declare the `downstage` native module
+through `[native]`; missing or mismatched modules fail closed before
+compilation or tests.
+
+### 10.3 Deferrals
+
+Milestone 20 does not add `.ds` script assets or show-graph score binding,
+Downstage HTML/EPUB export (upstream M2), PDF import/export, a `.ds` language
+server, or duplicate `dsx` corpus/catalog/download commands. Fountain is not a
+supported import format; `dsx` remains the standalone Downstage tool for its
+corpus, catalogue and downloader.

@@ -144,8 +144,8 @@ Fugue source.
   3,600 lines including tests.
 
 **Consumer:** script score validation and revision reconciliation, using enums
-for matched, orphaned and ambiguous results. The Fountain parser and ID hash
-stay in Rust.
+for matched, orphaned and ambiguous results. The script parser and ID hash stay
+in Rust (Downstage replaces the original Fountain parser in milestone 20).
 
 **Done when:** script results match on all fixtures and the package has its own
 Fugue tests.
@@ -248,6 +248,34 @@ intact, and compiler, planner, runtime, validator and package failures identify
 their originating file and line in CLI text, JSON and LSP. Existing stable
 codes, messages, ordering and exit codes remain unchanged.
 
+### 20 — Downstage script integration
+
+**Contract:** [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) §17.1 and
+[CLI.md](CLI.md) §10. **Status — in progress (20.1 contracted).**
+
+**Goal:** replace the native Fountain adapter with `downstage-rs` so Downstage
+1.0 is the supported script format, with a stable Fugue anchor projection and
+import/CLI tooling.
+
+* Publish and consume tagged `downstage-syntax`, `downstage-script`,
+  `downstage-render` and `downstage-import` crates from crates.io; keep import
+  dependencies isolated from runtime and deployment crates.
+* Project canonical `.ds` into flat `script::Element` records with mapped kinds,
+  parent links, play context, 1-based locations and deterministic stable IDs;
+  extend `Element` and `Diagnostic` with defaulted source fields.
+* Preserve Downstage `DS*` diagnostics and `IMPORT_*` findings in the
+  milestone-19 diagnostic envelope; `.ds` spans supply locations while import
+  locators remain provenance.
+* Add `fugue script import|check|parse|fmt`, expose pure parsing/validation to
+  Fugue packages through the `downstage` native module, and freeze fixtures for
+  valid, multi-play, prose, diagnostic and import cases.
+* Remove Fountain from active code/docs and record deferred `.ds` script assets
+  / show-graph score binding, Downstage M2 HTML/EPUB export and out-of-scope PDF.
+
+**Done when:** frozen Downstage fixtures parse, import and check with exact
+locations, package tests can parse a fixture through the native API, existing
+score validation/reconciliation passes, and full workspace checks are green.
+
 ## 5. Deliberately not scheduled
 
 | Feature | Reconsider when |
@@ -268,6 +296,8 @@ codes, messages, ordering and exit codes remain unchanged.
         +-----------> 16 Cargo-backed packages --> 18 deployment
 
 19 source-linked diagnostics and recovery
+
+20 Downstage script integration (after 19)
 ```
 
 Milestone 13 is first for its user value; 14 does not depend on it. Milestones

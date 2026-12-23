@@ -477,6 +477,154 @@ let score = theatre::Score {
 
 Script revisions preserve anchors where possible and flag ambiguous/orphaned mappings for review. Technical annotations may be stored separately from licensed source text. Modules can span scenes; preparation and activation are distinct, and scene boundaries do not implicitly stop persistent effects. Rehearsal entry uses explicit presets, checkpoints or simulated replay followed by authorized reconciliation; historical physical commands MUST NOT be replayed blindly. Branching scores are library state machines. These packages may define graphical projections and structural validators without extending core grammar.
 
+### 17.1 Downstage script integration contract
+
+**Status — contracted by milestone 20.1; implemented by 20.2–20.5.**
+
+Downstage 1.0 (`.ds`) is the supported script document format. Downstage grammar
+is data, never Fugue grammar or executable source. The `downstage-rs` crates own
+parsing, validation, formatting, import and rendering; the `fugue-script` crate
+is the native adapter and host module; and `lib/fugue/script` owns anchors, score
+validation and revision reconciliation. The `.ds` text is canonical. Fugue
+stores a flat anchorable projection because inline formatting, comments,
+parentheticals and annotations need not become a recursive Fugue block tree;
+those details remain in canonical `.ds`. Importers render canonical `.ds` and
+then parse that text to produce elements and locations.
+
+#### Projection
+
+Downstage blocks project into `script::Element` values in document order,
+depth first, with a song container emitted before its body. Cast entries,
+metadata, comments (including line-leading/trailing comments), page breaks and
+inline styling are not projected; they remain in `.ds`.
+
+* `act` — `speaker` is empty; `text` is `ACT <number>` or
+  `ACT <number>: <title>` when titled; `parent` is empty.
+* `scene` — `speaker` is empty; `text` is `SCENE <number>` or
+  `SCENE <number>: <title>`; `parent` is the enclosing act element ID, or empty
+  when the scene is outside an act.
+* `heading` — `speaker` is empty; `text` is the heading text.
+* `dialogue` — `speaker` is the Downstage cue name; `text` joins plain run text
+  for each dialogue line with `\n`, adding an extra blank line before lines with
+  `paragraph_break`. Annotations, parentheticals, dual-delivery and forced/verse
+  flags and inline styles are retained in `.ds` but are not part of `text`.
+* `action` — Downstage standalone stage directions map to this kind; `speaker`
+  is empty and `text` joins the direction lines' plain text with `\n`.
+* `callout` — Downstage callouts map to this kind with plain line text joined
+  by `\n` and an empty speaker.
+* `song` — container element with an empty speaker; `text` is `SONG`,
+  `SONG <number>`, `SONG: <title>` or `SONG <number>: <title>` according to the
+  fields present. Body blocks have the song element as `parent`.
+* `prose` — `speaker` is empty and `text` joins the prose lines' plain text
+  with `\n`.
+
+The parent of each top-level body block is the nearest enclosing scene element,
+otherwise the nearest enclosing act element, otherwise empty. Blocks inside a
+song body use that song element as parent (or the nearest enclosing song when
+nested). Each element's `play` is its top-level `#` section title, or empty for
+an untitled/body-only section. All plays in a document are projected in
+document order, and occurrence counting for IDs is shared across the whole
+document so multi-play elements remain unique.
+
+#### Records and locations
+
+The contract adds optional, defaulted fields so existing `{code, message}`
+diagnostics, manually constructed elements and source literals remain valid:
+
+```fugue
+record Element {
+    id: String;
+    kind: String;
+    speaker: String;
+    text: String;
+    parent: String;
+    line: I64;
+    column: I64 = 1;
+    end_line: I64 = 0;
+    end_column: I64 = 0;
+    play: String = "";
+}
+
+record Diagnostic {
+    code: String;
+    message: String;
+    severity: String = "error";
+    element: String = "";
+    line: I64 = 0;
+    column: I64 = 0;
+    end_line: I64 = 0;
+    end_column: I64 = 0;
+}
+```
+
+Parsed elements always fill 1-based `line`/`column` and exclusive-end
+`end_line`/`end_column` from the Downstage AST block span using Downstage's
+`line_col` conversion (Unicode scalar columns). A diagnostic with no location
+uses zero for line/column fields; `severity` is `info`, `warning` or `error`.
+Score diagnostics may set `element` to the related anchor/element ID. A parsed
+source projection uses `Script.id = "downstage"`; hosts may keep the file path
+separately.
+
+Stable IDs use the existing algorithm: FNV-1a 64-bit over the UTF-8 bytes of
+`kind + "\u{1f}" + speaker + "\u{1f}" + text`. The first occurrence of a key is
+`el-<16 lowercase hex digits>`; later occurrences append `-1`, `-2`, and so on
+in document order across all plays. `play` and source locations are not part of
+the hash. An unchanged element keeps its ID; revisions that change or reorder
+identical content are resolved through the existing reconciliation rules.
+
+#### Diagnostics and import reports
+
+Fugue runs Downstage parsing and then validation, preserving Downstage's order,
+codes (`DS*`), severity, messages and notes without reordering, deduplicating or
+merging. `.ds` diagnostics map into the milestone-19 JSON envelope
+(`severity`, `code`, `message`, optional `location` with 1-based `file`, `line`,
+`column`, `end_line`, `end_column` and exclusive end; absent span means `null`
+or omitted location). Diagnostics with notes may carry an additive ordered
+`notes` array in JSON; text output prints `note:` lines after the primary
+diagnostic. Missing spans are not invented.
+
+Import findings (`IMPORT_*`) are preserved in order with their code, severity,
+message and optional free-form `locator`. The import report written by
+`--report` is the Downstage `ImportReport` JSON (`source`, `adapter`,
+`findings`); `locator` is provenance and is never converted into a line/column.
+If findings are rendered as diagnostics, their `location` is null and their
+`locator` is retained separately in JSON/text. Locations after an import refer
+to the rendered canonical `.ds`, not the original EPUB/Gutenberg source.
+Existing `lib/fugue/script` score codes, messages and ordering
+(`E_SCRIPT_DUPLICATE_ANCHOR`, `E_SCRIPT_ANCHOR_CUE`,
+`E_SCRIPT_ORPHAN_ANCHOR`) remain unchanged.
+
+#### Publication and dependency policy
+
+`downstage-syntax`, `downstage-script`, `downstage-render` and
+`downstage-import` are published to crates.io from `cuestra/downstage-rs` under
+`MIT OR Apache-2.0`, tagged and versioned together in dependency order
+(`syntax` → `script` → `render`/`import`). Fugue depends on normal published
+crate versions pinned in workspace dependencies and `Cargo.lock`; no private git
+dependency or submodule is used. The adapter crate depends on
+`downstage-syntax` and `downstage-script`; only the CLI/import layer may depend
+on `downstage-import` and `downstage-render`, keeping HTML/EPUB/zip/scraper
+dependencies out of the host, runtime, WASM and deployment artifacts.
+`downstage-catalog` and `downstage-cli` remain in `downstage-rs`; Fugue does not
+consume them.
+
+Fugue packages use a native module named `downstage` (versioned with the
+adapter) whose pure functions parse, validate and project source without I/O.
+The `script` package declares its `[native]` requirement; missing or mismatched
+modules fail closed before compilation or tests, and the interface digest is
+recorded in `fugue.lock`. Import, file I/O and network access stay in the CLI or
+host.
+
+#### Boundaries and deferrals
+
+No `.ds` asset kind or show-graph score binding is introduced in milestone 20;
+that follows in a later milestone. Downstage HTML/EPUB export is deferred until
+downstage-rs M2; PDF remains out of scope. Fugue does not duplicate the `dsx`
+catalogue, corpus or Gutenberg download commands. Fountain is not a supported
+import format: active documentation and the adapter refer to Downstage, while
+historical milestone documents may record the old parser. Scripts remain data
+and do not change manual GO, timecode or scheduling semantics.
+
 ## 18. Venue and deployment library
 
 The [venue package](../lib/fugue/venue/README.md) implements validation and

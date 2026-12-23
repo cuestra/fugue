@@ -1,0 +1,67 @@
+# The Lamp Room
+Subtitle: A play in one act
+Author: A. Example
+Draft: First
+
+## Dramatis Personae
+
+WREN - The keeper
+MOTH/MO - A visitor
+
+### The Chorus
+CHORUS 1 - First voice
+CHORUS 2 - Second voice
+
+// A small showcase of the Downstage 1.0 surface.
+
+## ACT I
+
+### SCENE 1
+
+> A lighthouse room at dusk. The lamp is unlit.
+
+WREN
+(lighting the wick)
+The glass remembers every ship.
+  Every keel and every sail,
+  every hand that held the rail.
+
+MOTH (V.O.)
+I heard you from the shore.
+
+WREN
+You heard the *wind*, not me.
+It has a **terrible** memory.
+I have an _worse_ one, and it is ***utterly*** certain.
+
+CHORUS 1
+We remember the water.
+
+CHORUS 2 ^
+We remember the stone.
+
+===
+
+### SCENE 2
+
+>> The lamp turns.
+
+@the visitor
+Is anyone there?
+
+.The Next Morning
+
+SONG 1: The Keeper's Round
+
+WREN
+  Trim the wick and wind the clock,
+  count the ships and mind the rock.
+
+SONG END
+
+/* End of the excerpt. */
+
+## Notes
+
+This section is prose, not dialogue.
+It stays readable in the source.
