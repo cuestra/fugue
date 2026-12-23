@@ -23,9 +23,25 @@ pnpm build        # production build into build/
 pnpm serve        # serve the production build
 pnpm check:snippets # validate example transclusions in docs
 pnpm test:snippets  # test the snippet transclusion helper
+pnpm test:docs-guards # prove broken snippets and internal links fail CI
+pnpm check:examples   # run fugue check/test on tutorial and cookbook examples
 pnpm typecheck    # TypeScript check
 pnpm clear        # remove generated caches
 ```
+
+`pnpm check:examples` uses the `target/debug/fugue` binary by default. Build it
+from the repository root first:
+
+```sh
+cargo build -p fugue-cli --bin fugue --locked
+pnpm --dir site check:examples
+```
+
+Set `FUGUE_BIN=/path/to/fugue` to use another CLI binary.
+
+`pnpm test:docs-guards` copies the site to a temporary directory and checks that
+`check:snippets` rejects a missing example and invalid line range, and that the
+Docusaurus build rejects a broken internal link.
 
 `pnpm build` treats broken internal links and anchors as errors.
 
@@ -46,6 +62,8 @@ site/
     remark-example-code.mjs # transclude canonical examples into code blocks
   scripts/
     check-snippets.mjs      # validate example references in docs
+    check-examples.mjs      # run fugue check/test on tutorial and cookbook sources
+    check-docs-guards.mjs   # negative tests for snippet and link failures
   static/            # images, .nojekyll and other static files
   docusaurus.config.ts
   sidebars.ts
@@ -96,11 +114,22 @@ the section landing page and the sidebar category link.
   styles are a CSS module beside the `Home` component.
 - The site uses the source-checkout caveat until CLI release binaries exist.
 
-## Deployment
+## Deployment and CI
 
-`.github/workflows/docs.yml` builds the site on pull requests that touch
-`site/` and deploys every relevant push to `main` to GitHub Pages at
-<https://fugue.cuestra.io>. `static/CNAME` pins the custom domain; the Pages
-site must stay configured with GitHub Actions as its build source and HTTPS
-enforced. The workflow runs on Node 22 with the pnpm version pinned in
-`package.json` and uses the frozen lockfile.
+`.github/workflows/docs.yml` runs on pull requests and pushes to `main` that
+touch `site/`, `examples/`, `lib/` or the workflow itself:
+
+- **Build docs** runs the snippet helper tests, transclusion validation,
+  TypeScript check, production build and the negative docs guard check. The
+  production build treats broken internal links and anchors as errors.
+- **Verify docs examples** builds `fugue-cli` with Rust caching and runs
+  `fugue check` and `fugue test` on every `.fugue` source referenced by the
+  tutorial and cookbook docs, plus every file in
+  `examples/tutorial/presence-thunder/`.
+- **Deploy docs** waits for both jobs and deploys relevant pushes to `main` to
+  GitHub Pages at <https://fugue.cuestra.io>.
+
+`static/CNAME` pins the custom domain; the Pages site must stay configured
+with GitHub Actions as its build source and HTTPS enforced. The workflow runs
+on Node 22 with the pnpm version pinned in `package.json` and uses the frozen
+lockfile.

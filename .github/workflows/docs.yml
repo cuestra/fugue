@@ -4,11 +4,15 @@ on:
   pull_request:
     paths:
       - 'site/**'
+      - 'examples/**'
+      - 'lib/**'
       - '.github/workflows/docs.yml'
   push:
     branches: [main]
     paths:
       - 'site/**'
+      - 'examples/**'
+      - 'lib/**'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 
@@ -42,19 +46,56 @@ jobs:
           cache-dependency-path: site/pnpm-lock.yaml
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Test snippet helper
+        run: pnpm test:snippets
+      - name: Validate example transclusions
+        run: pnpm check:snippets
       - name: Typecheck
         run: pnpm typecheck
       - name: Build site
         run: pnpm build
+      - name: Test broken-example and broken-link guards
+        run: pnpm test:docs-guards
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
           path: site/build
 
+  examples:
+    name: Verify docs examples
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: docs-examples-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          lfs: true
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+      - name: Build fugue CLI
+        run: cargo build -p fugue-cli --bin fugue --locked
+      - name: Check canonical tutorial and cookbook examples
+        run: node site/scripts/check-examples.mjs
+
   deploy:
     name: Deploy docs
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    needs: build
+    needs: [build, examples]
     runs-on: ubuntu-latest
     permissions:
       pages: write
