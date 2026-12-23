@@ -1,39 +1,50 @@
 # Releasing Fugue crates
 
-Fugue publishes its command-line install crate as **`fugue-lang`** (the binary
-is `fugue`), together with the workspace library crates. Every other workspace
-package is published under the **`fugue-lang-*`** namespace (for example
-`fugue-lang-ir`, `fugue-lang-host` and `fugue-lang-stdlib`). Existing Rust
-library/import names such as `fugue_ir`, `fugue_sdk` and `fugue_host` are kept
-unchanged through explicit `[lib]` names and workspace dependency aliases.
+Fugue publishes **five** crates to crates.io:
+
+- **`fugue-lang`** — the `fugue` binary, reusable command host, tooling, MCP and
+  benchmark modules.
+- **`fugue-lang-core`** — the language IR, pure evaluator, SDK, compiler,
+  runtime, clocks, distributed layer, I/O, media, bundle and demo engine.
+- **`fugue-lang-library`** — the bundled `lib/fugue` source packages and the
+  GDTF, lighting, scene, simulation, presence, UI, venue, validator, script and
+  rehearsal libraries.
+- **`fugue-lang-viz`** — the Bevy-backed read-only viewport.
+- **`fugue-lang-derive`** — the `FugueValue` derive proc macro.
+
+`fugue-lang-derive` must remain a separate proc-macro crate. The CLI crate
+depends on the other four in this order during publishing:
+
+`fugue-lang-derive` → `fugue-lang-core` → `fugue-lang-library` → `fugue-lang-viz` → `fugue-lang`
 
 ## Packaging layout
 
-- `fugue-lang` (in `crates/fugue-lang/`) installs the `fugue` binary.
-- `fugue-lang-stdlib` (in `lib/`) embeds the source packages under `lib/fugue`,
+- `fugue-lang` (in `crates/fugue-lang/`) installs the `fugue` binary and
+  re-exports the host API.
+- `fugue-lang-core` (in `crates/fugue-lang-core/`) exposes `ir`, `pure`, `sdk`,
+  `compiler`, `runtime`, `clock`, `dist`, `io`, `media`, `bundle`, `demo` and
+  `spatial` modules. Its `cpal-backend` feature forwards to the optional CPAL
+  media backend.
+- `fugue-lang-library` (in `lib/`) embeds the source packages under `lib/fugue`,
   so an installed binary resolves `std`, `time`, `presence`, `lighting`,
   `venue`, `ui`, `check`, `script`, `timeline`, `cue`, `rehearsal` and `spatial`
   without a repository checkout.
-- All internal libraries publish as `fugue-lang-*` packages (for example
-  `fugue-lang-compiler`, `fugue-lang-runtime`, `fugue-lang-media` and
-  `fugue-lang-ui-web`). Workspace dependency keys keep the short `fugue-*`
-  aliases so Cargo resolves the packages through their `package = "fugue-lang-*"`
-  entries.
-- All workspace crates are versioned together through `[workspace.package]`.
+- `fugue-lang-viz` (in `crates/fugue-lang-viz/`) owns the Bevy viewport.
+- All five crates are versioned together through `[workspace.package]`.
   Internal dependencies carry their version alongside their workspace path so
   Cargo can replace paths with crates.io versions when packaging.
 
 ## Versioning
 
-The current release line is `0.1.0`. Before a release, update the version in
+The current release line is `0.1.1`. Note that `fugue-lang-derive 0.1.0` was published before the five-crate consolidation; use `0.1.1` for the consolidated release. Before a release, update the version in
 both places in the root `Cargo.toml`:
 
 - `[workspace.package].version`
 - every internal `[workspace.dependencies]` entry with `version = "..."`
 
-Then run `cargo check --workspace` to refresh `Cargo.lock` (including the
-`fugue-lang-*` package names). The tag `vX.Y.Z` must match the `fugue-lang`
-package version; the publish workflow rejects mismatches.
+Then run `cargo check --workspace` to refresh `Cargo.lock`. The tag `vX.Y.Z`
+must match the `fugue-lang` package version; the publish workflow rejects
+mismatches.
 
 ## Local checks
 
@@ -44,10 +55,7 @@ cargo test --workspace --locked
 cargo publish --workspace --dry-run --locked
 ```
 
-`cargo publish --workspace` publishes in dependency order and skips nothing:
-every workspace crate is currently publishable. If a crate is later marked
-`publish = false`, exclude it from the workspace package/publish commands or
-ensure no publishable crate depends on it.
+`cargo publish --workspace` publishes the five crates in dependency order.
 
 ## Publishing from GitHub Actions
 
@@ -71,9 +79,8 @@ wanted before upload.
 
 ### Switch to crates.io Trusted Publishing
 
-After the first version of every workspace crate exists on crates.io, configure
-Trusted Publishing for each `fugue-lang` / `fugue-lang-*` crate in its crates.io
-settings:
+After the first version of all five crates exists on crates.io, configure
+Trusted Publishing for each crate in its crates.io settings:
 
 - GitHub repository: `cuestra/fugue`
 - Workflow: `.github/workflows/publish.yml`
@@ -81,13 +88,14 @@ settings:
 
 The workflow already requests `id-token: write` and uses
 `rust-lang/crates-io-auth-action@v1` when `CARGO_REGISTRY_TOKEN` is unset. Once
-all crates are configured, delete the `CARGO_REGISTRY_TOKEN` secret; the next
-tag or `publish=true` run will authenticate with short-lived OIDC credentials.
+all five crates are configured, delete the `CARGO_REGISTRY_TOKEN` secret; the
+next tag or `publish=true` run will authenticate with short-lived OIDC
+credentials.
 
 ## Post-release check
 
 ```sh
-scripts/smoke-install.sh 0.1.0
+scripts/smoke-install.sh 0.1.1
 ```
 
 The script retries while the crates.io index catches up, verifies

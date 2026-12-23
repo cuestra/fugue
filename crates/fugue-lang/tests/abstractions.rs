@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use fugue_media::{AudioBuffer, AudioFormat, encode_wav};
+use fugue_lang_core::media::{AudioBuffer, AudioFormat, encode_wav};
 use serde_json::Value as JsonValue;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -179,7 +179,7 @@ fn simple_lights_example_preflights_and_encodes_role_bound_frames() {
     let mut buffer = [0u8; 1024];
     for _ in 0..2 {
         let len = receiver.recv(&mut buffer).unwrap();
-        packets.push(fugue_io::decode_sacn_packet(&buffer[..len]).unwrap());
+        packets.push(fugue_lang_core::io::decode_sacn_packet(&buffer[..len]).unwrap());
     }
     let dimmer = packets
         .iter()

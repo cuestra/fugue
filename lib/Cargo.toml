@@ -1,6 +1,6 @@
 [package]
-name = "fugue-lang-stdlib"
-description = "Bundled Fugue source packages (std, presence, lighting, venue, UI, cues, script and timeline)."
+name = "fugue-lang-library"
+description = "Bundled Fugue source packages and domain libraries."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,5 +10,15 @@ homepage.workspace = true
 readme.workspace = true
 
 [lib]
-name = "fugue_stdlib"
+name = "fugue_lang_library"
 path = "src/lib.rs"
+
+[features]
+default = []
+oracle = []
+
+[dependencies]
+fugue-lang-core = { workspace = true }
+flate2 = "1"
+quick-xml = "0.38"
+serde_json = "1"

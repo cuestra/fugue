@@ -1,3 +1,3 @@
 fn main() -> std::process::ExitCode {
-    fugue_host::run_builtin()
+    fugue_lang::run_builtin()
 }

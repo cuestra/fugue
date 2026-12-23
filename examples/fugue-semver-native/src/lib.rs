@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
-use fugue_pure::{NativeDescriptor, PureType, PureValue};
-use fugue_sdk::{ModuleError, NativeModule, NativeModuleDescriptor, Registry};
+use fugue_lang_core::pure::{NativeDescriptor, PureType, PureValue};
+use fugue_lang_core::sdk::{ModuleError, NativeModule, NativeModuleDescriptor, Registry};
 
 pub fn module() -> SemverExtModule { SemverExtModule }
 

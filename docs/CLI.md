@@ -18,7 +18,7 @@ source
   -> CompileOutput { source_map, graph, diagnostics, schedules }
 ```
 
-`fugue-lang-compiler` depends on `fugue-lang-ir` and `fugue-lang-sdk`; it does not depend on
+`fugue-lang-core` depends on `fugue-lang-core` and `fugue-lang-core`; it does not depend on
 the runtime, transport, media or clock crates. `fugue-lang` is the only crate in
 the frontend path that owns process I/O and exit codes.
 
@@ -84,7 +84,7 @@ version satisfies the requirement. Package names are unique in one compilation;
 an explicit `--package` overrides automatic discovery.
 
 Native modules register asset kinds through the SDK. `Audio` is built in and
-`fugue-lang-lighting` registers `Gdtf`; source can then declare
+`fugue-lang-library` registers `Gdtf`; source can then declare
 `asset spot: Gdtf = "fixtures/spot.gdtf";` and pass `spot` as `Asset<Gdtf>`.
 The locator is kind-specific and remains opaque to the compiler; a future GDTF
 resolver can accept `gdtf:<rid>` instead of a filesystem path. Declared GDTF
@@ -666,7 +666,7 @@ unsupported constructs and resolution diagnostics.
 ## 6. Reproduction
 
 ```sh
-cargo test -p fugue-lang-compiler
+cargo test -p fugue-lang-core
 cargo test -p fugue-lang
 cargo test --workspace
 ```
@@ -710,7 +710,7 @@ and interface digests before compilation or execution; `fugue.lock` version 2
 records exact native entries. Cargo remains the resolver and builder for Rust
 dependencies. `fugue host new DIR` generates a project binary using the
 standard host command surface; by default it depends on the published
-`fugue-lang-host` crate version (aliased as `fugue-lang-host`), and `--host-path PATH` selects a source checkout.
+`fugue-lang` crate version (aliased as `fugue-lang`), and `--host-path PATH` selects a source checkout.
 
 ## 9. Deployment commands and bundles
 
@@ -973,7 +973,7 @@ or local I/O error.
 and lockfile; no private git dependency or submodule is used. The adapter and
 `downstage` native module depend only on the syntax/script crates. Only the
 CLI/import layer links `downstage-import`/`downstage-render`, so zip, HTML
-parsing and importer dependencies do not enter `fugue-lang-host`, runtime, WASM or
+parsing and importer dependencies do not enter `fugue-lang`, runtime, WASM or
 deployment artifacts. Package manifests declare the `downstage` native module
 through `[native]`; missing or mismatched modules fail closed before
 compilation or tests.

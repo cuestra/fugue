@@ -37,8 +37,8 @@ control slice. The commands are in [`docs/CLI.md`](CLI.md) §9, and
 | `crates/fugue-dist/src/fixture.rs` | shared A/B diamond for the two-process test |
 | `crates/fugue-runtime` | resumable tags used by each node |
 
-Dependency direction: `fugue-lang-ir` ← `fugue-lang-sdk` ← `fugue-lang-runtime`, and
-`fugue-lang-ir` ← `fugue-lang-dist`. The transport state machines are sync; only the QUIC
+Dependency direction: `fugue-lang-core` ← `fugue-lang-core` ← `fugue-lang-core`, and
+`fugue-lang-core` ← `fugue-lang-core`. The transport state machines are sync; only the QUIC
 carrier and host loops are async.
 
 ## 2. Roles and plans
@@ -210,7 +210,7 @@ bounded transport inbox stands in.
 ## 9. How to verify
 
 ```sh
-cargo test -p fugue-lang-dist
+cargo test -p fugue-lang-core
 ```
 
 The important suites:

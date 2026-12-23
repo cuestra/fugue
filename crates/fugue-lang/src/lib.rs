@@ -1,5 +1,8 @@
-//! Compatibility re-exports; the reusable host lives in `fugue-host`.
+//! Fugue command host, CLI support library and built-in tooling modules.
 
-pub use fugue_host::{
-    Host, builtin_registry, lsp, packages, run_builtin, semver_native, session, ui_server,
-};
+pub mod bench;
+pub mod host;
+pub mod mcp;
+pub mod tooling;
+
+pub use host::*;

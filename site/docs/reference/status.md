@@ -33,7 +33,7 @@ implemented in the compiler and CLI.
 | Timing and tests | `time::Sequence`, `time::Step`, scheduled actions, pure tests, timed virtual tests, effect assertions and temporal assertions |
 | Tooling | `check`, `test`, `run`, `sim`, `fmt`, `lock`, `packages`, `registry`, `inspect`, `build`, `preflight`, `viz`, `ui preview`, `lsp`, `host new`, bundles, nodes and deployment commands |
 
-The current CLI reports `fugue 0.1.0`. Package manifests carry their own
+The current CLI reports `fugue 0.1.1`. Package manifests carry their own
 `language` field (for example `0.4` and `0.5`), which is metadata about the
 package; this reference tracks the implementation rather than a single draft
 number.

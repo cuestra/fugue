@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use fugue_lang::packages::{PackageOptions, load};
-use fugue_rehearsal::{
+use fugue_lang_library::rehearsal::{
     EntryPreset, FreshVirtualAdapter, FuguePolicy, SignalValue, compatibility, oracle,
     reconcile_live, restore_virtual,
 };
 
-fn registry() -> fugue_compiler::PackageRegistry {
+fn registry() -> fugue_lang_core::compiler::PackageRegistry {
     let source =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/fugue/rehearsal/preset.fugue");
     load(

@@ -13,8 +13,8 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use fugue_bundle::{Bundle, Manifest, NativeEntry};
-use fugue_dist::delivery::Fingerprint;
+use fugue_lang_core::bundle::{Bundle, Manifest, NativeEntry};
+use fugue_lang_core::dist::delivery::Fingerprint;
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair, KeyUsagePurpose};
 use serde_json::{Value, json};
 
@@ -374,7 +374,7 @@ nodes = ["node-a"]
         let mut buffer = [0u8; 1024];
         let len = self.lights.recv(&mut buffer).ok()?;
         Some(
-            fugue_io::decode_sacn_packet(&buffer[..len])
+            fugue_lang_core::io::decode_sacn_packet(&buffer[..len])
                 .unwrap()
                 .level(),
         )

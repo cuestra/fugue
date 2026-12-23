@@ -347,7 +347,7 @@ Downstage 1.0 (`.ds`) replaces Fountain as the supported script document format
 (milestone 20 contract: [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) §17.1). Scripts are
 data, not executable source: canonical `.ds` text is projected into a flat
 `script::Script` list of anchorable elements while `lib/fugue/script` keeps
-score validation and revision reconciliation. The native `fugue-lang-script` adapter
+score validation and revision reconciliation. The native `fugue-lang-library` adapter
 uses published `downstage-syntax`/`downstage-script` crates; only the CLI/import
 layer depends on `downstage-import`/`downstage-render`.
 
@@ -544,8 +544,8 @@ continues to reject invalid source.
 
 ## Native host modules
 
-`fugue-lang-sdk` native modules declare a name, version, provided operator/action/
-asset/pure interfaces and a deterministic interface digest. `fugue-lang-host` is the
+`fugue-lang-core` native modules declare a name, version, provided operator/action/
+asset/pure interfaces and a deterministic interface digest. `fugue-lang` is the
 reusable command host; the `fugue` binary registers the built-in modules.
 Package manifests may require modules with `[native]`, validated before
 elaboration. Native requirements are recorded in graph/deployment artifacts and

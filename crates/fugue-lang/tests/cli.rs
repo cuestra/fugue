@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 #[cfg(not(feature = "cpal-backend"))]
-use fugue_media::{AudioBuffer, AudioFormat, encode_wav};
+use fugue_lang_core::media::{AudioBuffer, AudioFormat, encode_wav};
 
 fn example_path(name: &str) -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1230,7 +1230,7 @@ fn run_sends_sacn_effects_to_a_loopback_sink() {
 
     let mut bytes = [0u8; 1024];
     let len = receiver.recv(&mut bytes).unwrap();
-    let packet = fugue_io::decode_sacn_packet(&bytes[..len]).unwrap();
+    let packet = fugue_lang_core::io::decode_sacn_packet(&bytes[..len]).unwrap();
     assert_eq!(packet.universe, 1);
     assert_eq!(packet.level(), 0);
     assert_eq!(packet.priority, 100);
@@ -1291,9 +1291,9 @@ on go {
 
     let mut bytes = [0u8; 1024];
     let len = receiver.recv(&mut bytes).unwrap();
-    let first = fugue_io::decode_sacn_packet(&bytes[..len]).unwrap();
+    let first = fugue_lang_core::io::decode_sacn_packet(&bytes[..len]).unwrap();
     let len = receiver.recv(&mut bytes).unwrap();
-    let second = fugue_io::decode_sacn_packet(&bytes[..len]).unwrap();
+    let second = fugue_lang_core::io::decode_sacn_packet(&bytes[..len]).unwrap();
     assert!(second.channel(101).unwrap() > first.channel(101).unwrap());
 }
 
@@ -1329,7 +1329,7 @@ fn run_sends_fixture_channels_to_a_loopback_sink() {
 
     let mut bytes = [0u8; 1024];
     let len = receiver.recv(&mut bytes).unwrap();
-    let packet = fugue_io::decode_sacn_packet(&bytes[..len]).unwrap();
+    let packet = fugue_lang_core::io::decode_sacn_packet(&bytes[..len]).unwrap();
     assert_eq!(packet.universe, 1);
     assert_eq!(packet.channel(101).unwrap(), 21);
     assert_eq!(packet.channel(102).unwrap(), 85);
@@ -1364,7 +1364,7 @@ fn sim_can_drive_both_virtual_and_sacn_fixtures() {
 
     let mut bytes = [0u8; 1024];
     let len = receiver.recv(&mut bytes).unwrap();
-    let packet = fugue_io::decode_sacn_packet(&bytes[..len]).unwrap();
+    let packet = fugue_lang_core::io::decode_sacn_packet(&bytes[..len]).unwrap();
     assert_eq!(packet.universe, 1);
     assert_eq!(packet.channel(105).unwrap(), 191);
 }
@@ -2120,7 +2120,7 @@ fn bound_fixture_resolves_against_two_venue_documents() {
         assert!(stdout.contains("binding=\"front_spot\""), "{stdout}");
         let mut bytes = [0u8; 1024];
         let len = receiver.recv(&mut bytes).unwrap();
-        let packet = fugue_io::decode_sacn_packet(&bytes[..len]).unwrap();
+        let packet = fugue_lang_core::io::decode_sacn_packet(&bytes[..len]).unwrap();
         assert_eq!(packet.universe, 1);
         assert!(packet.channel(base_channel).unwrap() > 0);
     }
@@ -2139,8 +2139,8 @@ fn run_sends_osc_effect_messages_to_a_loopback_sink() {
 
     let mut bytes = [0u8; 4096];
     let len = receiver.recv(&mut bytes).unwrap();
-    let packet = fugue_io::decode_packet(&bytes[..len]).unwrap();
-    let fugue_io::OscPacket::Message(message) = packet else {
+    let packet = fugue_lang_core::io::decode_packet(&bytes[..len]).unwrap();
+    let fugue_lang_core::io::OscPacket::Message(message) = packet else {
         panic!("expected an OSC message");
     };
     assert_eq!(message.address, "/fugue/fixture/sacn");

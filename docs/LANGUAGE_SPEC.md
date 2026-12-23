@@ -483,7 +483,7 @@ Script revisions preserve anchors where possible and flag ambiguous/orphaned map
 
 Downstage 1.0 (`.ds`) is the supported script document format. Downstage grammar
 is data, never Fugue grammar or executable source. The `downstage-rs` crates own
-parsing, validation, formatting, import and rendering; the `fugue-lang-script` crate
+parsing, validation, formatting, import and rendering; the `fugue-lang-library` crate
 is the native adapter and host module; and `lib/fugue/script` owns anchors, score
 validation and revision reconciliation. The `.ds` text is canonical. Fugue
 stores a flat anchorable projection because inline formatting, comments,
