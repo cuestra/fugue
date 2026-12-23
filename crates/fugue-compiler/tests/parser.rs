@@ -293,3 +293,165 @@ test "timed" using virtual {
         parse("test \"bad always\" using virtual { assert always 2s x == 1; }").unwrap_err();
     assert!(error.message.contains("for"), "{}", error.message);
 }
+
+#[test]
+fn parser_recovers_within_modules_and_preserves_siblings() {
+    let source = r#"
+module Room {
+    input broken: ;
+    input good: Signal<F64>;
+    state bad: F64 = ;
+    state count: F64 = 0.0;
+    output result: Signal<F64>;
+    result <- count;
+}
+signal outside: Signal<F64> = 0.0;
+"#;
+    let parsed = parse_with_recovery(source).unwrap();
+    assert!(parsed.errors.len() >= 2, "{:?}", parsed.errors);
+    assert!(
+        parsed
+            .errors
+            .iter()
+            .all(|error| error.span.start < error.span.end)
+    );
+    let mut starts = parsed
+        .errors
+        .iter()
+        .map(|error| error.span.start)
+        .collect::<Vec<_>>();
+    starts.sort();
+    starts.dedup();
+    assert_eq!(starts.len(), parsed.errors.len());
+
+    let module = parsed
+        .program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Module(module) if module.name == "Room" => Some(module),
+            _ => None,
+        })
+        .expect("module survives recovery");
+    assert!(
+        module.members.iter().any(
+            |member| matches!(member, crate::ModuleMember::Port { name, .. } if name == "good")
+        ),
+        "{:?}",
+        module.members
+    );
+    assert!(
+        module.members.iter().any(
+            |member| matches!(member, crate::ModuleMember::State { name, .. } if name == "count")
+        ),
+        "{:?}",
+        module.members
+    );
+    assert!(
+        parsed
+            .program
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Binding(binding) if binding.name == "outside")),
+        "{:?}",
+        parsed.program.items
+    );
+    assert!(parse(source).is_err());
+}
+
+#[test]
+fn parser_recovers_within_function_test_handler_and_expression_blocks() {
+    let source = r#"
+fn check(flag: Bool) -> Bool {
+    let good = 1;
+    let broken = ;
+    let more = 2;
+    true
+}
+
+test "broken" using virtual {
+    emit start;
+    advance ;
+    assert level == 1.0;
+    assert effects count == 1;
+}
+
+on go {
+    let x = ;
+    let okay = true;
+    do ;
+    okay;
+}
+
+record Boxed { value: F64; other: F64; }
+let boxed = Boxed {
+    value: ;
+    other: 1.0;
+};
+"#;
+    let parsed = parse_with_recovery(source).unwrap();
+    assert!(parsed.errors.len() >= 5, "{:?}", parsed.errors);
+    let mut starts = parsed
+        .errors
+        .iter()
+        .map(|error| error.span.start)
+        .collect::<Vec<_>>();
+    starts.sort();
+    starts.dedup();
+    assert_eq!(starts.len(), parsed.errors.len(), "{:?}", parsed.errors);
+    assert!(
+        parsed
+            .program
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Function(function) if function.name == "check")),
+        "{:?}",
+        parsed.program.items
+    );
+    assert!(
+        parsed
+            .program
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Test(test) if test.name == "broken")),
+        "{:?}",
+        parsed.program.items
+    );
+    let handler = parsed
+        .program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Handler(handler) => Some(handler),
+            _ => None,
+        })
+        .expect("handler survives recovery");
+    assert!(!handler.statements.is_empty(), "{:?}", handler.statements);
+    assert!(
+        parsed
+            .program
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Binding(binding) if binding.name == "boxed")),
+        "{:?}",
+        parsed.program.items
+    );
+}
+
+#[test]
+fn parser_recovers_inside_match_arms() {
+    let source = r#"
+fn pick(flag: Bool) -> String {
+    match flag {
+        true => ;
+        false => "no"
+    }
+}
+"#;
+    let parsed = parse_with_recovery(source).unwrap();
+    assert_eq!(parsed.errors.len(), 1, "{:?}", parsed.errors);
+    let Item::Function(function) = &parsed.program.items[0] else {
+        panic!("expected function");
+    };
+    assert!(matches!(function.name.as_str(), "pick"));
+}

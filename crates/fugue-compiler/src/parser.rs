@@ -40,6 +40,9 @@ pub fn parse(source: &str) -> Result<Program, ParseError> {
     })?;
     let mut parser = Parser::new(tokens);
     let program = parser.parse_program_recovering();
+    parser.errors.sort_by(|left, right| {
+        (left.span.start, left.span.end).cmp(&(right.span.start, right.span.end))
+    });
     if let Some(error) = parser.errors.into_iter().next() {
         Err(error)
     } else {
@@ -60,6 +63,9 @@ pub fn parse_with_recovery(source: &str) -> Result<ParseOutput, ParseError> {
     })?;
     let mut parser = Parser::new(tokens);
     let program = parser.parse_program_recovering();
+    parser.errors.sort_by(|left, right| {
+        (left.span.start, left.span.end).cmp(&(right.span.start, right.span.end))
+    });
     Ok(ParseOutput {
         program,
         errors: parser.errors,
@@ -87,12 +93,58 @@ impl Parser {
             match self.parse_item() {
                 Ok(item) => items.push(item),
                 Err(error) => {
-                    self.errors.push(error);
+                    self.push_error(error);
                     self.recover();
                 }
             }
         }
         Program { items }
+    }
+
+    fn push_error(&mut self, error: ParseError) {
+        if !self.errors.iter().any(|existing| {
+            existing.code == error.code
+                && existing.span == error.span
+                && existing.message == error.message
+        }) {
+            self.errors.push(error);
+        }
+    }
+
+    fn is_ident_in(&self, names: &[&str]) -> bool {
+        matches!(&self.peek().kind, TokenKind::Ident(value) if names.iter().any(|name| name == value))
+    }
+
+    /// Skip a malformed construct inside a block until the next statement
+    /// boundary. The current token is always left at a boundary when it is
+    /// already one (so the enclosing loop can parse it), and at least one
+    /// token is consumed otherwise.
+    fn recover_in_block(&mut self, statement_starters: &[&str], stop_at_comma: bool) {
+        let start = self.position;
+        while !self.at_eof() {
+            if self.at_punct(&TokenKind::Semicolon) {
+                self.position += 1;
+                return;
+            }
+            if stop_at_comma && self.at_punct(&TokenKind::Comma) {
+                self.position += 1;
+                return;
+            }
+            if self.at_punct(&TokenKind::LBrace) {
+                let _ = self.skip_block();
+                return;
+            }
+            if self.at_punct(&TokenKind::RBrace) {
+                return;
+            }
+            if self.is_ident_in(statement_starters) {
+                return;
+            }
+            self.position += 1;
+        }
+        if self.position == start && !self.at_eof() {
+            self.position += 1;
+        }
     }
 
     fn parse_item(&mut self) -> Result<Item, ParseError> {
@@ -253,163 +305,218 @@ impl Parser {
         let mut statements = Vec::new();
         while !self.eat_punct(TokenKind::RBrace) {
             if self.at_eof() {
-                return Err(self.error_here("unterminated test block"));
+                self.push_error(self.error_here("unterminated test block"));
+                break;
             }
-            let start = self.peek().span;
-            if self.eat_ident("emit") {
-                let mut segments = vec![self.expect_ident()?];
-                while self.eat_punct(TokenKind::Dot) {
-                    segments.push(self.expect_ident()?);
+            match self.parse_virtual_test_stmt() {
+                Ok(statement) => statements.push(statement),
+                Err(error) => {
+                    self.push_error(error);
+                    self.recover_in_block(&["emit", "advance", "assert"], false);
                 }
-                let value = if self.eat_punct(TokenKind::Eq) {
-                    Some(self.parse_expr()?)
-                } else {
-                    None
-                };
-                let end = self.expect_semicolon()?;
-                statements.push(TestStmt::Emit {
-                    name: segments.join("."),
-                    value,
-                    span: start.join(end),
-                });
-            } else if self.eat_ident("advance") {
-                let duration = self.parse_expr()?;
-                let end = self.expect_semicolon()?;
-                statements.push(TestStmt::Advance {
-                    duration,
-                    span: start.join(end),
-                });
-            } else if self.eat_ident("assert") {
-                if self.eat_ident("no") {
-                    if !self.eat_ident("effects") {
-                        return Err(self.error_here("expected `effects` after `assert no`"));
-                    }
-                    if !self.eat_ident("during") {
-                        return Err(self.error_here("expected `during` after `assert no effects`"));
-                    }
-                    let duration = self.parse_expr()?;
-                    let end = self.expect_semicolon()?;
-                    statements.push(TestStmt::AssertNoEffectsDuring {
-                        duration,
-                        span: start.join(end),
-                    });
-                } else if self.eat_ident("effects") {
-                    if self.eat_ident("count") {
-                        let comparison = if self.eat_punct(TokenKind::EqEq) {
-                            BinaryOp::Eq
-                        } else if self.eat_punct(TokenKind::BangEq) {
-                            BinaryOp::Ne
-                        } else if self.eat_punct(TokenKind::Lt) {
-                            BinaryOp::Lt
-                        } else if self.eat_punct(TokenKind::Le) {
-                            BinaryOp::Le
-                        } else if self.eat_punct(TokenKind::Gt) {
-                            BinaryOp::Gt
-                        } else if self.eat_punct(TokenKind::Ge) {
-                            BinaryOp::Ge
-                        } else {
-                            return Err(self
-                                .error_here("expected a comparison after `assert effects count`"));
-                        };
-                        let expected = self.parse_expr()?;
-                        let end = self.expect_semicolon()?;
-                        statements.push(TestStmt::AssertEffectsCount {
-                            comparison,
-                            expected,
-                            span: start.join(end),
-                        });
-                    } else if self.eat_ident("order") {
-                        self.expect_punct(TokenKind::EqEq)?;
-                        self.expect_punct(TokenKind::LBracket)?;
-                        let mut labels = Vec::new();
-                        if !self.eat_punct(TokenKind::RBracket) {
-                            loop {
-                                labels.push(self.expect_string()?);
-                                if self.eat_punct(TokenKind::Comma) {
-                                    if self.eat_punct(TokenKind::RBracket) {
-                                        break;
-                                    }
-                                    continue;
-                                }
-                                self.expect_punct(TokenKind::RBracket)?;
-                                break;
-                            }
-                        }
-                        let end = self.expect_semicolon()?;
-                        statements.push(TestStmt::AssertEffectsOrder {
-                            labels,
-                            span: start.join(end),
-                        });
-                    } else {
-                        return Err(
-                            self.error_here("expected `count` or `order` after `assert effects`")
-                        );
-                    }
-                } else if self.eat_ident("eventually") {
-                    if !self.eat_ident("within") {
-                        return Err(self.error_here("expected `within` after `assert eventually`"));
-                    }
-                    let duration = self.parse_expr()?;
-                    let condition = self.parse_expr()?;
-                    let end = self.expect_semicolon()?;
-                    statements.push(TestStmt::AssertEventuallyWithin {
-                        duration,
-                        condition,
-                        span: start.join(end),
-                    });
-                } else if self.eat_ident("always") {
-                    if !self.eat_ident("for") {
-                        return Err(self.error_here("expected `for` after `assert always`"));
-                    }
-                    let duration = self.parse_expr()?;
-                    let condition = self.parse_expr()?;
-                    let end = self.expect_semicolon()?;
-                    statements.push(TestStmt::AssertAlwaysFor {
-                        duration,
-                        condition,
-                        span: start.join(end),
-                    });
-                } else {
-                    let condition = self.parse_expr()?;
-                    let end = self.expect_semicolon()?;
-                    statements.push(TestStmt::Assert {
-                        condition,
-                        span: start.join(end),
-                    });
-                }
-            } else {
-                return Err(self.error_here(
-                    "expected `emit`, `advance`, or `assert` in a virtual test block",
-                ));
             }
         }
         Ok(statements)
+    }
+
+    fn parse_virtual_test_stmt(&mut self) -> Result<TestStmt, ParseError> {
+        let start = self.peek().span;
+        if self.eat_ident("emit") {
+            let mut segments = vec![self.expect_ident()?];
+            while self.eat_punct(TokenKind::Dot) {
+                segments.push(self.expect_ident()?);
+            }
+            let value = if self.eat_punct(TokenKind::Eq) {
+                Some(self.parse_expr()?)
+            } else {
+                None
+            };
+            let end = self.expect_semicolon()?;
+            return Ok(TestStmt::Emit {
+                name: segments.join("."),
+                value,
+                span: start.join(end),
+            });
+        }
+        if self.eat_ident("advance") {
+            let duration = self.parse_expr()?;
+            let end = self.expect_semicolon()?;
+            return Ok(TestStmt::Advance {
+                duration,
+                span: start.join(end),
+            });
+        }
+        if self.eat_ident("assert") {
+            if self.eat_ident("no") {
+                if !self.eat_ident("effects") {
+                    return Err(self.error_here("expected `effects` after `assert no`"));
+                }
+                if !self.eat_ident("during") {
+                    return Err(self.error_here("expected `during` after `assert no effects`"));
+                }
+                let duration = self.parse_expr()?;
+                let end = self.expect_semicolon()?;
+                return Ok(TestStmt::AssertNoEffectsDuring {
+                    duration,
+                    span: start.join(end),
+                });
+            }
+            if self.eat_ident("effects") {
+                if self.eat_ident("count") {
+                    let comparison = if self.eat_punct(TokenKind::EqEq) {
+                        BinaryOp::Eq
+                    } else if self.eat_punct(TokenKind::BangEq) {
+                        BinaryOp::Ne
+                    } else if self.eat_punct(TokenKind::Lt) {
+                        BinaryOp::Lt
+                    } else if self.eat_punct(TokenKind::Le) {
+                        BinaryOp::Le
+                    } else if self.eat_punct(TokenKind::Gt) {
+                        BinaryOp::Gt
+                    } else if self.eat_punct(TokenKind::Ge) {
+                        BinaryOp::Ge
+                    } else {
+                        return Err(
+                            self.error_here("expected a comparison after `assert effects count`")
+                        );
+                    };
+                    let expected = self.parse_expr()?;
+                    let end = self.expect_semicolon()?;
+                    return Ok(TestStmt::AssertEffectsCount {
+                        comparison,
+                        expected,
+                        span: start.join(end),
+                    });
+                }
+                if self.eat_ident("order") {
+                    self.expect_punct(TokenKind::EqEq)?;
+                    self.expect_punct(TokenKind::LBracket)?;
+                    let mut labels = Vec::new();
+                    if !self.eat_punct(TokenKind::RBracket) {
+                        loop {
+                            labels.push(self.expect_string()?);
+                            if self.eat_punct(TokenKind::Comma) {
+                                if self.eat_punct(TokenKind::RBracket) {
+                                    break;
+                                }
+                                continue;
+                            }
+                            self.expect_punct(TokenKind::RBracket)?;
+                            break;
+                        }
+                    }
+                    let end = self.expect_semicolon()?;
+                    return Ok(TestStmt::AssertEffectsOrder {
+                        labels,
+                        span: start.join(end),
+                    });
+                }
+                return Err(self.error_here("expected `count` or `order` after `assert effects`"));
+            }
+            if self.eat_ident("eventually") {
+                if !self.eat_ident("within") {
+                    return Err(self.error_here("expected `within` after `assert eventually`"));
+                }
+                let duration = self.parse_expr()?;
+                let condition = self.parse_expr()?;
+                let end = self.expect_semicolon()?;
+                return Ok(TestStmt::AssertEventuallyWithin {
+                    duration,
+                    condition,
+                    span: start.join(end),
+                });
+            }
+            if self.eat_ident("always") {
+                if !self.eat_ident("for") {
+                    return Err(self.error_here("expected `for` after `assert always`"));
+                }
+                let duration = self.parse_expr()?;
+                let condition = self.parse_expr()?;
+                let end = self.expect_semicolon()?;
+                return Ok(TestStmt::AssertAlwaysFor {
+                    duration,
+                    condition,
+                    span: start.join(end),
+                });
+            }
+            let condition = self.parse_expr()?;
+            let end = self.expect_semicolon()?;
+            return Ok(TestStmt::Assert {
+                condition,
+                span: start.join(end),
+            });
+        }
+        Err(self.error_here("expected `emit`, `advance`, or `assert` in a virtual test block"))
     }
 
     fn parse_function_block(&mut self) -> Result<Expr, ParseError> {
         self.expect_punct(TokenKind::LBrace)?;
         let start = self.previous_span();
         let mut bindings = Vec::new();
+        let mut had_error = false;
         while self.eat_ident("let") {
             let binding_start = self.previous_span();
-            let binding_name = self.expect_ident()?;
-            let ty = if self.eat_punct(TokenKind::Colon) {
-                Some(self.parse_type()?)
-            } else {
-                None
-            };
-            self.expect_punct(TokenKind::Eq)?;
-            let value = self.parse_expr()?;
-            let end = self.expect_semicolon()?;
-            bindings.push(LocalBinding {
-                name: binding_name,
-                ty,
-                value,
-                span: binding_start.join(end),
-            });
+            let parsed = (|| -> Result<LocalBinding, ParseError> {
+                let binding_name = self.expect_ident()?;
+                let ty = if self.eat_punct(TokenKind::Colon) {
+                    Some(self.parse_type()?)
+                } else {
+                    None
+                };
+                self.expect_punct(TokenKind::Eq)?;
+                let value = self.parse_expr()?;
+                let end = self.expect_semicolon()?;
+                Ok(LocalBinding {
+                    name: binding_name,
+                    ty,
+                    value,
+                    span: binding_start.join(end),
+                })
+            })();
+            match parsed {
+                Ok(binding) => bindings.push(binding),
+                Err(error) => {
+                    had_error = true;
+                    self.push_error(error);
+                    self.recover_in_block(&["let"], false);
+                }
+            }
         }
-        let result = self.parse_expr()?;
-        self.expect_punct(TokenKind::RBrace)?;
+        let result = if self.at_punct(&TokenKind::RBrace) || self.at_eof() {
+            if !had_error {
+                had_error = true;
+                self.push_error(self.error_here("expected expression"));
+            }
+            Expr::Tuple {
+                values: Vec::new(),
+                span: self.peek().span,
+            }
+        } else {
+            match self.parse_expr() {
+                Ok(expr) => expr,
+                Err(error) => {
+                    had_error = true;
+                    self.push_error(error);
+                    self.recover_in_block(&[], false);
+                    Expr::Tuple {
+                        values: Vec::new(),
+                        span: self.peek().span,
+                    }
+                }
+            }
+        };
+        if !self.eat_punct(TokenKind::RBrace) {
+            if !self.at_eof() {
+                had_error = true;
+                self.push_error(self.error_here("expected `}`"));
+            } else if !had_error {
+                had_error = true;
+                self.push_error(self.error_here("unterminated function block"));
+            }
+            self.recover_in_block(&[], false);
+            let _ = self.eat_punct(TokenKind::RBrace);
+        }
+        let _ = had_error;
         Ok(Expr::Block {
             bindings,
             result: Box::new(result),
@@ -443,54 +550,69 @@ impl Parser {
         let mut arms = Vec::new();
         while !self.eat_punct(TokenKind::RBrace) {
             if self.at_eof() {
-                return Err(self.error_here("unterminated match expression"));
+                self.push_error(self.error_here("unterminated match expression"));
+                break;
             }
             let arm_start = self.peek().span;
-            let pattern = if self.eat_ident("_") {
-                Pattern::Wildcard
-            } else {
-                let pstart = self.peek().span;
-                let mut path = vec![self.expect_ident()?];
-                while self.eat_punct(TokenKind::ColonColon) || self.eat_punct(TokenKind::Dot) {
-                    path.push(self.expect_ident()?);
-                }
-                let mut fields = Vec::new();
-                if self.eat_punct(TokenKind::LBrace) {
-                    while !self.eat_punct(TokenKind::RBrace) {
-                        if self.at_eof() {
-                            return Err(self.error_here("unterminated match pattern"));
+            let parsed = (|| -> Result<MatchArm, ParseError> {
+                let pattern = if self.eat_ident("_") {
+                    Pattern::Wildcard
+                } else {
+                    let pstart = self.peek().span;
+                    let mut path = vec![self.expect_ident()?];
+                    while self.eat_punct(TokenKind::ColonColon) || self.eat_punct(TokenKind::Dot) {
+                        path.push(self.expect_ident()?);
+                    }
+                    let mut fields = Vec::new();
+                    if self.eat_punct(TokenKind::LBrace) {
+                        while !self.eat_punct(TokenKind::RBrace) {
+                            if self.at_eof() {
+                                return Err(self.error_here("unterminated match pattern"));
+                            }
+                            let field = self.expect_ident()?;
+                            if self.eat_punct(TokenKind::Colon) {
+                                return Err(self.error_here("pattern field aliases are not supported; bind the field name directly"));
+                            }
+                            fields.push(field);
+                            if self.eat_punct(TokenKind::Comma) {
+                                continue;
+                            }
+                            self.expect_punct(TokenKind::RBrace)?;
+                            break;
                         }
-                        let field = self.expect_ident()?;
-                        if self.eat_punct(TokenKind::Colon) {
-                            return Err(self.error_here("pattern field aliases are not supported; bind the field name directly"));
-                        }
-                        fields.push(field);
-                        if self.eat_punct(TokenKind::Comma) {
-                            continue;
-                        }
-                        self.expect_punct(TokenKind::RBrace)?;
+                    }
+                    Pattern::Variant {
+                        path,
+                        fields,
+                        span: pstart.join(self.previous_span()),
+                    }
+                };
+                self.expect_punct(TokenKind::FatArrow)?;
+                let body = self.parse_expr()?;
+                let span = arm_start.join(body.span());
+                Ok(MatchArm {
+                    pattern,
+                    body,
+                    span,
+                })
+            })();
+            match parsed {
+                Ok(arm) => {
+                    arms.push(arm);
+                    if self.eat_punct(TokenKind::Comma) {
+                        continue;
+                    }
+                    if self.eat_punct(TokenKind::RBrace) {
                         break;
                     }
+                    self.push_error(self.error_here("expected `,` or `}` after match arm"));
+                    self.recover_in_block(&[], true);
                 }
-                Pattern::Variant {
-                    path,
-                    fields,
-                    span: pstart.join(self.previous_span()),
+                Err(error) => {
+                    self.push_error(error);
+                    self.recover_in_block(&[], true);
                 }
-            };
-            self.expect_punct(TokenKind::FatArrow)?;
-            let body = self.parse_expr()?;
-            let span = arm_start.join(body.span());
-            arms.push(MatchArm {
-                pattern,
-                body,
-                span,
-            });
-            if self.eat_punct(TokenKind::Comma) {
-                continue;
             }
-            self.expect_punct(TokenKind::RBrace)?;
-            break;
         }
         Ok(Expr::Match {
             scrutinee: Box::new(scrutinee),
@@ -525,9 +647,37 @@ impl Parser {
         let mut members = Vec::new();
         while !self.eat_punct(TokenKind::RBrace) {
             if self.at_eof() {
-                return Err(self.error_here("unterminated module block"));
+                self.push_error(self.error_here("unterminated module block"));
+                break;
             }
-            members.push(self.parse_module_member()?);
+            match self.parse_module_member() {
+                Ok(member) => members.push(member),
+                Err(error) => {
+                    self.push_error(error);
+                    self.recover_in_block(
+                        &[
+                            "input",
+                            "output",
+                            "state",
+                            "expand",
+                            "let",
+                            "signal",
+                            "event",
+                            "on",
+                            "deploy",
+                            "asset",
+                            "module",
+                            "record",
+                            "enum",
+                            "structure",
+                            "fn",
+                            "import",
+                            "use",
+                        ],
+                        false,
+                    );
+                }
+            }
         }
         Ok(ModuleDecl {
             name,
@@ -603,9 +753,37 @@ impl Parser {
         let mut body = Vec::new();
         while !self.eat_punct(TokenKind::RBrace) {
             if self.at_eof() {
-                return Err(self.error_here("unterminated expand block"));
+                self.push_error(self.error_here("unterminated expand block"));
+                break;
             }
-            body.push(self.parse_module_member()?);
+            match self.parse_module_member() {
+                Ok(member) => body.push(member),
+                Err(error) => {
+                    self.push_error(error);
+                    self.recover_in_block(
+                        &[
+                            "input",
+                            "output",
+                            "state",
+                            "expand",
+                            "let",
+                            "signal",
+                            "event",
+                            "on",
+                            "deploy",
+                            "asset",
+                            "module",
+                            "record",
+                            "enum",
+                            "structure",
+                            "fn",
+                            "import",
+                            "use",
+                        ],
+                        false,
+                    );
+                }
+            }
         }
         Ok(ExpandDecl {
             index,
@@ -737,28 +915,44 @@ impl Parser {
         let mut statements = Vec::new();
         while !self.eat_punct(TokenKind::RBrace) {
             if self.at_eof() {
-                return Err(self.error_here("unterminated handler block"));
+                self.push_error(self.error_here("unterminated handler block"));
+                break;
             }
             if self.eat_ident("let") {
                 let binding_start = self.previous_span();
-                let binding_name = self.expect_ident()?;
-                let ty = if self.eat_punct(TokenKind::Colon) {
-                    Some(self.parse_type()?)
-                } else {
-                    None
-                };
-                self.expect_punct(TokenKind::Eq)?;
-                let value = self.parse_expr()?;
-                let end = self.expect_semicolon()?;
-                bindings.push(LocalBinding {
-                    name: binding_name,
-                    ty,
-                    value,
-                    span: binding_start.join(end),
-                });
+                let parsed = (|| -> Result<LocalBinding, ParseError> {
+                    let binding_name = self.expect_ident()?;
+                    let ty = if self.eat_punct(TokenKind::Colon) {
+                        Some(self.parse_type()?)
+                    } else {
+                        None
+                    };
+                    self.expect_punct(TokenKind::Eq)?;
+                    let value = self.parse_expr()?;
+                    let end = self.expect_semicolon()?;
+                    Ok(LocalBinding {
+                        name: binding_name,
+                        ty,
+                        value,
+                        span: binding_start.join(end),
+                    })
+                })();
+                match parsed {
+                    Ok(binding) => bindings.push(binding),
+                    Err(error) => {
+                        self.push_error(error);
+                        self.recover_in_block(&["let", "if"], false);
+                    }
+                }
                 continue;
             }
-            statements.push(self.parse_handler_stmt()?);
+            match self.parse_handler_stmt() {
+                Ok(statement) => statements.push(statement),
+                Err(error) => {
+                    self.push_error(error);
+                    self.recover_in_block(&["if", "let"], false);
+                }
+            }
         }
         let actions = statements
             .iter()
@@ -826,14 +1020,23 @@ impl Parser {
         let mut statements = Vec::new();
         while !self.eat_punct(TokenKind::RBrace) {
             if self.at_eof() {
-                return Err(self.error_here("unterminated handler block"));
+                self.push_error(self.error_here("unterminated handler block"));
+                break;
             }
-            if matches!(&self.peek().kind, TokenKind::Ident(name) if name == "let") {
-                return Err(
-                    self.error_here("`let` bindings are only supported at the top of a handler")
+            if self.is_ident_in(&["let"]) {
+                self.push_error(
+                    self.error_here("`let` bindings are only supported at the top of a handler"),
                 );
+                self.recover_in_block(&["if"], false);
+                continue;
             }
-            statements.push(self.parse_handler_stmt()?);
+            match self.parse_handler_stmt() {
+                Ok(statement) => statements.push(statement),
+                Err(error) => {
+                    self.push_error(error);
+                    self.recover_in_block(&["if"], false);
+                }
+            }
         }
         Ok(statements)
     }
@@ -1280,16 +1483,26 @@ impl Parser {
         let mut statements = Vec::new();
         while !self.eat_punct(TokenKind::RBrace) {
             if self.at_eof() {
-                return Err(self.error_here("unterminated action block"));
+                self.push_error(self.error_here("unterminated action block"));
+                break;
             }
             let stmt_start = self.peek().span;
-            self.eat_ident("do");
-            let expr = self.parse_expr()?;
-            let end = self.expect_semicolon()?;
-            statements.push(ActionStmt {
-                expr,
-                span: stmt_start.join(end),
-            });
+            let parsed = (|| -> Result<ActionStmt, ParseError> {
+                self.eat_ident("do");
+                let expr = self.parse_expr()?;
+                let end = self.expect_semicolon()?;
+                Ok(ActionStmt {
+                    expr,
+                    span: stmt_start.join(end),
+                })
+            })();
+            match parsed {
+                Ok(statement) => statements.push(statement),
+                Err(error) => {
+                    self.push_error(error);
+                    self.recover_in_block(&["do"], false);
+                }
+            }
         }
         Ok(Expr::Action {
             statements,
@@ -1380,18 +1593,28 @@ impl Parser {
                     let mut fields = Vec::new();
                     while !self.eat_punct(TokenKind::RBrace) {
                         if self.at_eof() {
-                            return Err(self.error_here("unterminated constructor"));
+                            self.push_error(self.error_here("unterminated constructor"));
+                            break;
                         }
                         let field_start = self.peek().span;
-                        let name = self.expect_ident()?;
-                        self.expect_punct(TokenKind::Colon)?;
-                        let value = self.parse_expr()?;
-                        let end = self.expect_semicolon()?;
-                        fields.push(ConstructField {
-                            name,
-                            value,
-                            span: field_start.join(end),
-                        });
+                        let parsed = (|| -> Result<ConstructField, ParseError> {
+                            let name = self.expect_ident()?;
+                            self.expect_punct(TokenKind::Colon)?;
+                            let value = self.parse_expr()?;
+                            let end = self.expect_semicolon()?;
+                            Ok(ConstructField {
+                                name,
+                                value,
+                                span: field_start.join(end),
+                            })
+                        })();
+                        match parsed {
+                            Ok(field) => fields.push(field),
+                            Err(error) => {
+                                self.push_error(error);
+                                self.recover_in_block(&[], false);
+                            }
+                        }
                     }
                     Ok(Expr::Construct {
                         path: segments,
