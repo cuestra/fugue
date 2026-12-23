@@ -136,7 +136,7 @@ struct MemoryCandidate {
     dependencies: BTreeMap<String, VersionReq>,
     native: BTreeMap<String, VersionReq>,
     validators: Vec<ValidatorDeclaration>,
-    source_text: String,
+    files: Vec<(String, String)>,
 }
 
 impl PackageDeclaration for MemoryCandidate {
@@ -201,9 +201,9 @@ pub fn load_with_modules(
     let resolution = resolve(file, options, true, modules)?;
     let mut registry = PackageRegistry::stdlib();
     for candidate in resolution.candidates.values() {
-        let source = read_candidate(candidate)?;
+        let files = read_candidate_files(candidate)?;
         registry
-            .register_source_package(&candidate.name, &source)
+            .register_source_package_files(&candidate.name, &files)
             .map_err(|error| format!("package `{}`: {error}", candidate.name))?;
         registry.set_validators(&candidate.name, candidate.validators.clone());
     }
@@ -341,7 +341,7 @@ fn register_memory(
     let mut registry = PackageRegistry::stdlib();
     for candidate in candidates.values() {
         registry
-            .register_source_package(&candidate.name, &candidate.source_text)
+            .register_source_package_files(&candidate.name, &candidate.files)
             .map_err(|error| format!("package `{}`: {error}", candidate.name))?;
         registry.set_validators(&candidate.name, candidate.validators.clone());
     }
@@ -395,11 +395,10 @@ fn memory_candidate(package: &MemoryPackage) -> Result<MemoryCandidate, String> 
                 package.root
             ));
         }
-        let mut source_text = String::new();
-        for (_, source) in &selected {
-            source_text.push_str(source);
-            source_text.push('\n');
-        }
+        let files = selected
+            .into_iter()
+            .map(|(relative, source)| (package_source_display(&package.root, &relative), source))
+            .collect();
         Ok(MemoryCandidate {
             name,
             version: manifest.version,
@@ -407,7 +406,7 @@ fn memory_candidate(package: &MemoryPackage) -> Result<MemoryCandidate, String> 
             dependencies: manifest.dependencies,
             native: manifest.native,
             validators: manifest.validators,
-            source_text,
+            files,
         })
     } else {
         let name = package
@@ -435,11 +434,11 @@ fn memory_candidate(package: &MemoryPackage) -> Result<MemoryCandidate, String> 
         Ok(MemoryCandidate {
             name,
             version: Version::new(0, 0, 0),
-            source: source_label,
+            source: source_label.clone(),
             dependencies: BTreeMap::new(),
             native: BTreeMap::new(),
             validators: Vec::new(),
-            source_text: source.clone(),
+            files: vec![(source_label, source.clone())],
         })
     }
 }
@@ -1064,15 +1063,16 @@ fn validate_native<C: PackageDeclaration>(
     Ok(())
 }
 
-fn read_candidate(candidate: &Candidate) -> Result<String, String> {
-    let mut source = String::new();
-    for file in &candidate.files {
-        let text = std::fs::read_to_string(file)
-            .map_err(|error| format!("cannot read `{}`: {error}", file.display()))?;
-        source.push_str(&text);
-        source.push('\n');
-    }
-    Ok(source)
+fn read_candidate_files(candidate: &Candidate) -> Result<Vec<(String, String)>, String> {
+    candidate
+        .files
+        .iter()
+        .map(|file| {
+            let text = std::fs::read_to_string(file)
+                .map_err(|error| format!("cannot read `{}`: {error}", file.display()))?;
+            Ok((file.display().to_string(), text))
+        })
+        .collect()
 }
 
 fn locate_lock(file: &str, options: &PackageOptions, for_write: bool) -> Option<PathBuf> {

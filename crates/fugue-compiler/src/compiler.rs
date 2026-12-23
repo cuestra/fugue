@@ -6,8 +6,8 @@ use fugue_ir::{
     AssetRef, ClockDecl, ClockId, Consistency, Direction, Duration, Edge, EdgeId, Endpoint,
     ExecutionClass, Graph, Handler, HandlerAction, HandlerActionTarget, HandlerActionValue,
     HandlerBinding, HandlerId, HandlerStateVar, HandlerStep, ModuleName, NodeName, OperatorId,
-    OperatorInstance, ParamMap, ParamValue, PortSchema, QueuePolicy, Severity, Structure,
-    StructureValue, Trigger, TypeSchema, Value,
+    OperatorInstance, ParamMap, ParamValue, PortSchema, QueuePolicy, Severity, SourceSpan,
+    Structure, StructureValue, Trigger, TypeSchema, Value,
 };
 use fugue_sdk::Registry;
 use fugue_sdk::builder::{CLOCK_EVENT_KIND, CONSTANT_KIND, CORE_VERSION, PURE_KIND, SOURCE_KIND};
@@ -65,6 +65,12 @@ pub struct ValidatorDeclaration {
     pub order: i64,
 }
 
+#[derive(Clone, Debug)]
+struct PackageSourceFile {
+    map: SourceMap,
+    start: usize,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PackageRegistry {
     packages: BTreeSet<String>,
@@ -72,6 +78,7 @@ pub struct PackageRegistry {
     source_modules: Vec<(String, ModuleDecl)>,
     source_records: Vec<(String, RecordDecl)>,
     pub(crate) sources: BTreeMap<String, std::sync::Arc<str>>,
+    source_files: BTreeMap<String, Vec<PackageSourceFile>>,
     source_functions: Vec<(String, FunctionDecl)>,
     source_enums: Vec<(String, crate::ast::EnumDecl)>,
     validators: Vec<ValidatorDeclaration>,
@@ -124,10 +131,34 @@ impl PackageRegistry {
         name: &str,
         source: &str,
     ) -> Result<(), crate::parser::ParseError> {
-        let parsed = crate::parser::parse(source)?;
+        let file = format!("{name}.fugue");
+        self.register_source_package_files(name, &[(file, source.to_owned())])
+    }
+
+    /// Register a package whose source was read from one or more files.
+    /// Offsets in parsed AST nodes stay relative to the combined source, and
+    /// the stored layout maps them back to their logical file path.
+    pub fn register_source_package_files(
+        &mut self,
+        name: &str,
+        files: &[(String, String)],
+    ) -> Result<(), crate::parser::ParseError> {
+        let mut source = String::new();
+        let mut layouts = Vec::with_capacity(files.len());
+        for (file, text) in files {
+            let start = source.len();
+            source.push_str(text);
+            source.push('\n');
+            layouts.push(PackageSourceFile {
+                map: SourceMap::new(file.clone(), text.clone()),
+                start,
+            });
+        }
+        let parsed = crate::parser::parse(&source)?;
         self.packages.insert(name.to_owned());
         self.revision = self.revision.wrapping_add(1);
         self.sources.insert(name.to_owned(), source.into());
+        self.source_files.insert(name.to_owned(), layouts);
         self.source_modules.retain(|(package, _)| package != name);
         self.source_records.retain(|(package, _)| package != name);
         self.source_functions.retain(|(package, _)| package != name);
@@ -144,6 +175,29 @@ impl PackageRegistry {
             }
         }
         Ok(())
+    }
+
+    /// Resolve a byte span in a package's combined source to a source location.
+    pub fn source_span(&self, package: &str, span: Span) -> Option<SourceSpan> {
+        let files = self.source_files.get(package)?;
+        let locate = |offset: usize| -> Option<(String, crate::source::Location)> {
+            let file = files
+                .iter()
+                .rev()
+                .find(|file| offset >= file.start)
+                .or_else(|| files.first())?;
+            let local = offset.saturating_sub(file.start).min(file.map.text.len());
+            Some((file.map.file.clone(), file.map.location(local)))
+        };
+        let (file, start) = locate(span.start)?;
+        let (_, end) = locate(span.end)?;
+        Some(SourceSpan {
+            file,
+            line: start.line,
+            column: start.column,
+            end_line: end.line,
+            end_column: end.column,
+        })
     }
 
     pub fn has_package(&self, name: &str) -> bool {
@@ -200,6 +254,7 @@ pub struct CompiledAsset {
     pub name: String,
     pub kind: String,
     pub path: String,
+    pub source: Option<SourceSpan>,
 }
 
 impl CompiledAsset {
@@ -337,7 +392,7 @@ fn compile_program(
     registry: &Registry,
     packages: &PackageRegistry,
 ) -> CompileOutput {
-    let mut lowerer = Lowerer::new(name, registry, packages);
+    let mut lowerer = Lowerer::new(name, registry, packages, source_map.clone());
     lowerer.lower_program(program);
     let mut diagnostics = lowerer.diagnostics;
     let assets = lowerer.assets;
@@ -500,6 +555,9 @@ struct ModuleStateInfo {
 struct Lowerer<'r> {
     registry: &'r Registry,
     packages: &'r PackageRegistry,
+    source_map: SourceMap,
+    current_package: Option<String>,
+    module_packages: BTreeMap<String, String>,
     pure: crate::pure::FunctionEnv,
     pure_names: BTreeSet<String>,
     graph: Graph,
@@ -529,10 +587,18 @@ struct Lowerer<'r> {
 }
 
 impl<'r> Lowerer<'r> {
-    fn new(name: &str, registry: &'r Registry, packages: &'r PackageRegistry) -> Self {
+    fn new(
+        name: &str,
+        registry: &'r Registry,
+        packages: &'r PackageRegistry,
+        source_map: SourceMap,
+    ) -> Self {
         Self {
             registry,
             packages,
+            source_map,
+            current_package: None,
+            module_packages: BTreeMap::new(),
             graph: {
                 let mut graph = Graph::new(name);
                 for module in registry.modules() {
@@ -643,7 +709,10 @@ impl<'r> Lowerer<'r> {
                         .collect::<Vec<_>>()
                     {
                         let name = format!("{package}::{}", package_module.name);
-                        self.module_decls.entry(name).or_insert(package_module);
+                        self.module_decls
+                            .entry(name.clone())
+                            .or_insert(package_module);
+                        self.module_packages.insert(name, package.clone());
                     }
                     for record in self
                         .packages
@@ -730,6 +799,10 @@ impl<'r> Lowerer<'r> {
             schema,
             value,
         });
+        self.graph
+            .sources
+            .structures
+            .insert(structure.name.clone(), self.source_span(structure.span));
     }
 
     fn add_record(&mut self, record: &RecordDecl, package: Option<&str>) {
@@ -818,11 +891,15 @@ impl<'r> Lowerer<'r> {
             return;
         }
         self.graph.clocks.push(ClockDecl {
-            id,
+            id: id.clone(),
             kind,
             period,
             domain,
         });
+        self.graph
+            .sources
+            .clocks
+            .insert(id, self.source_span(clock.span));
     }
 
     fn lower_action_items(
@@ -1495,7 +1572,7 @@ impl<'r> Lowerer<'r> {
             placement: placement.map(NodeName::new),
             externally_driven: false,
             label: None,
-            source: None,
+            source: Some(self.source_span(span)),
         });
         for (arg, port) in args.iter().zip(ports.iter()) {
             if arg.name.is_some() {
@@ -1585,7 +1662,7 @@ impl<'r> Lowerer<'r> {
             placement: placement.map(NodeName::new),
             externally_driven: true,
             label: None,
-            source: None,
+            source: Some(self.source_span(span)),
         });
         self.graph.inputs.push(endpoint.clone());
         Some(Symbol { endpoint, schema })
@@ -1650,6 +1727,10 @@ impl<'r> Lowerer<'r> {
             period: Some(period),
             domain: None,
         });
+        self.graph
+            .sources
+            .clocks
+            .insert(clock.clone(), self.source_span(span));
         let id = OperatorId::new(name);
         let endpoint = Endpoint::new(id.clone(), "out");
         let schema = TypeSchema::event(TypeSchema::Unit);
@@ -1669,7 +1750,7 @@ impl<'r> Lowerer<'r> {
             placement,
             externally_driven: false,
             label: None,
-            source: None,
+            source: Some(self.source_span(span)),
         });
         Some(Symbol { endpoint, schema })
     }
@@ -1732,7 +1813,7 @@ impl<'r> Lowerer<'r> {
             placement: placement.map(NodeName::new),
             externally_driven: true,
             label: None,
-            source: None,
+            source: Some(self.source_span(span)),
         });
         self.graph.inputs.push(endpoint.clone());
         self.schedules.push(ScheduledAction {
@@ -1763,7 +1844,8 @@ impl<'r> Lowerer<'r> {
             }
             None => {
                 if let Some(module) = self.module_decls.get(&path).cloned() {
-                    self.lower_module_instance(&module, fields, name, *span);
+                    let package = self.module_packages.get(&path).cloned();
+                    self.lower_module_instance(&module, fields, name, *span, package.as_deref());
                 } else {
                     self.error(
                         "E_UNKNOWN_CONSTRUCTOR",
@@ -2290,7 +2372,7 @@ impl<'r> Lowerer<'r> {
                 placement: None,
                 externally_driven: true,
                 label: None,
-                source: None,
+                source: Some(self.source_span(span)),
             });
             endpoint
         });
@@ -2300,6 +2382,10 @@ impl<'r> Lowerer<'r> {
             initial,
             endpoint: endpoint.clone(),
         });
+        self.graph
+            .sources
+            .states
+            .insert(state_id.clone(), self.source_span(span));
         self.module_states.insert(
             name.to_owned(),
             ModuleStateInfo {
@@ -2348,6 +2434,7 @@ impl<'r> Lowerer<'r> {
         fields: &[ConstructField],
         name: Option<&str>,
         span: Span,
+        package: Option<&str>,
     ) {
         let Some(instance) = name else {
             self.error(
@@ -2454,6 +2541,8 @@ impl<'r> Lowerer<'r> {
             format!("{outer_prefix}__{instance}")
         };
         self.schedule_scope = Some(self.scope_prefix.clone());
+        let outer_package =
+            std::mem::replace(&mut self.current_package, package.map(str::to_owned));
         self.symbols = locals;
         self.constants = module_constants;
         self.module_values = module_values;
@@ -2514,6 +2603,7 @@ impl<'r> Lowerer<'r> {
             }
         }
 
+        self.current_package = outer_package;
         self.symbols = outer_symbols;
         self.constants = outer_constants;
         self.elab_values = outer_elab;
@@ -2877,7 +2967,7 @@ impl<'r> Lowerer<'r> {
                         placement: binding.placement.as_ref().map(NodeName::new),
                         externally_driven: true,
                         label: None,
-                        source: None,
+                        source: Some(self.source_span(span)),
                     });
                     self.graph.inputs.push(endpoint.clone());
                     self.symbols
@@ -3419,7 +3509,7 @@ impl<'r> Lowerer<'r> {
         }
     }
 
-    fn constant_symbol(&mut self, value: Value, _span: Span) -> Symbol {
+    fn constant_symbol(&mut self, value: Value, span: Span) -> Symbol {
         let id = OperatorId::new(format!("__const{}", self.next_generated));
         self.next_generated += 1;
         let schema = TypeSchema::Signal(Box::new(value.schema()));
@@ -3436,7 +3526,7 @@ impl<'r> Lowerer<'r> {
             placement: None,
             externally_driven: false,
             label: None,
-            source: None,
+            source: Some(self.source_span(span)),
         });
         Symbol { endpoint, schema }
     }
@@ -3532,7 +3622,7 @@ impl<'r> Lowerer<'r> {
             placement: None,
             externally_driven: false,
             label: None,
-            source: None,
+            source: Some(self.source_span(span)),
         });
         for (operand, port) in operands.iter().cloned().zip(inputs.iter()) {
             self.connect_argument(&id, port, operand, span);
@@ -3819,7 +3909,7 @@ impl<'r> Lowerer<'r> {
             placement: placement.map(NodeName::new),
             externally_driven: false,
             label: None,
-            source: None,
+            source: Some(self.source_span(span)),
         });
 
         let mut positional = 0usize;
@@ -4017,7 +4107,7 @@ impl<'r> Lowerer<'r> {
         let id = EdgeId::new(format!("e{}", self.next_edge));
         self.next_edge += 1;
         self.graph.edges.push(Edge {
-            id,
+            id: id.clone(),
             from,
             to,
             consistency: Consistency::Consistent,
@@ -4027,6 +4117,7 @@ impl<'r> Lowerer<'r> {
             delay: None,
             label: None,
         });
+        self.graph.sources.edges.insert(id, self.source_span(span));
     }
 
     fn type_schema(&mut self, ty: &TypeExpr) -> Option<TypeSchema> {
@@ -4339,6 +4430,10 @@ impl<'r> Lowerer<'r> {
             Vec::new()
         };
         self.handler_locals = outer_locals;
+        self.graph
+            .sources
+            .handlers
+            .insert(id.clone(), self.source_span(handler.span));
         let handler = Handler {
             id,
             event: symbol.endpoint,
@@ -4765,6 +4860,7 @@ impl<'r> Lowerer<'r> {
             name: asset.name.clone(),
             kind,
             path: asset.path.clone(),
+            source: Some(self.source_span(asset.span)),
         });
     }
 
@@ -4784,6 +4880,23 @@ impl<'r> Lowerer<'r> {
             .iter()
             .filter(|diagnostic| diagnostic.severity == Severity::Error)
             .count()
+    }
+
+    fn source_span(&self, span: Span) -> SourceSpan {
+        if let Some(package) = &self.current_package
+            && let Some(location) = self.packages.source_span(package, span)
+        {
+            return location;
+        }
+        let start = self.source_map.location(span.start);
+        let end = self.source_map.location(span.end.max(span.start));
+        SourceSpan {
+            file: self.source_map.file.clone(),
+            line: start.line,
+            column: start.column,
+            end_line: end.line,
+            end_column: end.column,
+        }
     }
 
     fn error(&mut self, code: &'static str, message: impl Into<String>, span: Span) {

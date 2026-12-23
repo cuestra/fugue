@@ -505,7 +505,8 @@ The binding is a draft capability reference until deployment validation and auth
 
 ### 20.1 Source locations
 
-A source location has a file identity and 1-based inclusive start/end positions:
+A source location has a file identity and 1-based start/end positions; the end
+position is exclusive (just after the range), matching LSP ranges:
 
 ```text
 SourceSpan {
