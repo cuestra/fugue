@@ -13,8 +13,8 @@
 //! versions, which is the same boundary.
 //!
 //! ```no_run
-//! # use crate::runtime::Executor;
-//! # use crate::sdk::Registry;
+//! # use fugue_lang_core::runtime::Executor;
+//! # use fugue_lang_core::sdk::Registry;
 //! # fn run(exec: &mut Executor) -> Result<(), Box<dyn std::error::Error>> {
 //! exec.start_recording();
 //! exec.start()?;

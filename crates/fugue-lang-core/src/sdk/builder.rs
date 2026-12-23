@@ -6,7 +6,7 @@
 //! the finished graph. It holds no runtime state and never evaluates anything.
 //!
 //! ```no_run
-//! use crate::sdk::{GraphBuilder, Registry};
+//! use fugue_lang_core::sdk::{GraphBuilder, Registry};
 //!
 //! let mut registry = Registry::new();
 //! registry.register_fn1::<f64, f64, _>("test.mul2", "0.1.0", |x| x * 2.0).unwrap();
