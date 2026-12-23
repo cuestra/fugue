@@ -7,7 +7,7 @@ const config: Config = {
   title: 'Fugue',
   tagline:
     'A Rust-native runtime for time-aware, heterogeneous dataflow shows and installations',
-  favicon: 'img/favicon.svg',
+  favicon: 'img/logo.svg',
 
   // Future flags, see https://docusaurus.io/docs/api/docusaurus-config#future
   future: {
