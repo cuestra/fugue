@@ -1,3 +1,5 @@
+// Venue inventory and production role validation policy.
+
 record Diagnostic {
     code: String;
     message: String;
@@ -9,6 +11,11 @@ fn issue(code: String, message: String) -> List<Diagnostic> {
             code: code;
             message: message;
         }
+    ]
+}
+
+fn no_issues() -> List<Diagnostic> {
+    [
     ]
 }
 
@@ -30,13 +37,186 @@ fn id_errors(id: String, seen: Bool, label: String, code: String) -> List<Diagno
         issue("E_VENUE_DUPLICATE_ID", label + " `" + id + "` is declared twice")
     }
     else {
-        [
-        ]
+        no_issues()
     }
 }
 
 fn check_node(node: Node, seen: Bool, label: String) -> List<Diagnostic> {
     id_errors(node.id, seen, label, "E_VENUE_NODE")
+}
+
+fn non_empty(value: String) -> Bool {
+    string.trim(value) != ""
+}
+
+fn valid_universe(value: F64) -> Bool {
+    number.is_finite(value) && number.is_integer(value) && value >= 1.0 && value <= 63999.0
+}
+
+fn valid_dmx_address(value: F64) -> Bool {
+    number.is_finite(value) && number.is_integer(value) && value >= 1.0 && value <= 512.0
+}
+
+fn valid_limits(limits: Limits) -> Bool {
+    number.is_finite(limits.min_pan) && number.is_finite(limits.max_pan) && number.is_finite(limits.min_tilt) && number.is_finite(limits.max_tilt) && limits.min_pan < limits.max_pan && limits.min_tilt < limits.max_tilt
+}
+
+fn dmx_errors(device: Device) -> List<Diagnostic> {
+    let universe = if valid_universe(device.universe) {
+        no_issues()
+    }
+    else {
+        issue("E_VENUE_DEVICE_CONFIG", "venue device `" + device.id + "` field `universe` must be an integer in 1..=63999")
+    };
+    let address = if valid_dmx_address(device.address) {
+        no_issues()
+    }
+    else {
+        issue("E_VENUE_DEVICE_CONFIG", "venue device `" + device.id + "` field `address` must be an integer in 1..=512")
+    };
+    universe + address
+}
+
+fn limits_errors(device: Device) -> List<Diagnostic> {
+    if option.is_some(device.limits) {
+        let limits = option.value(device.limits);
+        if valid_limits(limits) {
+            no_issues()
+        }
+        else {
+            issue("E_VENUE_LIMITS", "venue device `" + device.id + "` has reversed limits")
+        }
+    }
+    else {
+        no_issues()
+    }
+}
+
+fn profile_errors(device: Device, required: Bool) -> List<Diagnostic> {
+    if option.is_none(device.profile) {
+        if required {
+            issue("E_VENUE_PROFILE", "venue device `" + device.id + "` kind `" + device.kind + "` requires a Gdtf profile")
+        }
+        else {
+            no_issues()
+        }
+    }
+    else {
+        let profile = option.value(device.profile);
+        if profile.kind != "Gdtf" {
+            issue("E_VENUE_PROFILE", "venue device `" + device.id + "` profile has kind `" + profile.kind + "`, expected `Gdtf`")
+        }
+        else {
+            no_issues()
+        }
+    }
+}
+
+fn fixture_only_fields(device: Device) -> Bool {
+    option.is_some(device.profile) || non_empty(device.mode) || device.universe != 0.0 || device.address != 0.0 || option.is_some(device.limits)
+}
+
+fn check_fixture(device: Device) -> List<Diagnostic> {
+    let profile = profile_errors(device, true);
+    let mode = if non_empty(device.mode) {
+        no_issues()
+    }
+    else {
+        issue("E_VENUE_DEVICE_CONFIG", "fixture `" + device.id + "` needs a non-empty DMX mode")
+    };
+    let limits = if option.is_none(device.limits) {
+        issue("E_VENUE_DEVICE_CONFIG", "fixture `" + device.id + "` needs pan/tilt limits")
+    }
+    else {
+        limits_errors(device)
+    };
+    profile + mode + dmx_errors(device) + limits
+}
+
+fn check_light(device: Device) -> List<Diagnostic> {
+    let profile = profile_errors(device, false);
+    let limits = limits_errors(device);
+    if option.is_some(device.profile) {
+        let mode = if non_empty(device.mode) {
+            no_issues()
+        }
+        else {
+            issue("E_VENUE_DEVICE_CONFIG", "light `" + device.id + "` needs a non-empty DMX mode")
+        };
+        profile + limits + mode + dmx_errors(device)
+    }
+    else {
+        let stray = if non_empty(device.mode) || device.universe != 0.0 || device.address != 0.0 {
+            issue("E_VENUE_DEVICE_CONFIG", "light `" + device.id + "` has DMX fields without a Gdtf profile")
+        }
+        else {
+            no_issues()
+        };
+        let hardware = if non_empty(device.pin) || non_empty(device.hardware_address) {
+            no_issues()
+        }
+        else {
+            issue("E_VENUE_DEVICE_CONFIG", "light `" + device.id + "` needs a Gdtf profile with DMX addressing, or a pin or hardware address")
+        };
+        stray + hardware + limits
+    }
+}
+
+fn check_sensor(device: Device) -> List<Diagnostic> {
+    let hardware = if non_empty(device.pin) || non_empty(device.hardware_address) {
+        no_issues()
+    }
+    else {
+        issue("E_VENUE_DEVICE_CONFIG", "sensor `" + device.id + "` needs a pin or hardware address")
+    };
+    let stray = if fixture_only_fields(device) {
+        issue("E_VENUE_DEVICE_CONFIG", "sensor `" + device.id + "` must not declare GDTF profile or DMX fields")
+    }
+    else {
+        no_issues()
+    };
+    hardware + stray
+}
+
+fn check_speaker(device: Device) -> List<Diagnostic> {
+    let hardware = if non_empty(device.hardware_address) {
+        no_issues()
+    }
+    else {
+        issue("E_VENUE_DEVICE_CONFIG", "speaker `" + device.id + "` needs a hardware address")
+    };
+    let stray = if fixture_only_fields(device) || non_empty(device.pin) {
+        issue("E_VENUE_DEVICE_CONFIG", "speaker `" + device.id + "` must not declare GPIO, GDTF profile or DMX fields")
+    }
+    else {
+        no_issues()
+    };
+    hardware + stray
+}
+
+fn check_device_kind(device: Device) -> List<Diagnostic> {
+    if device.kind == "fixture" {
+        check_fixture(device)
+    }
+    else if device.kind == "light" {
+        check_light(device)
+    }
+    else if device.kind == "sensor" {
+        check_sensor(device)
+    }
+    else if device.kind == "speaker" || device.kind == "audio_output" {
+        check_speaker(device)
+    }
+    else {
+        let profile = profile_errors(device, false);
+        let dmx = if option.is_some(device.profile) {
+            dmx_errors(device)
+        }
+        else {
+            no_issues()
+        };
+        profile + dmx + limits_errors(device)
+    }
 }
 
 fn check_device(device: Device, seen: Bool, label: String) -> List<Diagnostic> {
@@ -45,18 +225,96 @@ fn check_device(device: Device, seen: Bool, label: String) -> List<Diagnostic> {
         issue("E_VENUE_DEVICE", "venue device `" + device.id + "` needs a kind and endpoint")
     }
     else {
-        [
-        ]
+        no_issues()
     };
-    let limits = device.limits;
-    let bounds = if limits.min_pan >= limits.max_pan || limits.min_tilt >= limits.max_tilt {
-        issue("E_VENUE_LIMITS", "venue device `" + device.id + "` has reversed limits")
+    ids + fields + check_device_kind(device)
+}
+
+fn device_pin(device: Device) -> String {
+    string.trim(device.pin)
+}
+
+fn check_pin_group(pin: String, groups: Map<List<Device>>) -> List<Diagnostic> {
+    if pin == "" {
+        no_issues()
     }
     else {
-        [
-        ]
-    };
-    ids + fields + bounds
+        let group = option.value(map.get(groups, pin));
+        if list.length(group) < 2 {
+            no_issues()
+        }
+        else {
+            let first = option.value(list.first(group));
+            let second = option.value(list.last(group));
+            issue("E_VENUE_PIN_CONFLICT", "venue devices `" + first.id + "` and `" + second.id + "` both use pin `" + pin + "`")
+        }
+    }
+}
+
+fn validate_pins(devices: List<Device>) -> List<Diagnostic> {
+    let groups = list.group_by(devices, device_pin);
+    list.flat_map_with(map.keys(groups), check_pin_group, groups)
+}
+
+fn device_hardware_address(device: Device) -> String {
+    string.trim(device.hardware_address)
+}
+
+fn check_hardware_address_group(address: String, groups: Map<List<Device>>) -> List<Diagnostic> {
+    if address == "" {
+        no_issues()
+    }
+    else {
+        let group = option.value(map.get(groups, address));
+        if list.length(group) < 2 {
+            no_issues()
+        }
+        else {
+            let first = option.value(list.first(group));
+            let second = option.value(list.last(group));
+            issue("E_VENUE_ADDRESS_CONFLICT", "venue devices `" + first.id + "` and `" + second.id + "` both use address `" + address + "`")
+        }
+    }
+}
+
+fn validate_hardware_addresses(devices: List<Device>) -> List<Diagnostic> {
+    let groups = list.group_by(devices, device_hardware_address);
+    list.flat_map_with(map.keys(groups), check_hardware_address_group, groups)
+}
+
+fn dmx_device(device: Device) -> Bool {
+    (device.kind == "fixture" || device.kind == "light") && option.is_some(device.profile) && valid_universe(device.universe) && valid_dmx_address(device.address)
+}
+
+fn device_dmx_address(device: Device) -> String {
+    if dmx_device(device) {
+        string.from_f64(device.universe) + ":" + string.from_f64(device.address)
+    }
+    else {
+        ""
+    }
+}
+
+fn check_dmx_address_group(address: String, groups: Map<List<Device>>) -> List<Diagnostic> {
+    if address == "" {
+        no_issues()
+    }
+    else {
+        let group = option.value(map.get(groups, address));
+        if list.length(group) < 2 {
+            no_issues()
+        }
+        else {
+            let first = option.value(list.first(group));
+            let second = option.value(list.last(group));
+            issue("E_VENUE_ADDRESS_CONFLICT", "venue devices `" + first.id + "` and `" + second.id + "` both use universe " + string.from_f64(first.universe) + " address " + string.from_f64(first.address))
+        }
+    }
+}
+
+fn validate_dmx_addresses(devices: List<Device>) -> List<Diagnostic> {
+    let groups = list.group_by(devices, device_dmx_address);
+    list.flat_map_with(map.keys(groups), check_dmx_address_group, groups)
 }
 
 fn check_route(route: Route, nodes: Map<Node>) -> List<Diagnostic> {
@@ -65,15 +323,13 @@ fn check_route(route: Route, nodes: Map<Node>) -> List<Diagnostic> {
         issue("E_VENUE_ROUTE", label + " names an unknown node")
     }
     else {
-        [
-        ]
+        no_issues()
     };
     let protocol = if string.trim(route.protocol) == "" {
         issue("E_VENUE_ROUTE", label + " has no protocol")
     }
     else {
-        [
-        ]
+        no_issues()
     };
     endpoints + protocol
 }
@@ -84,8 +340,7 @@ fn check_role(role: Role, seen: Bool, label: String) -> List<Diagnostic> {
         issue("E_VENUE_ROLE", "production role `" + role.id + "` has an empty kind")
     }
     else {
-        [
-        ]
+        no_issues()
     };
     ids + kind
 }
@@ -94,7 +349,10 @@ fn validate_venue(venue: Venue) -> List<Diagnostic> {
     let nodes = list.flat_map_by(venue.nodes, node_id, check_node, "venue node");
     let devices = list.flat_map_by(venue.devices, device_id, check_device, "venue device");
     let routes = list.flat_map_with(venue.routes, check_route, list.index_by(venue.nodes, node_id));
-    nodes + devices + routes
+    let pins = validate_pins(venue.devices);
+    let hardware_addresses = validate_hardware_addresses(venue.devices);
+    let dmx_addresses = validate_dmx_addresses(venue.devices);
+    nodes + devices + routes + pins + hardware_addresses + dmx_addresses
 }
 
 fn validate_roles(production: Production) -> List<Diagnostic> {

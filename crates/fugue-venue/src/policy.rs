@@ -41,9 +41,11 @@ mod typed {
 }
 
 const CODES: &[&str] = &[
+    "E_VENUE_ADDRESS_CONFLICT",
     "E_VENUE_BINDING",
     "E_VENUE_CAPABILITY",
     "E_VENUE_DEVICE",
+    "E_VENUE_DEVICE_CONFIG",
     "E_VENUE_DUPLICATE_ID",
     "E_VENUE_DUPLICATE_RESOURCE",
     "E_VENUE_LIMITS",
@@ -52,6 +54,7 @@ const CODES: &[&str] = &[
     "E_VENUE_OBSERVED_MISSING",
     "E_VENUE_OBSERVED_UNEXPECTED",
     "E_VENUE_OBSERVED_VENUE",
+    "E_VENUE_PIN_CONFLICT",
     "E_VENUE_PROFILE",
     "E_VENUE_RELEASE",
     "E_VENUE_REVISION",
@@ -167,19 +170,6 @@ fn map_diagnostics(list: Vec<typed::Diagnostic>) -> Result<Vec<VenueDiagnostic>,
             Ok(error(code, item.message))
         })
         .collect()
-}
-
-fn check_inventory(v: &Venue) -> Result<(), VenueDiagnostic> {
-    if let Some(device) = v.devices.iter().find(|d| d.profile.kind != "Gdtf") {
-        return Err(error(
-            "E_VENUE_PROFILE",
-            format!(
-                "venue device `{}` profile has kind `{}`, expected `Gdtf`",
-                device.id, device.profile.kind
-            ),
-        ));
-    }
-    Ok(())
 }
 
 impl VenuePolicy {
@@ -312,7 +302,6 @@ impl VenuePolicy {
         v: &Venue,
         p: &Production,
     ) -> Result<Vec<typed::Diagnostic>, VenueDiagnostic> {
-        check_inventory(v)?;
         let validate_venue = self.validate_venue.clone();
         let validate_roles = self.validate_roles.clone();
         let mut issues = self
@@ -397,7 +386,6 @@ impl VenuePolicy {
         venue: &Venue,
         observed: &Observed,
     ) -> Result<Vec<VenueDiagnostic>, VenueDiagnostic> {
-        check_inventory(venue)?;
         let handle = self.compare_observed.clone();
         let issues = self
             .env

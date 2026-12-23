@@ -80,12 +80,17 @@ let glow = lighting::RgbLight {
 The selected venue and deployment bind `wash` and `glow` to concrete
 devices. The host resolves each role to that device's profile, mode, universe
 and address; the profile's dimmer or red/green/blue channels are encoded into
-one sACN frame. `DimmableLight` and `RgbLight` work with the existing
+one sACN frame. `DimmableLight` and `RgbLight` work with the extended
 `venue::Device` shape: use a device `kind` such as `"light"` and matching
-capabilities (`lighting.dimmer`, `lighting.rgb`) for simple lights, while
-existing `kind: "fixture"` moving fixtures, patches and `BoundFixture` paths
-are unchanged. See `examples/simple-lights.fugue` and
-`examples/venue-room.fugue`.
+capabilities (`lighting.dimmer`, `lighting.rgb`) for simple lights. A
+GDTF-backed light needs a profile, mode, universe and address but no pan/tilt
+limits; a non-GDTF simple light uses `pin` or `hardware_address` metadata
+instead. Non-fixture venue devices (sensors and speakers) never need GDTF or
+DMX fields. Existing `kind: "fixture"` moving fixtures, patches and
+`BoundFixture` paths are unchanged. See `examples/simple-lights.fugue`,
+`examples/venue-room.fugue`, and the shared haunted-room show
+`examples/haunted-room.fugue` with `venue-haunted-room-simulated.fugue` and
+`venue-haunted-room-pi.fugue`.
 
 A source module can drive the same desired state into a virtual fixture and an
 sACN adapter:

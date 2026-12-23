@@ -103,6 +103,13 @@ the `play: Signal<Bool>` level input resumes from the retained position. Players
 are keyed by operator id and keep independent positions; multiple prepared
 players are supported, and the no-device `render_frames` path is deterministic.
 
+Venue documents may describe an audio output role as a `venue::Device` of
+kind `speaker` (or `audio_output`) with a `hardware_address` such as an ALSA
+PCM address and an `audio.output` capability. The show source still names only
+the logical role and asset; preflight checks the speaker device and role
+capability before activation. Sensor and speaker venue metadata never enters
+the audio DSP path or show source.
+
 The DSP primitives are deliberately separate:
 
 * `DecodedSource` has play/stop/seek and a frame position.

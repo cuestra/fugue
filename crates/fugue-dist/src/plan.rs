@@ -1035,6 +1035,16 @@ fn hash_structure(hash: &mut Fnv, value: &StructureValue) {
             hash.str(&asset.kind);
             hash.str(&asset.locator);
         }
+        StructureValue::Option(value) => {
+            hash.str("option");
+            match value {
+                Some(value) => {
+                    hash.str("some");
+                    hash_structure(hash, value);
+                }
+                None => hash.str("none"),
+            }
+        }
         StructureValue::Record(fields) => {
             hash.str("record");
             hash.u32(fields.len() as u32);

@@ -188,6 +188,24 @@ fugue preflight examples/lighting-bound.fugue --venue examples/venue-a.fugue \
 The check covers unique IDs, production roles and bindings, venue routes and
 node references, capability compatibility, deployment revision pins, GDTF
 profiles/modes, DMX footprints, duplicate patch ranges and pan/tilt limits.
+Venue devices may be GDTF fixtures, simple/dimmable/RGB lights, GPIO/presence
+sensors or audio outputs/speakers; non-fixture devices are validated from
+their kind, endpoint, capabilities, `pin` and `hardware_address` metadata
+without requiring a GDTF profile or DMX fields. Conflicts report
+`E_VENUE_PIN_CONFLICT` or `E_VENUE_ADDRESS_CONFLICT`, invalid hardware
+settings report `E_VENUE_DEVICE_CONFIG`, and missing roles or resources report
+`E_VENUE_UNBOUND` or `E_VENUE_BINDING` before activation. The same show source
+can preflight against simulated and Raspberry Pi venues:
+
+```sh
+fugue preflight examples/haunted-room.fugue \
+  --venue examples/venue-haunted-room-simulated.fugue \
+  --asset-root examples/assets --package-root lib
+fugue preflight examples/haunted-room.fugue \
+  --venue examples/venue-haunted-room-pi.fugue \
+  --asset-root examples/assets --package-root lib
+```
+
 `--observed FILE` additionally compares a separate observed snapshot and
 reports missing, unexpected or mismatched devices without modifying the venue.
 The structural result is emitted as text diagnostics or JSON; `ok` is true

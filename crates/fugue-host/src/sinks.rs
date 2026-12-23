@@ -276,8 +276,14 @@ impl EffectSinks {
         let Some(target) = deployment.bindings.get(binding) else {
             return Err(format!("{label} `{binding}` has no resolved venue binding"));
         };
+        let Some(profile) = &target.device.profile else {
+            return Err(format!(
+                "{label} `{binding}` resolves to venue device `{}` without a GDTF profile",
+                target.device.id
+            ));
+        };
         Ok(BoundDevice {
-            profile_path: target.device.profile.locator.clone(),
+            profile_path: profile.locator.clone(),
             mode: target.device.mode.clone(),
             universe: target.device.universe,
             address: target.device.address,

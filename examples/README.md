@@ -28,6 +28,9 @@ These files use the built-in `demo` registry supplied by `fugue-cli`.
 | `lighting-bound.fugue` | A production fixture bound by logical role, resolved against a venue document. |
 | `simple-lights.fugue` | Role-bound `lighting::DimmableLight` and `lighting::RgbLight` with no pan, tilt or DMX address in show logic. |
 | `venue-room.fugue` | A venue inventory binding the simple light roles to dimmer/RGB profiles and sACN addresses. |
+| `haunted-room.fugue` | Shared haunted-room show source with logical `sensor`, `wash`, `lightning` and `speaker` roles and no hardware addressing. |
+| `venue-haunted-room-simulated.fugue` | Hardware-free simulated venue for the haunted-room show. |
+| `venue-haunted-room-pi.fugue` | Raspberry Pi venue for the same show: GPIO sensor, ALSA speaker and sACN lights. |
 | `venue-a.fugue`, `venue-b.fugue` | Two configured venue inventories with different fixture addresses for the same production. |
 | `deployment-a.fugue` | Explicit revision-pinned role bindings for the `house-a` venue. |
 | `observed-a.fugue` | A matching observed inventory snapshot used by preflight mismatch checks. |
@@ -69,6 +72,8 @@ cargo run -q -p fugue-cli --bin fugue -- sim examples/lighting-hybrid.fugue --pa
 cargo run -q -p fugue-cli --bin fugue -- sim examples/lighting-hybrid.fugue --package-root lib --asset-root examples/assets --sacn 127.0.0.1:5568
 cargo run -q -p fugue-cli --bin fugue -- run examples/lighting-bound.fugue --venue examples/venue-a.fugue --asset-root examples/assets --virtual
 cargo run -q -p fugue-cli --bin fugue -- preflight examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib
+cargo run -q -p fugue-cli --bin fugue -- preflight examples/haunted-room.fugue --venue examples/venue-haunted-room-simulated.fugue --asset-root examples/assets --package-root lib
+cargo run -q -p fugue-cli --bin fugue -- preflight examples/haunted-room.fugue --venue examples/venue-haunted-room-pi.fugue --asset-root examples/assets --package-root lib
 cargo run -q -p fugue-cli --bin fugue -- sim examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib
 cargo run -q -p fugue-cli --bin fugue -- run examples/simple-lights.fugue --venue examples/venue-room.fugue --asset-root examples/assets --package-root lib --virtual --sacn 127.0.0.1:5568
 cargo run -q -p fugue-cli --bin fugue -- run examples/presence.fugue --package-root lib --virtual
@@ -95,7 +100,10 @@ with `--features cpal-backend` to hear it. `presence.fugue` counts two enters
 and one leave across repeated readings and re-entry; `one-shot-sound.fugue`
 shows `play()` restarting the sound from the start after re-entry.
 `simple-lights.fugue` resolves `wash` and `glow` by role against
-`venue-room.fugue`. `events.fugue` runs a payload-carrying
+`venue-room.fugue`. `haunted-room.fugue` is the same source for both
+`venue-haunted-room-simulated.fugue` and `venue-haunted-room-pi.fugue`;
+missing sensors, duplicate pins/addresses and incompatible capabilities fail
+preflight before activation. `events.fugue` runs a payload-carrying
 event and `on(value)` handler; `--input level=0.5` changes the source value.
 `timer-event.fugue` fires `time::every(500ms)` and needs `--advance` so virtual
 time reaches its ticks. `effect-action.fugue` turns `fixture.set(level: 255.0)`

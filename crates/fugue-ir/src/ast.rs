@@ -117,6 +117,8 @@ pub struct RecordDecl {
 pub struct RecordField {
     pub name: String,
     pub ty: TypeExpr,
+    /// Default value used when a constructor omits this field.
+    pub default: Option<Expr>,
     pub span: Span,
 }
 

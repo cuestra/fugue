@@ -429,6 +429,7 @@ enum ElabType {
     Asset(String),
     Record(String),
     List(Box<ElabType>),
+    Option(Box<ElabType>),
 }
 
 #[derive(Clone, Debug)]
@@ -438,6 +439,7 @@ enum ElabValue {
     Asset(AssetRef),
     Record { fields: BTreeMap<String, ElabValue> },
     List(Vec<ElabValue>),
+    Option(Option<Box<ElabValue>>),
 }
 
 struct CallOptions<'a> {
@@ -1793,6 +1795,14 @@ impl<'r> Lowerer<'r> {
                 }
                 Some(ElabType::Action)
             }
+            "Option" => {
+                if args.len() != 1 {
+                    self.error("E_ELAB_TYPE", "Option needs one type argument", *span);
+                    return None;
+                }
+                let inner = self.elab_type(&args[0])?;
+                Some(ElabType::Option(Box::new(inner)))
+            }
             "Asset" => {
                 if args.len() != 1 {
                     self.error("E_ELAB_TYPE", "Asset needs one kind argument", *span);
@@ -1970,6 +1980,31 @@ impl<'r> Lowerer<'r> {
                 }
                 Some(ElabValue::List(items))
             }
+            ElabType::Option(inner) => {
+                if let Expr::Path { segments, .. } = expr
+                    && segments.len() == 1
+                    && segments[0] == "None"
+                {
+                    return Some(ElabValue::Option(None));
+                }
+                if let Expr::Call { callee, args, .. } = expr
+                    && let Expr::Path { segments, .. } = callee.as_ref()
+                    && segments.len() == 1
+                    && segments[0] == "Some"
+                {
+                    if args.len() != 1 {
+                        self.error("E_ELAB_TYPE", "Some takes one argument", span);
+                        return None;
+                    }
+                    let value = self.elab_value(inner, &args[0].value, args[0].span)?;
+                    return Some(ElabValue::Option(Some(Box::new(value))));
+                }
+                // Direct values in an Option field are treated as `Some(value)`
+                // so existing fixture venue documents keep working while new
+                // hardware kinds can omit the field with its default.
+                let value = self.elab_value(inner, expr, span)?;
+                Some(ElabValue::Option(Some(Box::new(value))))
+            }
         }
     }
 
@@ -2075,6 +2110,13 @@ impl<'r> Lowerer<'r> {
         }
         for field in &record.fields {
             if !values.contains_key(&field.name) {
+                if let Some(default) = &field.default
+                    && let Some(ty) = self.elab_type(&field.ty)
+                    && let Some(value) = self.elab_value(&ty, default, field.span)
+                {
+                    values.insert(field.name.clone(), value);
+                    continue;
+                }
                 self.error(
                     "E_ELAB_TYPE",
                     format!("record `{}` is missing field `{}`", record.name, field.name),
@@ -4931,6 +4973,12 @@ fn structure_value(
             .map(|value| structure_value(value, span, lowerer))
             .collect::<Option<Vec<_>>>()
             .map(StructureValue::List),
+        ElabValue::Option(value) => match value {
+            Some(value) => Some(StructureValue::Option(Some(Box::new(structure_value(
+                *value, span, lowerer,
+            )?)))),
+            None => Some(StructureValue::Option(None)),
+        },
         ElabValue::Asset(asset) => Some(StructureValue::Asset(asset)),
         ElabValue::Action(_) => {
             lowerer.error(

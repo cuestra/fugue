@@ -61,6 +61,184 @@ pub fn compare_observed(venue: &Venue, observed: &Observed) -> Vec<VenueDiagnost
     diagnostics
 }
 
+fn valid_universe(value: f64) -> bool {
+    value.is_finite() && value.fract() == 0.0 && (1.0..=63_999.0).contains(&value)
+}
+
+fn valid_address(value: f64) -> bool {
+    value.is_finite() && value.fract() == 0.0 && (1.0..=512.0).contains(&value)
+}
+
+fn valid_limits(limits: &Limits) -> bool {
+    limits.min_pan.is_finite()
+        && limits.max_pan.is_finite()
+        && limits.min_tilt.is_finite()
+        && limits.max_tilt.is_finite()
+        && limits.min_pan < limits.max_pan
+        && limits.min_tilt < limits.max_tilt
+}
+
+fn dmx_errors(device: &Device, diagnostics: &mut Vec<VenueDiagnostic>) {
+    if !valid_universe(device.universe as f64) {
+        diagnostics.push(error(
+            "E_VENUE_DEVICE_CONFIG",
+            format!(
+                "venue device `{}` field `universe` must be an integer in 1..=63999",
+                device.id
+            ),
+        ));
+    }
+    if !valid_address(device.address as f64) {
+        diagnostics.push(error(
+            "E_VENUE_DEVICE_CONFIG",
+            format!(
+                "venue device `{}` field `address` must be an integer in 1..=512",
+                device.id
+            ),
+        ));
+    }
+}
+
+fn limits_errors(device: &Device, diagnostics: &mut Vec<VenueDiagnostic>) {
+    if let Some(limits) = &device.limits
+        && !valid_limits(limits)
+    {
+        diagnostics.push(error(
+            "E_VENUE_LIMITS",
+            format!("venue device `{}` has reversed limits", device.id),
+        ));
+    }
+}
+
+fn profile_errors(device: &Device, required: bool, diagnostics: &mut Vec<VenueDiagnostic>) {
+    match &device.profile {
+        None => {
+            if required {
+                diagnostics.push(error(
+                    "E_VENUE_PROFILE",
+                    format!(
+                        "venue device `{}` kind `{}` requires a Gdtf profile",
+                        device.id, device.kind
+                    ),
+                ));
+            }
+        }
+        Some(profile) if profile.kind != "Gdtf" => diagnostics.push(error(
+            "E_VENUE_PROFILE",
+            format!(
+                "venue device `{}` profile has kind `{}`, expected `Gdtf`",
+                device.id, profile.kind
+            ),
+        )),
+        Some(_) => {}
+    }
+}
+
+fn has_fixture_fields(device: &Device) -> bool {
+    device.profile.is_some()
+        || !device.mode.trim().is_empty()
+        || device.universe != 0
+        || device.address != 0
+        || device.limits.is_some()
+}
+
+fn check_device_kind(device: &Device, diagnostics: &mut Vec<VenueDiagnostic>) {
+    match device.kind.as_str() {
+        "fixture" => {
+            profile_errors(device, true, diagnostics);
+            if device.mode.trim().is_empty() {
+                diagnostics.push(error(
+                    "E_VENUE_DEVICE_CONFIG",
+                    format!("fixture `{}` needs a non-empty DMX mode", device.id),
+                ));
+            }
+            if device.limits.is_none() {
+                diagnostics.push(error(
+                    "E_VENUE_DEVICE_CONFIG",
+                    format!("fixture `{}` needs pan/tilt limits", device.id),
+                ));
+            } else {
+                limits_errors(device, diagnostics);
+            }
+            dmx_errors(device, diagnostics);
+        }
+        "light" => {
+            profile_errors(device, false, diagnostics);
+            if device.profile.is_some() {
+                if device.mode.trim().is_empty() {
+                    diagnostics.push(error(
+                        "E_VENUE_DEVICE_CONFIG",
+                        format!("light `{}` needs a non-empty DMX mode", device.id),
+                    ));
+                }
+                limits_errors(device, diagnostics);
+                dmx_errors(device, diagnostics);
+            } else {
+                if !device.mode.trim().is_empty() || device.universe != 0 || device.address != 0 {
+                    diagnostics.push(error(
+                        "E_VENUE_DEVICE_CONFIG",
+                        format!(
+                            "light `{}` has DMX fields without a Gdtf profile",
+                            device.id
+                        ),
+                    ));
+                }
+                if device.pin.trim().is_empty() && device.hardware_address.trim().is_empty() {
+                    diagnostics.push(error(
+                        "E_VENUE_DEVICE_CONFIG",
+                        format!(
+                            "light `{}` needs a Gdtf profile with DMX addressing, or a pin or hardware address",
+                            device.id
+                        ),
+                    ));
+                }
+                limits_errors(device, diagnostics);
+            }
+        }
+        "sensor" => {
+            if device.pin.trim().is_empty() && device.hardware_address.trim().is_empty() {
+                diagnostics.push(error(
+                    "E_VENUE_DEVICE_CONFIG",
+                    format!("sensor `{}` needs a pin or hardware address", device.id),
+                ));
+            }
+            if has_fixture_fields(device) {
+                diagnostics.push(error(
+                    "E_VENUE_DEVICE_CONFIG",
+                    format!(
+                        "sensor `{}` must not declare GDTF profile or DMX fields",
+                        device.id
+                    ),
+                ));
+            }
+        }
+        "speaker" | "audio_output" => {
+            if device.hardware_address.trim().is_empty() {
+                diagnostics.push(error(
+                    "E_VENUE_DEVICE_CONFIG",
+                    format!("speaker `{}` needs a hardware address", device.id),
+                ));
+            }
+            if has_fixture_fields(device) || !device.pin.trim().is_empty() {
+                diagnostics.push(error(
+                    "E_VENUE_DEVICE_CONFIG",
+                    format!(
+                        "speaker `{}` must not declare GPIO, GDTF profile or DMX fields",
+                        device.id
+                    ),
+                ));
+            }
+        }
+        _ => {
+            profile_errors(device, false, diagnostics);
+            if device.profile.is_some() {
+                dmx_errors(device, diagnostics);
+            }
+            limits_errors(device, diagnostics);
+        }
+    }
+}
+
 pub(super) fn validate_common(venue: &Venue, production: &Production) -> Vec<VenueDiagnostic> {
     let mut diagnostics = Vec::new();
     let mut node_ids = BTreeSet::new();
@@ -90,23 +268,7 @@ pub(super) fn validate_common(venue: &Venue, production: &Production) -> Vec<Ven
                 format!("venue device `{}` needs a kind and endpoint", device.id),
             ));
         }
-        if device.profile.kind != "Gdtf" {
-            diagnostics.push(error(
-                "E_VENUE_PROFILE",
-                format!(
-                    "venue device `{}` profile has kind `{}`, expected `Gdtf`",
-                    device.id, device.profile.kind
-                ),
-            ));
-        }
-        if device.limits.min_pan >= device.limits.max_pan
-            || device.limits.min_tilt >= device.limits.max_tilt
-        {
-            diagnostics.push(error(
-                "E_VENUE_LIMITS",
-                format!("venue device `{}` has reversed limits", device.id),
-            ));
-        }
+        check_device_kind(device, &mut diagnostics);
     }
     for route in &venue.routes {
         if !node_ids.contains(&route.from) || !node_ids.contains(&route.to) {
@@ -126,6 +288,64 @@ pub(super) fn validate_common(venue: &Venue, production: &Production) -> Vec<Ven
                     route.from, route.to
                 ),
             ));
+        }
+    }
+    let mut pins: Vec<(String, String)> = Vec::new();
+    for device in &venue.devices {
+        let pin = device.pin.trim();
+        if pin.is_empty() {
+            continue;
+        }
+        if let Some((_, other)) = pins.iter().find(|(used, _)| used == pin) {
+            diagnostics.push(error(
+                "E_VENUE_PIN_CONFLICT",
+                format!(
+                    "venue devices `{other}` and `{}` both use pin `{pin}`",
+                    device.id
+                ),
+            ));
+        } else {
+            pins.push((pin.to_owned(), device.id.clone()));
+        }
+    }
+    let mut addresses: Vec<(String, String)> = Vec::new();
+    for device in &venue.devices {
+        let address = device.hardware_address.trim();
+        if address.is_empty() {
+            continue;
+        }
+        if let Some((_, other)) = addresses.iter().find(|(used, _)| used == address) {
+            diagnostics.push(error(
+                "E_VENUE_ADDRESS_CONFLICT",
+                format!(
+                    "venue devices `{other}` and `{}` both use address `{address}`",
+                    device.id
+                ),
+            ));
+        } else {
+            addresses.push((address.to_owned(), device.id.clone()));
+        }
+    }
+    let mut dmx: Vec<((u16, u16), String)> = Vec::new();
+    for device in &venue.devices {
+        if !matches!(device.kind.as_str(), "fixture" | "light")
+            || device.profile.is_none()
+            || !valid_universe(device.universe as f64)
+            || !valid_address(device.address as f64)
+        {
+            continue;
+        }
+        let key = (device.universe, device.address);
+        if let Some((_, other)) = dmx.iter().find(|(used, _)| *used == key) {
+            diagnostics.push(error(
+                "E_VENUE_ADDRESS_CONFLICT",
+                format!(
+                    "venue devices `{other}` and `{}` both use universe {} address {}",
+                    device.id, device.universe, device.address
+                ),
+            ));
+        } else {
+            dmx.push((key, device.id.clone()));
         }
     }
     let mut role_ids = BTreeSet::new();

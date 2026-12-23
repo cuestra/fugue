@@ -13,15 +13,22 @@ record Limits {
     max_tilt: F64;
 }
 
+// A configured device. Fixture and DMX-backed simple-light fields are
+// optional so sensors, speakers and other hardware kinds do not need a GDTF
+// profile or DMX addressing. Hardware settings belong here, never in show
+// source. `pin` names a GPIO line and `hardware_address` names a non-DMX
+// device address such as an ALSA PCM or network endpoint.
 record Device {
     id: String;
     kind: String;
     endpoint: String;
-    profile: Asset<Gdtf>;
-    mode: String;
-    universe: F64;
-    address: F64;
-    limits: Limits;
+    profile: Option<Asset<Gdtf>> = None;
+    mode: String = "";
+    universe: F64 = 0.0;
+    address: F64 = 0.0;
+    limits: Option<Limits> = None;
+    pin: String = "";
+    hardware_address: String = "";
     capabilities: List<String>;
 }
 

@@ -15,7 +15,9 @@ This directory is the single root for the repository's Fugue source packages:
   deterministic hold time;
 * `ui/` — panel/layout/widget descriptors and the UI panel validator;
 * `cue/`, `timeline/`, `script/`, `rehearsal/`, `venue/` — show, timeline,
-  script, rehearsal and venue policy packages.
+  script, rehearsal and venue policy packages. `venue/` models GDTF fixtures,
+  simple lights, GPIO/presence sensors and audio speakers with hardware
+  metadata confined to venue/deployment documents.
 
 Each package has its own `fugue.toml` manifest, name and version. Manifests may
 declare `[[validators]]` entries; the host discovers them and runs them in
