@@ -17,6 +17,6 @@ hidden_test = "preflight reports E_LIGHTING_OVERLAP"
 [[task]]
 id = "script-anchor"
 category = "script"
-prompt = "Import a short Fountain scene and anchor a cue to a stable element."
-initial = "INT. STAGE - NIGHT"
+prompt = "Import a short Downstage scene and anchor a cue to a stable element."
+initial = "# A Short Play\n\n## SCENE 1: Night\n\n> The room is dark.\n\nALLY\nHouse lights down."
 hidden_test = "unchanged element ID survives a script revision"

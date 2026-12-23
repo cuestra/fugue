@@ -341,6 +341,40 @@ schema's typed package record, while descriptor shape/decoding failures are
 reported by the host before policy evaluation. Structures participate in the
 deployment revision and are excluded from executable scheduling.
 
+### Script records and Downstage
+
+Downstage 1.0 (`.ds`) replaces Fountain as the supported script document format
+(milestone 20 contract: [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) §17.1). Scripts are
+data, not executable source: canonical `.ds` text is projected into a flat
+`script::Script` list of anchorable elements while `lib/fugue/script` keeps
+score validation and revision reconciliation. The native `fugue-script` adapter
+uses published `downstage-syntax`/`downstage-script` crates; only the CLI/import
+layer depends on `downstage-import`/`downstage-render`.
+
+The projection maps Downstage acts, scenes, headings, dialogue, standalone stage
+directions (`action`), callouts, song containers and prose to elements in
+document order, with parent links, play titles and 1-based source locations.
+Comments, page breaks, metadata, cast entries, annotations, parentheticals and
+inline formatting remain in `.ds`. Stable IDs keep the existing FNV-1a
+`kind`/`speaker`/`text` scheme with document-wide occurrence suffixes.
+
+`script::Element` gains defaulted `column`, `end_line`, `end_column` and `play`
+fields; `script::Diagnostic` gains defaulted `severity`, `element` and source
+location fields so existing `{code, message}` literals remain valid. Parsed
+elements fill start and exclusive-end locations from Downstage spans. Downstage
+`DS*` parse/validation diagnostics and `IMPORT_*` findings preserve codes,
+severity, messages and order in the milestone-19 diagnostic envelope; import
+locators remain provenance and are never converted into line/column positions.
+A native module named `downstage` exposes pure parse/validate/projection calls
+to packages without host I/O and is declared through `[native]` so missing or
+mismatched modules fail closed. Frozen fixtures live under
+`fixtures/scripts/` and include valid, body-only, prose, multi-play, diagnostic
+and import cases plus a public-domain play excerpt.
+
+Direct `.ds` script assets and show-graph score binding are deferred to a later
+milestone; Downstage M2 HTML/EPUB export and out-of-scope PDF remain outside this
+integration.
+
 ### Scalar expressions
 
 The compiler lowers scalar arithmetic expressions for `F64` (and constant
@@ -467,6 +501,9 @@ firing, cancellation on an early leave, and committed value observation;
 - `examples/cue-console.fugue` drives the interactive `cue::Player` through
   authorized UI commands and host events;
 - `tests/handlers.rs` checks atomic budget boundaries and records timings;
+- `fixtures/scripts/` freezes Downstage 1.0 valid, body-only, prose, multi-play,
+  diagnostic and import fixtures plus a public-domain play excerpt for
+  milestone 20;
 - source metadata tests cover main-file and package-file ranges, compiler/
   validator/package locations, and multi-error parser recovery with partial AST;
   CLI text/JSON and LSP tests cover exact ranges and contextual file details;
@@ -498,6 +535,8 @@ continues to reject invalid source.
 - generic constructors from arbitrary packages;
 - runtime records as graph ports, auto-follow state updates, and runtime action
   values;
+- `.ds` script assets in show graphs and score-anchor binding against prepared
+  script assets; Downstage HTML/EPUB export (upstream M2) and PDF;
 - `Stream`/UI/spatial package libraries;
 - native package manifests and registry-backed package artifacts; native pure
   functions are statically registered and `fugue-cli` still provides the demo
