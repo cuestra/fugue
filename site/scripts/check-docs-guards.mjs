@@ -188,8 +188,21 @@ try {
       'docusaurus.config.ts must keep onBrokenLinks and onBrokenAnchors set to throw',
     );
   }
+  const githubLinks = (
+    configSource.match(/https:\/\/github\.com\/cuestra\/fugue/g) ?? []
+  ).length;
+  if (
+    githubLinks < 3 ||
+    !/editUrl:\s*'https:\/\/github\.com\/cuestra\/fugue\/edit\/main\/site\/'/.test(
+      configSource,
+    )
+  ) {
+    throw new Error(
+      'docusaurus.config.ts must link the navbar and footer to GitHub and keep docs editUrl enabled',
+    );
+  }
   console.log(
-    'Guard OK: a broken internal link fails the Docusaurus build; link and anchor checks stay fatal.',
+    'Guard OK: a broken internal link fails the Docusaurus build; link, anchor and GitHub config checks stay active.',
   );
 } catch (error) {
   failed = true;
