@@ -38,8 +38,8 @@ const config: Config = {
           sidebarPath: './sidebars.ts',
           // Docs-only site: the docs live at /tutorial/, /reference/ and /cookbook/.
           routeBasePath: '/',
-          // The repository is private, so public pages must not link to source.
-          editUrl: undefined,
+          // Link "Edit this page" to the public documentation sources.
+          editUrl: 'https://github.com/cuestra/fugue/edit/main/site/',
           // Transclude canonical examples with ```fugue file="examples/...".
           remarkPlugins: [remarkExampleCode],
         },
@@ -93,6 +93,11 @@ const config: Config = {
         {to: '/tutorial/', label: 'Tutorial', position: 'left'},
         {to: '/reference/', label: 'Language reference', position: 'left'},
         {to: '/cookbook/', label: 'Cookbook', position: 'left'},
+        {
+          href: 'https://github.com/cuestra/fugue',
+          label: 'GitHub',
+          position: 'right',
+        },
       ],
     },
     footer: {
@@ -104,6 +109,15 @@ const config: Config = {
             {label: 'Tutorial', to: '/tutorial/'},
             {label: 'Language reference', to: '/reference/'},
             {label: 'Cookbook', to: '/cookbook/'},
+          ],
+        },
+        {
+          title: 'Source',
+          items: [
+            {
+              label: 'GitHub repository',
+              href: 'https://github.com/cuestra/fugue',
+            },
           ],
         },
       ],

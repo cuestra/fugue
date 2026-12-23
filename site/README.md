@@ -89,11 +89,13 @@ the section landing page and the sidebar category link.
 - **Document the implemented language.** Public pages describe what the current
   compiler and runtime accept. Do not publish `LANGUAGE_SPEC.md` as normative or
   present draft syntax as shipped. Mark unsupported features clearly.
-- **Link to public sources.** Public pages may link to the public
-  [`cuestra/fugue`](https://github.com/cuestra/fugue) repository for example
-  files and assets. Do not link to the root internal `docs/` directory or
-  internal design/spec filenames. Set `description` frontmatter on substantial
-  new pages so search and social previews stay meaningful.
+- **Link to public sources.** `cuestra/fugue` is a public repository: the
+  navbar and footer link to <https://github.com/cuestra/fugue>, and each docs
+  page has an "Edit this page" link into `site/docs/`. Public pages may link to
+  the repository for example files, assets and source. Do not link to the root
+  internal `docs/` directory or internal design/spec filenames. Set
+  `description` frontmatter on substantial new pages so search and social
+  previews stay meaningful.
 - **Keep metadata current.** The default social image is
   `static/img/social-card.png`, the sitemap is generated at `/sitemap.xml`, and
   `static/robots.txt` points crawlers at the sitemap.
