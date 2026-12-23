@@ -7,18 +7,44 @@ deployment bindings:
 * `venue::Production`, `Role`, `Binding` and `Deployment` — logical production
   requirements and resource bindings.
 
-Simple role-bound lights use the same inventory records as fixtures: a
-`venue::Device` with `kind: "light"` and a GDTF profile carrying dimmer or RGB
-channels, plus matching capabilities such as `lighting.dimmer` or
-`lighting.rgb`. Existing `kind: "fixture"` moving fixtures and patch validation
-are unchanged. `lighting::DimmableLight` and `lighting::RgbLight` reference the
-logical role ID; the host resolves the device's profile, mode, universe and
-address from `--venue`/`--deployment`.
+## Device kinds and hardware metadata
 
-Records contain stable IDs rather than the live observed inventory. Device
-profiles are typed `Asset<Gdtf>` values. A deployment pins production and venue
-versions and supplies explicit bindings. Fugue selects assignments and release
-policy. Rust retains native patch checks, leases and fencing. Observed snapshots are separate `Observed`
+`venue::Device` is shared by all configured hardware, not only GDTF fixtures.
+All hardware settings live in the venue or deployment documents, never in show
+source.
+
+* `fixture` — moving fixture: requires a `Gdtf` profile, DMX mode, universe,
+  address and pan/tilt `Limits`.
+* `light` — simple/dimmable/RGB light. With a `Gdtf` profile it needs mode,
+  universe and address (pan/tilt limits are optional). A non-GDTF light needs a
+  `pin` or `hardware_address` instead.
+* `sensor` — GPIO/presence sensor: needs a `pin` or `hardware_address`; GDTF and
+  DMX fields are not required and must not be declared.
+* `speaker` (or `audio_output`) — audio output: needs a `hardware_address` such
+  as an ALSA PCM address; GDTF, DMX and GPIO fields are not required.
+
+Common fields are `id`, `kind`, `endpoint`, `capabilities`, `pin` (GPIO line,
+for example `gpiochip0:17`) and `hardware_address` (for example `alsa:hw:1,0`).
+Fixture-only fields (`profile`, `mode`, `universe`, `address`, `limits`) are
+optional and default to absent, so existing fixture venue documents stay valid.
+Show source only names logical roles such as `sensor`, `wash`, `lightning` and
+`speaker`; `lighting::DimmableLight` and `lighting::RgbLight` reference the
+logical role ID, and the host resolves profiles, modes, universes and addresses
+from the selected venue.
+
+Validation reports specific diagnostics for missing roles/devices
+(`E_VENUE_UNBOUND`, `E_VENUE_BINDING`), incompatible capabilities
+(`E_VENUE_CAPABILITY`), duplicate IDs (`E_VENUE_DUPLICATE_ID`), duplicate or
+conflicting pins (`E_VENUE_PIN_CONFLICT`), duplicate hardware or DMX addresses
+(`E_VENUE_ADDRESS_CONFLICT`), invalid kind-specific configuration
+(`E_VENUE_DEVICE_CONFIG`), missing/invalid GDTF profiles (`E_VENUE_PROFILE`,
+`E_LIGHTING_PROFILE`) and DMX footprint conflicts (`E_LIGHTING_OVERLAP`).
+Non-fixture devices are never required to supply a GDTF profile or DMX fields.
+
+Records contain stable IDs rather than the live observed inventory. A
+deployment pins production and venue versions and supplies explicit bindings.
+Fugue selects assignments and release policy. Rust retains GDTF parsing, native
+patch checks, leases and fencing. Observed snapshots are separate `Observed`
 records and never modify configured inventory.
 
 Import the package and declare structures:
@@ -30,10 +56,46 @@ structure house: venue::Venue = venue::Venue {
     id: "house-a";
     version: "1";
     nodes: [];
-    devices: [];
+    devices: [
+        venue::Device {
+            id: "room_sensor";
+            kind: "sensor";
+            endpoint: "pi.gpio";
+            pin: "gpiochip0:17";
+            capabilities: ["presence.sensor", "gpio.input"];
+        },
+        venue::Device {
+            id: "room_speaker";
+            kind: "speaker";
+            endpoint: "pi.alsa";
+            hardware_address: "alsa:hw:1,0";
+            capabilities: ["audio.output"];
+        },
+    ];
     routes: [];
 };
 ```
+
+## Simulated and Raspberry Pi haunted-room venues
+
+The shared show source `examples/haunted-room.fugue` names the logical roles
+`sensor`, `wash`, `lightning` and `speaker`. The same source preflights against
+both venue documents:
+
+```sh
+fugue preflight examples/haunted-room.fugue \
+  --venue examples/venue-haunted-room-simulated.fugue \
+  --asset-root examples/assets --package-root lib
+fugue preflight examples/haunted-room.fugue \
+  --venue examples/venue-haunted-room-pi.fugue \
+  --asset-root examples/assets --package-root lib
+```
+
+The simulated venue uses simulation pin/address metadata and GDTF sACN simple
+lights; the Pi venue uses `gpiochip0:17`, `alsa:hw:1,0` and distinct DMX
+addresses. Removing the sensor device fails preflight with `E_VENUE_UNBOUND`
+naming the `sensor` role; reusing a GPIO pin fails with `E_VENUE_PIN_CONFLICT`
+before a show is activated.
 
 ## Policy interface
 
@@ -65,9 +127,9 @@ Native code checks asset kinds before evaluation and validates each returned
 ID, completeness, uniqueness and release value. Use the existing diagnostic
 codes with custom messages. Unsupported codes, bad signatures, malformed
 answers and budget failures produce `E_VENUE_POLICY`. No Rust policy fallback
-is available. Rust still handles GDTF loading and patch validation.
-`preflight_and_resolve` returns a checked deployment or ordered diagnostics
-without reserving any hardware.
+is available. Rust still handles GDTF loading and patch validation, including
+simple-light profile/channel checks. `preflight_and_resolve` returns a checked
+deployment or ordered diagnostics without reserving any hardware.
 
 ## Example house policy
 

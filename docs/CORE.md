@@ -58,6 +58,10 @@ signal without special compiler syntax. `lib/fugue/presence` provides
 is immediate, repeated high readings do not retrigger `enter`, and leaving
 waits for `hold` of continuous absence using deterministic logical-time
 wakeups. See `lib/fugue/presence/README.md` and `examples/presence.fugue`.
+Venue productions can declare a `sensor` role bound to a GPIO/presence sensor
+device with `pin` metadata; preflight rejects a missing sensor role before the
+show is armed. See `examples/haunted-room.fugue` and
+`examples/venue-haunted-room-pi.fugue`.
 
 ### Constructors and lists
 
@@ -235,7 +239,11 @@ on go {
 
 Records, lists and action values are elaboration-only. They are rejected as
 signal/event/port payloads. Runtime records and runtime action values remain
-deferred.
+deferred. Record fields may declare defaults (`pin: String = "";`), and structure
+record fields may use `Option<T>` with `None`/`Some(value)`; a direct value in an
+`Option` field is accepted as `Some(value)`. Omitted fields with defaults are
+filled during elaboration, which keeps existing venue fixture documents valid
+while new hardware kinds omit fixture-only fields.
 
 ### Structural expansion
 

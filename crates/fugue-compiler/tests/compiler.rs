@@ -195,6 +195,53 @@ structure holder: ProfileHolder = ProfileHolder {
 }
 
 #[test]
+fn optional_record_fields_and_defaults_elaborate_structures() {
+    let mut registry = registry();
+    registry
+        .register_asset_kind(AssetKindDescriptor::new("Gdtf", "0.1.0"))
+        .unwrap();
+    let source = r#"
+record Holder {
+    id: String;
+    profile: Option<Asset<Gdtf>> = None;
+    level: Option<F64> = None;
+    pin: String = "";
+}
+asset spot: Gdtf = "fixtures/spot.gdtf";
+structure legacy: Holder = Holder { id: "a"; profile: spot; level: 1.5; };
+structure sensor: Holder = Holder { id: "b"; pin: "17"; };
+"#;
+    let output = compile("optional", source, &registry);
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.unwrap();
+    let fugue_ir::StructureValue::Record(legacy) = &graph.structures[0].value else {
+        panic!("expected record");
+    };
+    let Some(fugue_ir::StructureValue::Option(Some(profile))) = legacy.get("profile") else {
+        panic!("expected some profile");
+    };
+    assert!(matches!(
+        profile.as_ref(),
+        fugue_ir::StructureValue::Asset(_)
+    ));
+    assert!(matches!(
+        legacy.get("level"),
+        Some(fugue_ir::StructureValue::Option(Some(_)))
+    ));
+    let fugue_ir::StructureValue::Record(sensor) = &graph.structures[1].value else {
+        panic!("expected record");
+    };
+    assert!(matches!(
+        sensor.get("profile"),
+        Some(fugue_ir::StructureValue::Option(None))
+    ));
+    assert!(matches!(
+        sensor.get("pin"),
+        Some(fugue_ir::StructureValue::String(value)) if value == "17"
+    ));
+}
+
+#[test]
 fn scalar_arithmetic_expressions_are_lowered_to_pure_operators() {
     let source = r#"
 signal base: Signal<F64> = 2.0;

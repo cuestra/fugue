@@ -617,6 +617,7 @@ impl Parser {
                     fields.push(RecordField {
                         name: field_name,
                         ty,
+                        default: None,
                         span: field_start.join(end),
                     });
                 }
@@ -652,10 +653,16 @@ impl Parser {
             let field_name = self.expect_ident()?;
             self.expect_punct(TokenKind::Colon)?;
             let ty = self.parse_type()?;
+            let default = if self.eat_punct(TokenKind::Eq) {
+                Some(self.parse_expr()?)
+            } else {
+                None
+            };
             let end = self.expect_semicolon()?;
             fields.push(RecordField {
                 name: field_name,
                 ty,
+                default,
                 span: field_start.join(end),
             });
         }

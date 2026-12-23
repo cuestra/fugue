@@ -1185,6 +1185,10 @@ fn structure_value_json(value: &fugue_ir::StructureValue) -> JsonValue {
             "kind": asset.kind,
             "locator": asset.locator
         }),
+        StructureValue::Option(value) => match value {
+            Some(value) => structure_value_json(value),
+            None => JsonValue::Null,
+        },
         StructureValue::Record(fields) => {
             let mut map = serde_json::Map::new();
             for (name, value) in fields {

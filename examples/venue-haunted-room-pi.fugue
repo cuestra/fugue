@@ -1,0 +1,101 @@
+// Raspberry Pi venue for examples/haunted-room.fugue.
+//
+// GPIO17 keeps a physical presence sensor on the Pi header; audio uses the
+// ALSA loopback or USB sound card address; simple lights are sACN-driven
+// fixtures on the lighting network. The show source is unchanged from the
+// simulated venue.
+
+import lighting;
+import venue;
+
+asset dimmer: Gdtf = "fixtures/spot.gdtf";
+asset rgb: Gdtf = "fixtures/rgb.gdtf";
+
+structure pi_haunted_room: venue::Venue = venue::Venue {
+    id: "haunted-room-pi";
+    version: "1";
+    nodes: [
+        venue::Node {
+            id: "control";
+            capabilities: [
+                "control",
+                "sacn",
+                "alsa"
+            ];
+        },
+        venue::Node {
+            id: "pi";
+            capabilities: [
+                "gpio.input",
+                "audio.output",
+                "alsa"
+            ];
+        },
+        venue::Node {
+            id: "lighting";
+            capabilities: [
+                "dmx.sacn"
+            ];
+        },
+    ];
+    devices: [
+        venue::Device {
+            id: "sensor";
+            kind: "sensor";
+            endpoint: "pi.gpio";
+            pin: "gpiochip0:17";
+            capabilities: [
+                "presence.sensor",
+                "gpio.input"
+            ];
+        },
+        venue::Device {
+            id: "speaker";
+            kind: "speaker";
+            endpoint: "pi.alsa";
+            hardware_address: "alsa:hw:1,0";
+            capabilities: [
+                "audio.output",
+                "alsa"
+            ];
+        },
+        venue::Device {
+            id: "wash";
+            kind: "light";
+            endpoint: "lighting.dmx-1";
+            profile: dimmer;
+            mode: "Standard";
+            universe: 1.0;
+            address: 101.0;
+            capabilities: [
+                "dmx.sacn",
+                "lighting.dimmer"
+            ];
+        },
+        venue::Device {
+            id: "lightning";
+            kind: "light";
+            endpoint: "lighting.dmx-2";
+            profile: rgb;
+            mode: "RGB";
+            universe: 2.0;
+            address: 1.0;
+            capabilities: [
+                "dmx.sacn",
+                "lighting.rgb"
+            ];
+        },
+    ];
+    routes: [
+        venue::Route {
+            from: "control";
+            to: "pi";
+            protocol: "gpio+alsa";
+        },
+        venue::Route {
+            from: "control";
+            to: "lighting";
+            protocol: "sacn";
+        },
+    ];
+};

@@ -49,11 +49,13 @@ pub struct Device {
     pub id: String,
     pub kind: String,
     pub endpoint: String,
-    pub profile: AssetRef,
+    pub profile: Option<AssetRef>,
     pub mode: String,
     pub universe: u16,
     pub address: u16,
-    pub limits: Limits,
+    pub limits: Option<Limits>,
+    pub pin: String,
+    pub hardware_address: String,
     pub capabilities: Vec<String>,
 }
 
@@ -373,20 +375,39 @@ fn scalar(
     }
 }
 
-fn integral(
+fn integral_or_zero(
     fields: &BTreeMap<String, StructureValue>,
     name: &str,
     what: &str,
-    minimum: f64,
     maximum: f64,
 ) -> Result<u16, VenueDiagnostic> {
-    let value = scalar(fields, name, what)?;
-    if !value.is_finite() || value.fract() != 0.0 || value < minimum || value > maximum {
+    let value = match fields.get(name) {
+        None | Some(StructureValue::Option(None)) => return Ok(0),
+        Some(StructureValue::Option(Some(value))) => value.as_ref(),
+        Some(value) => value,
+    };
+    match value {
+        StructureValue::F64(value) => integral_value(*value, name, what, maximum),
+        StructureValue::I64(value) => integral_value(*value as f64, name, what, maximum),
+        _ => Err(error(
+            "E_VENUE_VALUE",
+            format!("{what} field `{name}` must be numeric"),
+        )),
+    }
+}
+
+fn integral_value(
+    value: f64,
+    name: &str,
+    what: &str,
+    maximum: f64,
+) -> Result<u16, VenueDiagnostic> {
+    if !value.is_finite() || value.fract() != 0.0 || value < 0.0 || value > maximum {
         return Err(error(
             "E_VENUE_RANGE",
             format!(
-                "{what} field `{name}` must be an integer in {}..={}",
-                minimum as u64, maximum as u64
+                "{what} field `{name}` must be an integer in 0..={}",
+                maximum as u64
             ),
         ));
     }
@@ -420,20 +441,46 @@ fn strings(
     }
 }
 
-fn asset(
+fn optional_asset(
     fields: &BTreeMap<String, StructureValue>,
     name: &str,
     what: &str,
-) -> Result<AssetRef, VenueDiagnostic> {
+) -> Result<Option<AssetRef>, VenueDiagnostic> {
     match fields.get(name) {
-        Some(StructureValue::Asset(value)) => Ok(value.clone()),
+        None => Ok(None),
+        Some(StructureValue::Option(None)) => Ok(None),
+        Some(StructureValue::Option(Some(value))) => match value.as_ref() {
+            StructureValue::Asset(value) => Ok(Some(value.clone())),
+            _ => Err(error(
+                "E_VENUE_VALUE",
+                format!("{what} field `{name}` must be an Asset"),
+            )),
+        },
+        Some(StructureValue::Asset(value)) => Ok(Some(value.clone())),
         Some(_) => Err(error(
             "E_VENUE_VALUE",
-            format!("{what} field `{name}` must be an Asset"),
+            format!("{what} field `{name}` must be an optional Asset"),
         )),
-        None => Err(error(
+    }
+}
+
+fn string_or_empty(
+    fields: &BTreeMap<String, StructureValue>,
+    name: &str,
+) -> Result<String, VenueDiagnostic> {
+    match fields.get(name) {
+        None | Some(StructureValue::Option(None)) => Ok(String::new()),
+        Some(StructureValue::String(value)) => Ok(value.clone()),
+        Some(StructureValue::Option(Some(value))) => match value.as_ref() {
+            StructureValue::String(value) => Ok(value.clone()),
+            _ => Err(error(
+                "E_VENUE_VALUE",
+                format!("field `{name}` must be a String"),
+            )),
+        },
+        Some(_) => Err(error(
             "E_VENUE_VALUE",
-            format!("{what} is missing field `{name}`"),
+            format!("field `{name}` must be a String"),
         )),
     }
 }
@@ -466,6 +513,19 @@ fn parse_limits(value: &StructureValue, what: &str) -> Result<Limits, VenueDiagn
     })
 }
 
+fn optional_limits(
+    fields: &BTreeMap<String, StructureValue>,
+    what: &str,
+) -> Result<Option<Limits>, VenueDiagnostic> {
+    match fields.get("limits") {
+        None | Some(StructureValue::Option(None)) => Ok(None),
+        Some(StructureValue::Option(Some(value))) => {
+            Ok(Some(parse_limits(value, &format!("{what} limits"))?))
+        }
+        Some(value) => Ok(Some(parse_limits(value, &format!("{what} limits"))?)),
+    }
+}
+
 pub fn extract_venue(graph: &Graph) -> Result<Venue, VenueDiagnostic> {
     let structure = find_structure(
         graph,
@@ -490,16 +550,13 @@ pub fn extract_venue(graph: &Graph) -> Result<Venue, VenueDiagnostic> {
             id,
             kind: string(device, "kind", &what)?,
             endpoint: string(device, "endpoint", &what)?,
-            profile: asset(device, "profile", &what)?,
-            mode: string(device, "mode", &what)?,
-            universe: integral(device, "universe", &what, 1.0, 63_999.0)?,
-            address: integral(device, "address", &what, 1.0, 512.0)?,
-            limits: parse_limits(
-                device.get("limits").ok_or_else(|| {
-                    error("E_VENUE_VALUE", format!("{what} is missing field `limits`"))
-                })?,
-                &format!("{what} limits"),
-            )?,
+            profile: optional_asset(device, "profile", &what)?,
+            mode: string_or_empty(device, "mode")?,
+            universe: integral_or_zero(device, "universe", &what, 63_999.0)?,
+            address: integral_or_zero(device, "address", &what, 512.0)?,
+            limits: optional_limits(device, &what)?,
+            pin: string_or_empty(device, "pin")?,
+            hardware_address: string_or_empty(device, "hardware_address")?,
             capabilities: strings(device, "capabilities", &what)?,
         });
     }
@@ -681,6 +738,7 @@ fn lighting_code(code: &str) -> &'static str {
         "E_LIGHTING_OVERLAP" => "E_LIGHTING_OVERLAP",
         "E_LIGHTING_LIMITS" => "E_LIGHTING_LIMITS",
         "E_LIGHTING_ASSET" => "E_LIGHTING_ASSET",
+        "E_LIGHTING_ADDRESS" => "E_LIGHTING_ADDRESS",
         _ => "E_VENUE_POLICY",
     }
 }
@@ -699,30 +757,18 @@ fn validate_venue_patches(
         if device.kind != "fixture" {
             continue;
         }
+        let (Some(profile), Some(limits)) = (&device.profile, &device.limits) else {
+            continue;
+        };
         let limits = StructureValue::Record(BTreeMap::from([
-            (
-                "min_pan".to_owned(),
-                StructureValue::F64(device.limits.min_pan),
-            ),
-            (
-                "max_pan".to_owned(),
-                StructureValue::F64(device.limits.max_pan),
-            ),
-            (
-                "min_tilt".to_owned(),
-                StructureValue::F64(device.limits.min_tilt),
-            ),
-            (
-                "max_tilt".to_owned(),
-                StructureValue::F64(device.limits.max_tilt),
-            ),
+            ("min_pan".to_owned(), StructureValue::F64(limits.min_pan)),
+            ("max_pan".to_owned(), StructureValue::F64(limits.max_pan)),
+            ("min_tilt".to_owned(), StructureValue::F64(limits.min_tilt)),
+            ("max_tilt".to_owned(), StructureValue::F64(limits.max_tilt)),
         ]));
         fixtures.push(StructureValue::Record(BTreeMap::from([
             ("id".to_owned(), StructureValue::String(device.id.clone())),
-            (
-                "profile".to_owned(),
-                StructureValue::Asset(device.profile.clone()),
-            ),
+            ("profile".to_owned(), StructureValue::Asset(profile.clone())),
             (
                 "universe".to_owned(),
                 StructureValue::F64(device.universe as f64),
@@ -754,6 +800,158 @@ fn validate_venue_patches(
             message: format!("venue `{}`: {}", venue.id, diagnostic.message),
         })
         .collect()
+}
+
+/// Validate GDTF profile, mode and address semantics for simple lights and
+/// check DMX overlap between lights and fixtures. Fixtures are validated by
+/// the package lighting validator; this pass only adds the light rules and
+/// cross-kind overlap checks.
+fn validate_venue_lights(venue: &Venue, asset_root: &std::path::Path) -> Vec<VenueDiagnostic> {
+    struct Occupied {
+        universe: u16,
+        start: u16,
+        end: u16,
+        id: String,
+        kind: String,
+    }
+    let mut diagnostics = Vec::new();
+    let mut occupied: Vec<Occupied> = Vec::new();
+    let resolve_path = |locator: &str| {
+        let path = std::path::Path::new(locator);
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            asset_root.join(path)
+        }
+    };
+    for device in &venue.devices {
+        if device.kind != "fixture" && device.kind != "light" {
+            continue;
+        }
+        let Some(profile_ref) = &device.profile else {
+            continue;
+        };
+        if profile_ref.kind != "Gdtf" {
+            continue;
+        }
+        let path = resolve_path(&profile_ref.locator);
+        let profile = match fugue_lighting::fugue_gdtf::load_path(&path) {
+            Ok(profile) => profile,
+            Err(load_error) => {
+                if device.kind == "light" {
+                    diagnostics.push(error(
+                        "E_LIGHTING_PROFILE",
+                        format!(
+                            "venue `{}`: light `{}`: profile `{}`: {load_error}",
+                            venue.id,
+                            device.id,
+                            path.display()
+                        ),
+                    ));
+                }
+                continue;
+            }
+        };
+        let semantics = match profile.semantics(&device.mode) {
+            Ok(semantics) => semantics,
+            Err(mode_error) => {
+                if device.kind == "light" {
+                    diagnostics.push(error(
+                        "E_LIGHTING_MODE",
+                        format!(
+                            "venue `{}`: light `{}` mode `{}`: {mode_error}",
+                            venue.id, device.id, device.mode
+                        ),
+                    ));
+                }
+                continue;
+            }
+        };
+        if device.kind == "light" {
+            let has_rgb = device.capabilities.iter().any(|cap| cap == "lighting.rgb");
+            let has_dimmer = device
+                .capabilities
+                .iter()
+                .any(|cap| cap == "lighting.dimmer");
+            let has_color =
+                semantics.red.is_some() && semantics.green.is_some() && semantics.blue.is_some();
+            if has_rgb && !has_color {
+                diagnostics.push(error(
+                    "E_LIGHTING_MODE",
+                    format!(
+                        "venue `{}`: light `{}` mode `{}` lacks red, green or blue semantics",
+                        venue.id, device.id, device.mode
+                    ),
+                ));
+            }
+            if has_dimmer && semantics.dimmer.is_none() {
+                diagnostics.push(error(
+                    "E_LIGHTING_MODE",
+                    format!(
+                        "venue `{}`: light `{}` mode `{}` lacks dimmer semantics",
+                        venue.id, device.id, device.mode
+                    ),
+                ));
+            }
+            if !has_rgb && !has_dimmer && semantics.dimmer.is_none() && !has_color {
+                diagnostics.push(error(
+                    "E_LIGHTING_MODE",
+                    format!(
+                        "venue `{}`: light `{}` mode `{}` has no dimmer or RGB semantics",
+                        venue.id, device.id, device.mode
+                    ),
+                ));
+            }
+            if device.universe == 0 || device.address == 0 {
+                diagnostics.push(error(
+                    "E_LIGHTING_ADDRESS",
+                    format!(
+                        "venue `{}`: light `{}` has an invalid DMX universe or address",
+                        venue.id, device.id
+                    ),
+                ));
+                continue;
+            }
+            let end = device.address as u32 + semantics.footprint as u32 - 1;
+            if end > 512 {
+                diagnostics.push(error(
+                    "E_LIGHTING_FOOTPRINT",
+                    format!(
+                        "venue `{}`: light `{}` footprint {} at address {} crosses universe end",
+                        venue.id, device.id, semantics.footprint, device.address
+                    ),
+                ));
+            }
+        }
+        if device.universe == 0 || device.address == 0 || semantics.footprint == 0 {
+            continue;
+        }
+        let end =
+            (device.address as u32 + semantics.footprint as u32 - 1).min(u16::MAX as u32) as u16;
+        for other in &occupied {
+            if other.universe == device.universe
+                && device.address <= other.end
+                && other.start <= end
+                && (device.kind == "light" || other.kind == "light")
+            {
+                diagnostics.push(error(
+                    "E_LIGHTING_OVERLAP",
+                    format!(
+                        "venue `{}`: light `{}` overlaps `{}` in universe {} at address {}",
+                        venue.id, device.id, other.id, device.universe, device.address
+                    ),
+                ));
+            }
+        }
+        occupied.push(Occupied {
+            universe: device.universe,
+            start: device.address,
+            end,
+            id: device.id.clone(),
+            kind: device.kind.clone(),
+        });
+    }
+    diagnostics
 }
 
 /// Run structural preflight for one production graph, venue and optional
@@ -791,6 +989,7 @@ impl VenuePolicy {
     ) -> Result<ResolvedDeployment, Vec<VenueDiagnostic>> {
         let production = extract_production(graph).map_err(|e| vec![e])?;
         let mut diagnostics = validate_venue_patches(&self.registry, venue, asset_root);
+        diagnostics.extend(validate_venue_lights(venue, asset_root));
         match self.resolve(&production, graph, venue, deployment) {
             Ok(result) if diagnostics.is_empty() => Ok(result),
             Ok(_) => Err(diagnostics),

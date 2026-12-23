@@ -1,0 +1,107 @@
+// Haunted-room show source shared by the simulated and Raspberry Pi venues.
+//
+// Show logic names only logical roles: `sensor`, `wash`, `lightning` and
+// `speaker`. Profiles, universes, DMX addresses, GPIO pins and audio device
+// addresses live only in the selected venue document.
+//
+// Preflight against either venue:
+//   fugue preflight examples/haunted-room.fugue \
+//     --venue examples/venue-haunted-room-simulated.fugue \
+//     --asset-root examples/assets --package-root lib
+//   fugue preflight examples/haunted-room.fugue \
+//     --venue examples/venue-haunted-room-pi.fugue \
+//     --asset-root examples/assets --package-root lib
+
+import lighting;
+import presence;
+import venue;
+
+asset thunder: Audio = "tone.wav";
+asset dimmer: Gdtf = "fixtures/spot.gdtf";
+asset rgb: Gdtf = "fixtures/rgb.gdtf";
+
+node foh;
+
+@foh signal sensor: Signal<F64> = 0.0 capability "presence.control";
+@foh signal sound_gain: Signal<F64> = 0.8;
+@foh signal sound_enabled: Signal<Bool> = false;
+@foh signal wash_level: Signal<F64> = 1.0;
+@foh signal flash_red: Signal<F64> = 0.0;
+@foh signal flash_green: Signal<F64> = 0.0;
+@foh signal flash_blue: Signal<F64> = 0.0;
+
+@foh let room = presence::Presence {
+    sensor: sensor;
+    threshold: 0.5;
+    hold: 500ms;
+    initially_present: false;
+};
+
+@foh let wash = lighting::DimmableLight {
+    binding: "wash";
+    level: wash_level;
+};
+
+@foh let lightning = lighting::RgbLight {
+    binding: "lightning";
+    red: flash_red;
+    green: flash_green;
+    blue: flash_blue;
+};
+
+@foh let thunder = audio.player(asset: thunder);
+@foh thunder.gain <- sound_gain;
+@foh thunder.play <- sound_enabled;
+
+on room.enter {
+    wash_level.emit(0.15);
+    flash_red.emit(0.85);
+    flash_green.emit(0.9);
+    flash_blue.emit(1.0);
+    thunder.play();
+}
+
+on room.leave {
+    wash_level.emit(1.0);
+    flash_red.emit(0.0);
+    flash_green.emit(0.0);
+    flash_blue.emit(0.0);
+    thunder.pause();
+}
+
+structure show: venue::Production = venue::Production {
+    id: "haunted-room-show";
+    version: "1";
+    roles: [
+        venue::Role {
+            id: "sensor";
+            kind: "sensor";
+            requirements: [
+                "presence.sensor"
+            ];
+        },
+        venue::Role {
+            id: "wash";
+            kind: "light";
+            requirements: [
+                "dmx.sacn",
+                "lighting.dimmer"
+            ];
+        },
+        venue::Role {
+            id: "lightning";
+            kind: "light";
+            requirements: [
+                "dmx.sacn",
+                "lighting.rgb"
+            ];
+        },
+        venue::Role {
+            id: "speaker";
+            kind: "speaker";
+            requirements: [
+                "audio.output"
+            ];
+        },
+    ];
+};

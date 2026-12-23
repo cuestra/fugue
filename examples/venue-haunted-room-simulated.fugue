@@ -1,0 +1,104 @@
+// Simulated, hardware-free venue for examples/haunted-room.fugue.
+//
+// The same logical roles can be preflighted and simulated without opening a
+// GPIO line, audio device or lighting output. The sensor and speaker use
+// simulation pin/address metadata; the simple lights keep GDTF profiles so
+// role-bound dimmer and RGB frames can still be encoded in memory.
+
+import lighting;
+import venue;
+
+asset dimmer: Gdtf = "fixtures/spot.gdtf";
+asset rgb: Gdtf = "fixtures/rgb.gdtf";
+
+structure simulated_haunted_room: venue::Venue = venue::Venue {
+    id: "haunted-room-simulated";
+    version: "1";
+    nodes: [
+        venue::Node {
+            id: "control";
+            capabilities: [
+                "control",
+                "sacn",
+                "simulation"
+            ];
+        },
+        venue::Node {
+            id: "lighting";
+            capabilities: [
+                "dmx.sacn",
+                "simulation"
+            ];
+        },
+        venue::Node {
+            id: "room";
+            capabilities: [
+                "presence.sensor",
+                "audio.output",
+                "simulation"
+            ];
+        },
+    ];
+    devices: [
+        venue::Device {
+            id: "sensor";
+            kind: "sensor";
+            endpoint: "room.sim-sensor";
+            pin: "sim:presence";
+            capabilities: [
+                "presence.sensor",
+                "simulation"
+            ];
+        },
+        venue::Device {
+            id: "speaker";
+            kind: "speaker";
+            endpoint: "room.sim-audio";
+            hardware_address: "sim:audio";
+            capabilities: [
+                "audio.output",
+                "simulation"
+            ];
+        },
+        venue::Device {
+            id: "wash";
+            kind: "light";
+            endpoint: "lighting.sim-wash";
+            profile: dimmer;
+            mode: "Standard";
+            universe: 1.0;
+            address: 1.0;
+            capabilities: [
+                "dmx.sacn",
+                "lighting.dimmer",
+                "simulation"
+            ];
+        },
+        venue::Device {
+            id: "lightning";
+            kind: "light";
+            endpoint: "lighting.sim-lightning";
+            profile: rgb;
+            mode: "RGB";
+            universe: 2.0;
+            address: 1.0;
+            capabilities: [
+                "dmx.sacn",
+                "lighting.rgb",
+                "simulation"
+            ];
+        },
+    ];
+    routes: [
+        venue::Route {
+            from: "control";
+            to: "lighting";
+            protocol: "sacn";
+        },
+        venue::Route {
+            from: "control";
+            to: "room";
+            protocol: "simulation";
+        },
+    ];
+};

@@ -454,6 +454,7 @@ fn collect_gdtf_assets(value: &StructureValue, locators: &mut std::collections::
         StructureValue::Asset(asset) if asset.kind == "Gdtf" => {
             locators.insert(asset.locator.clone());
         }
+        StructureValue::Option(Some(value)) => collect_gdtf_assets(value, locators),
         StructureValue::Record(fields) => {
             for value in fields.values() {
                 collect_gdtf_assets(value, locators);
@@ -579,6 +580,9 @@ fn structure_value(value: &StructureValue) -> PureValue {
         StructureValue::String(value) => PureValue::String(value.clone()),
         StructureValue::Duration(value) => PureValue::Duration(*value),
         StructureValue::Asset(asset) => PureValue::Asset(asset.clone()),
+        StructureValue::Option(value) => {
+            PureValue::Option(value.as_ref().map(|value| Box::new(structure_value(value))))
+        }
         StructureValue::Record(fields) => PureValue::Record(
             fields
                 .iter()

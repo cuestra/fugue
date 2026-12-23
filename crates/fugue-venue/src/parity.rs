@@ -46,16 +46,18 @@ fn fixture(n: usize) -> (Production, Venue, Deployment, Observed) {
             id: id.clone(),
             kind: kind.clone(),
             endpoint: id.clone(),
-            profile: AssetRef::new("Gdtf", "spot.gdtf"),
+            profile: Some(AssetRef::new("Gdtf", "spot.gdtf")),
             mode: "Standard".into(),
             universe: (i / 32 + 1) as u16,
             address: (i % 32 * 16 + 1) as u16,
-            limits: Limits {
+            limits: Some(Limits {
                 min_pan: 0.,
                 max_pan: 1.,
                 min_tilt: 0.,
                 max_tilt: 1.,
-            },
+            }),
+            pin: String::new(),
+            hardware_address: String::new(),
             capabilities: capabilities.clone(),
         });
         o.devices.push(ObservedDevice {
@@ -139,7 +141,7 @@ fn inventory_parity() {
     v.nodes.push(v.nodes[0].clone());
     v.devices[1].id = "spot0".into();
     v.devices[0].endpoint = " ".into();
-    v.devices[0].limits.min_pan = 2.;
+    v.devices[0].limits.as_mut().unwrap().min_pan = 2.;
     v.routes.push(Route {
         from: "desk".into(),
         to: "?".into(),
@@ -189,8 +191,8 @@ fn deterministic_scaling() {
     for n in [0, 8, 100, 500, 1000] {
         let (p, v, d, o) = fixture(n);
         let mut policy = VenuePolicy::load().unwrap().with_limits(EvalLimits {
-            max_steps: 1000 + 95 * n,
-            max_bytes: 16384 + 6500 * n,
+            max_steps: 2000 + 400 * n,
+            max_bytes: 65536 + 20000 * n,
             ..Default::default()
         });
         let expected = oracle::resolve(&p, &g, &v, Some(&d)).unwrap();

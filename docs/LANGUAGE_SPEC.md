@@ -484,7 +484,7 @@ compared as sets. Missing, mismatched and unexpected devices produce
 diagnostics without changing any assignments. The host must reject incomplete
 or invalid policy results and surface evaluation failures.
 
-A venue is a versioned inventory of stable device identities, network endpoints, compute nodes, capabilities, geometry, routing, fixture patches and calibration. A production declares typed capability parameters, not hardcoded addresses. A deployment binds these parameters and places operators, pinning both program and venue revisions. IP addresses are locators, not identity or authority. Example:
+A venue is a versioned inventory of stable device identities, network endpoints, compute nodes, capabilities, geometry, routing, fixture patches and calibration. Device kinds include GDTF moving fixtures (`fixture`), simple/dimmable/RGB lights (`light`), GPIO/presence sensors (`sensor`) and audio outputs/speakers (`speaker` or `audio_output`). Non-fixture devices carry optional `pin` and `hardware_address` metadata and are not required to declare a GDTF profile or DMX fields; all hardware settings remain in venue and deployment documents, never in show source. Validation diagnoses missing roles/devices, incompatible capabilities, duplicate/conflicting pins or addresses and invalid kind-specific configuration before activation. A production declares typed capability parameters, not hardcoded addresses. A deployment binds these parameters and places operators, pinning both program and venue revisions. IP addresses are locators, not identity or authority. Example:
 
 ```rust
 let theatre = venue::Venue {

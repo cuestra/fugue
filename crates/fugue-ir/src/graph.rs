@@ -562,6 +562,7 @@ pub enum StructureValue {
     String(String),
     Duration(Duration),
     Asset(AssetRef),
+    Option(Option<Box<StructureValue>>),
     Record(BTreeMap<String, StructureValue>),
     List(Vec<StructureValue>),
 }
