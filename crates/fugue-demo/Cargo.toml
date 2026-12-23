@@ -1,5 +1,5 @@
 [package]
-name = "fugue-demo"
+name = "fugue-lang-demo"
 description = "Two-process audio/lighting and scheduled-playback demos for Fugue."
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,9 @@ license.workspace = true
 homepage.workspace = true
 readme.workspace = true
 repository.workspace = true
+
+[lib]
+name = "fugue_demo"
 
 [dependencies]
 fugue-clock = { workspace = true }

@@ -1,5 +1,5 @@
 [package]
-name = "fugue-tooling"
+name = "fugue-lang-tooling"
 description = "Shared read-only inspection and simulation tool descriptors for Fugue agents and editors."
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,9 @@ license.workspace = true
 homepage.workspace = true
 readme.workspace = true
 repository.workspace = true
+
+[lib]
+name = "fugue_tooling"
 
 [dependencies]
 fugue-ir = { workspace = true }

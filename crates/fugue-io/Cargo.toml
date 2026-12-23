@@ -1,5 +1,5 @@
 [package]
-name = "fugue-io"
+name = "fugue-lang-io"
 description = "OSC and sACN adapters for Fugue."
 version.workspace = true
 edition.workspace = true
@@ -8,3 +8,6 @@ license.workspace = true
 homepage.workspace = true
 readme.workspace = true
 repository.workspace = true
+
+[lib]
+name = "fugue_io"

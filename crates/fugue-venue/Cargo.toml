@@ -1,5 +1,5 @@
 [package]
-name = "fugue-venue"
+name = "fugue-lang-venue"
 description = "Venue inventory, logical bindings, preflight and deployment resolution for Fugue."
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,9 @@ license.workspace = true
 homepage.workspace = true
 readme.workspace = true
 repository.workspace = true
+
+[lib]
+name = "fugue_venue"
 
 [dependencies]
 fugue-compiler = { workspace = true }

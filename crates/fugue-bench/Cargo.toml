@@ -1,5 +1,5 @@
 [package]
-name = "fugue-bench"
+name = "fugue-lang-bench"
 description = "Version-pinned FugueBench corpus and deterministic metrics for Fugue agents."
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,9 @@ license.workspace = true
 homepage.workspace = true
 readme.workspace = true
 repository.workspace = true
+
+[lib]
+name = "fugue_bench"
 
 [dependencies]
 toml = "0.8"

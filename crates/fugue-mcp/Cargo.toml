@@ -1,5 +1,5 @@
 [package]
-name = "fugue-mcp"
+name = "fugue-lang-mcp"
 description = "Read-only MCP adapter for Fugue tooling."
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,9 @@ license.workspace = true
 homepage.workspace = true
 readme.workspace = true
 repository.workspace = true
+
+[lib]
+name = "fugue_mcp"
 
 [dependencies]
 fugue-ir = { workspace = true }

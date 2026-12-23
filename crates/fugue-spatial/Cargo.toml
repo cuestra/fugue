@@ -1,5 +1,5 @@
 [package]
-name = "fugue-spatial"
+name = "fugue-lang-spatial"
 description = "Spatial math primitives and schemas for Fugue."
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,9 @@ license.workspace = true
 homepage.workspace = true
 readme.workspace = true
 repository.workspace = true
+
+[lib]
+name = "fugue_spatial"
 
 [dependencies]
 fugue-ir = { workspace = true }

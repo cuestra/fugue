@@ -29,7 +29,7 @@ invariants regardless, so a Fugue copy would only duplicate them.
 ## 2. Starting point
 
 Native operators already work well: a Rust crate registers typed operators,
-actions and asset kinds through `fugue-sdk`, and source programs use them.
+actions and asset kinds through `fugue-lang-sdk`, and source programs use them.
 The rest of the boundary has gaps, confirmed against the current code:
 
 | Gap | Consequence | Milestone |

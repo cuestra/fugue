@@ -1,5 +1,5 @@
 [package]
-name = "fugue-gdtf"
+name = "fugue-lang-gdtf"
 description = "Minimal GDTF fixture profile importer for Fugue."
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,9 @@ license.workspace = true
 homepage.workspace = true
 readme.workspace = true
 repository.workspace = true
+
+[lib]
+name = "fugue_gdtf"
 
 [dependencies]
 flate2 = "1"

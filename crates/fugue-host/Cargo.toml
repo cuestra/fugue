@@ -1,5 +1,5 @@
 [package]
-name = "fugue-host"
+name = "fugue-lang-host"
 description = "Reusable Fugue command host and native-module wrapper."
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,9 @@ license.workspace = true
 homepage.workspace = true
 readme.workspace = true
 repository.workspace = true
+
+[lib]
+name = "fugue_host"
 
 [features]
 default = []

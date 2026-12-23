@@ -1,5 +1,5 @@
 [package]
-name = "fugue-derive"
+name = "fugue-lang-derive"
 description = "Derive macro for typed Rust/Fugue value conversions."
 version.workspace = true
 edition.workspace = true
@@ -10,6 +10,7 @@ readme.workspace = true
 repository.workspace = true
 
 [lib]
+name = "fugue_derive"
 proc-macro = true
 
 [dependencies]

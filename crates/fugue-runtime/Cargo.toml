@@ -1,5 +1,5 @@
 [package]
-name = "fugue-runtime"
+name = "fugue-lang-runtime"
 description = "Local logical-time executor for Fugue graphs."
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,9 @@ license.workspace = true
 homepage.workspace = true
 readme.workspace = true
 repository.workspace = true
+
+[lib]
+name = "fugue_runtime"
 
 [dependencies]
 fugue-ir = { workspace = true }

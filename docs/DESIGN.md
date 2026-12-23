@@ -33,7 +33,7 @@ The compiler elaborates templates and syntax into graph instances. Validation is
 
 ## 3. Workspace and dependencies
 
-Start with five crates: `fugue-ir` (schemas and validation), `fugue-sdk` (typed builder and operator contracts), `fugue-runtime` (local scheduling, clocks and transport), `fugue-media` (audio and assets), `fugue-cli` (run/deploy/inspect). Add `fugue-compiler`, `fugue-macros`, `fugue-video` and transport-specific crates when justified. Candidate libraries: serde, petgraph, Tokio, Quinn, BLAKE3, CPAL, Symphonia, tracing, proptest; later Chumsky, GStreamer and wgpu. These are candidates, not audited dependency selections. Keep platform-specific libraries behind feature gates.
+Start with five crates: `fugue-lang-ir` (schemas and validation), `fugue-lang-sdk` (typed builder and operator contracts), `fugue-lang-runtime` (local scheduling, clocks and transport), `fugue-lang-media` (audio and assets), `fugue-cli` (run/deploy/inspect). Add `fugue-lang-compiler`, `fugue-macros`, `fugue-video` and transport-specific crates when justified. Candidate libraries: serde, petgraph, Tokio, Quinn, BLAKE3, CPAL, Symphonia, tracing, proptest; later Chumsky, GStreamer and wgpu. These are candidates, not audited dependency selections. Keep platform-specific libraries behind feature gates.
 
 ## 4. Canonical IR
 
@@ -136,7 +136,7 @@ Authenticate node identities, authorize deployment and command injection, and re
 
 Spatial support is an optional library of Fugue. The runtime remains authoritative for control state, and the renderer is a subscriber. The scene hierarchy describes spatial relationships; it is not the dependency graph or deployment topology. Transform computations lower to ordinary typed operators, so their placement, progress and failure semantics remain unchanged. Do not require Bevy, a GPU or a physics engine on headless nodes.
 
-Add `fugue-spatial` (math and frame operators), `fugue-scene` (schemas and descriptors), `fugue-sim` (virtual devices and scenarios), `fugue-viz` (viewport), and later `fugue-gdtf` and `fugue-mvr` (interchange and fixture mapping). Use glam internally, with stable wire types independent of its layout. Bevy/wgpu is the initial native renderer candidate; browser delivery can use Bevy WASM or Three.js behind the same scene protocol. Rapier is a later optional physics backend. These choices are not benchmarked.
+Add `fugue-lang-spatial` (math and frame operators), `fugue-lang-scene` (schemas and descriptors), `fugue-lang-sim` (virtual devices and scenarios), `fugue-lang-viz` (viewport), and later `fugue-lang-gdtf` and `fugue-mvr` (interchange and fixture mapping). Use glam internally, with stable wire types independent of its layout. Bevy/wgpu is the initial native renderer candidate; browser delivery can use Bevy WASM or Three.js behind the same scene protocol. Rapier is a later optional physics backend. These choices are not benchmarked.
 
 ### 16.2 Scene IR and validation
 

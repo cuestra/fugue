@@ -6,5 +6,5 @@ edition = "2024"
 [workspace]
 
 [dependencies]
-fugue-host = { path = "../../crates/fugue-host" }
+fugue-host = { package = "fugue-lang-host", path = "../../crates/fugue-host" }
 fugue-semver-native = { path = "../fugue-semver-native" }

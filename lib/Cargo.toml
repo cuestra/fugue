@@ -1,5 +1,5 @@
 [package]
-name = "fugue-stdlib"
+name = "fugue-lang-stdlib"
 description = "Bundled Fugue source packages (std, presence, lighting, venue, UI, cues, script and timeline)."
 version.workspace = true
 edition.workspace = true
