@@ -6,7 +6,12 @@ the visitor leaves, and restarts the sound on the next entry.
 
 ## Layout
 
-- `presence_thunder.fugue` — the show and its virtual-time tests
+- `presence_thunder.fugue` — the finished show and its virtual-time tests
+- `01-first-program.fugue` — chapter 1 checkpoint: one node, signal and pure operator
+- `02-signals-and-operators.fugue` — chapter 2 checkpoint: sensor input and clamp
+- `03-events-and-presence.fugue` — chapter 3 checkpoint: presence and handlers
+- `04-time-and-sequences.fugue` — chapter 4 checkpoint: timers, sequence and cancellation
+- `05-one-shot-sound.fugue` — chapter 5 checkpoint: the finished show without tests
 - `assets/thunder.wav` — the cue used by `audio.player`; this is a short test
   tone copied from `examples/assets/tone.wav`, so replace it with your own WAV
   to hear a real thunder effect
@@ -60,6 +65,8 @@ restarting at `3s` on the second entry. The script stops at `5s`.
 - `on room.leave` calls `thunder_sound.pause()`.
 - `time::Sequence` scripts the simulated sensor readings.
 
-The tutorial pages embed the show logic directly from
-`presence_thunder.fugue` using the docs snippet transclusion in `site/`; update
-the page's line ranges if you add or remove lines above the embedded section.
+The tutorial pages embed each checkpoint and the show logic directly from these
+files using the docs snippet transclusion in `site/`. Line-range transclusions
+refer to the current line numbers; update the page's line ranges if you add or
+remove lines above an embedded section. Each checkpoint is a complete program
+that passes `fugue check` and `fugue test`.
