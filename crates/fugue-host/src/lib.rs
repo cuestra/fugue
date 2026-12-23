@@ -627,6 +627,11 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
             if !validator_diagnostics.is_empty() {
                 for diagnostic in &validator_diagnostics {
                     eprintln!("{diagnostic}");
+                    if let Some(location) = &diagnostic.location {
+                        for line in location_lines(location, &output.source_map) {
+                            eprintln!("{line}");
+                        }
+                    }
                 }
                 return Ok(ExitCode::from(1));
             }

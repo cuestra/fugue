@@ -581,32 +581,46 @@ impl Backend {
         let mut diagnostics: Vec<Diagnostic> = output
             .diagnostics
             .iter()
-            .map(|diagnostic| diagnostic_for(&document.text, diagnostic))
+            .map(|diagnostic| diagnostic_for(&file, &document.text, diagnostic))
             .collect();
         if let Some(graph) = &output.graph {
             let asset_root = super::asset_root_for(&file, None);
             diagnostics.extend(
                 crate::validators::validate(&packages, graph, &output.assets, &asset_root)
                     .into_iter()
-                    .map(|diagnostic| Diagnostic {
-                        range: Range::new(Position::new(0, 0), Position::new(0, 0)),
-                        severity: Some(DiagnosticSeverity::ERROR),
-                        code: Some(NumberOrString::String(diagnostic.code)),
-                        source: Some("fugue".to_owned()),
-                        message: diagnostic.message,
-                        ..Diagnostic::default()
+                    .map(|diagnostic| {
+                        let (range, suffix) = range_for_source_location(
+                            &file,
+                            &document.text,
+                            diagnostic.location.as_ref(),
+                        );
+                        Diagnostic {
+                            range,
+                            severity: Some(DiagnosticSeverity::ERROR),
+                            code: Some(NumberOrString::String(diagnostic.code)),
+                            source: Some("fugue".to_owned()),
+                            message: format!("{}{suffix}", diagnostic.message),
+                            ..Diagnostic::default()
+                        }
                     }),
             );
         }
         if let Some(error) = package_error {
+            let (range, suffix) =
+                range_for_source_location(&file, &document.text, error.location.as_ref());
+            let message = if let Some(file) = error.file.as_deref().filter(|_| suffix.is_empty()) {
+                format!("cannot load packages: {} [at {file}]", error.message)
+            } else {
+                format!("cannot load packages: {}{suffix}", error.message)
+            };
             diagnostics.insert(
                 0,
                 Diagnostic {
-                    range: Range::new(Position::new(0, 0), Position::new(0, 0)),
+                    range,
                     severity: Some(DiagnosticSeverity::ERROR),
-                    code: Some(NumberOrString::String("E_PACKAGE".to_owned())),
+                    code: Some(NumberOrString::String(error.code.to_owned())),
                     source: Some("fugue".to_owned()),
-                    message: format!("cannot load packages: {error}"),
+                    message,
                     ..Diagnostic::default()
                 },
             );
@@ -617,12 +631,20 @@ impl Backend {
     }
 }
 
-fn diagnostic_for(text: &str, diagnostic: &CompileDiagnostic) -> Diagnostic {
-    let (start, end) = diagnostic
-        .span
-        .map_or((0, 0), |span| (span.start, span.end));
+fn diagnostic_for(file: &str, text: &str, diagnostic: &CompileDiagnostic) -> Diagnostic {
+    let (range, suffix) = if let Some(location) = &diagnostic.location {
+        range_for_source_location(file, text, Some(location))
+    } else {
+        let (start, end) = diagnostic
+            .span
+            .map_or((0, 0), |span| (span.start, span.end));
+        (
+            Range::new(position(text, start), position(text, end)),
+            String::new(),
+        )
+    };
     Diagnostic {
-        range: Range::new(position(text, start), position(text, end)),
+        range,
         severity: Some(match diagnostic.severity {
             Severity::Error => DiagnosticSeverity::ERROR,
             Severity::Warning => DiagnosticSeverity::WARNING,
@@ -630,9 +652,68 @@ fn diagnostic_for(text: &str, diagnostic: &CompileDiagnostic) -> Diagnostic {
         }),
         code: Some(NumberOrString::String(diagnostic.code.to_owned())),
         source: Some("fugue".to_owned()),
-        message: diagnostic.message.clone(),
+        message: format!("{}{suffix}", diagnostic.message),
         ..Diagnostic::default()
     }
+}
+
+fn range_for_source_location(
+    current_file: &str,
+    text: &str,
+    location: Option<&fugue_ir::SourceSpan>,
+) -> (Range, String) {
+    let Some(location) = location else {
+        return (
+            Range::new(Position::new(0, 0), Position::new(0, 0)),
+            String::new(),
+        );
+    };
+    if location.file == current_file {
+        return (range_for_location(text, location), String::new());
+    }
+    (
+        Range::new(Position::new(0, 0), Position::new(0, 0)),
+        format!(
+            " [at {}:{}:{}]",
+            location.file, location.line, location.column
+        ),
+    )
+}
+
+fn range_for_location(text: &str, location: &fugue_ir::SourceSpan) -> Range {
+    let start = position_at_line_column(text, location.line, location.column);
+    let end = position_at_line_column(text, location.end_line, location.end_column);
+    if (end.line, end.character) < (start.line, start.character) {
+        Range::new(start, start)
+    } else {
+        Range::new(start, end)
+    }
+}
+
+/// Convert a 1-based line and 1-based byte column to an LSP UTF-16 position.
+fn position_at_line_column(text: &str, line: u32, column: u32) -> Position {
+    let target_line = line.saturating_sub(1);
+    let mut current_line = 0u32;
+    let mut line_start = 0usize;
+    for (index, character) in text.char_indices() {
+        if current_line == target_line {
+            break;
+        }
+        if character == '\n' {
+            current_line += 1;
+            line_start = index + 1;
+        }
+    }
+    let line_end = text[line_start..]
+        .find('\n')
+        .map_or(text.len(), |index| line_start + index);
+    let mut byte_offset = line_start.saturating_add(column.saturating_sub(1) as usize);
+    byte_offset = byte_offset.min(line_end);
+    while byte_offset > line_start && !text.is_char_boundary(byte_offset) {
+        byte_offset -= 1;
+    }
+    let character = text[line_start..byte_offset].encode_utf16().count() as u32;
+    Position::new(target_line.min(current_line), character)
 }
 
 fn position(text: &str, offset: usize) -> Position {

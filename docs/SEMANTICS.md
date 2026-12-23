@@ -567,3 +567,29 @@ interval and evaluate committed output observations at the start and after
 every committed tag, including the endpoint; missing committed values never
 satisfy either predicate. `fugue test` fails closed on compile diagnostics,
 false or failed assertions, runtime faults and pure errors.
+
+## 18. Diagnostics, source locations and recovery
+
+Source metadata on graph items (`OperatorInstance.source`, edge/handler/
+structure/state/clock locations and compiled asset spans) is non-semantic and
+excluded from deployment revisions and graph equality. Core validation and
+planner diagnostics attach the source of their operator/edge/handler; runtime
+diagnostics attach the faulting operator or handler source; compiler and
+package diagnostics carry a 1-based line/column range with an exclusive end.
+Text output keeps stable `error[CODE]: message` lines and adds location/source
+context; JSON uses `{severity, code, message, location}`; LSP uses UTF-16 ranges
+and contextual file references for locations outside the open document.
+
+Package validators may return an optional `target` (`structure:<id>`,
+`asset:<name>`, `operator:<id>`, `edge:<id>`); the host resolves it to source,
+falling back to the validated structure/asset or the validator declaration.
+Package manifest/lock failures carry their file and location where available.
+Pure record fields may declare defaults; omitted constructor fields use the
+checked default value.
+
+`parse_with_recovery` recovers at top-level item, module member, function/test/
+handler statement, action, test block, match and constructor boundaries, sorts
+and de-duplicates syntax errors, and returns the partial AST. Compilation skips
+semantic lowering when syntax errors exist; editor symbols, hover and
+definition can still use the partial AST, and formatting still rejects invalid
+source.

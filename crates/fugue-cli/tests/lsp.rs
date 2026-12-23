@@ -359,5 +359,137 @@ fn lsp_runs_package_declared_house_validator() {
         .filter_map(|diagnostic| diagnostic.get("code").and_then(Value::as_str))
         .collect::<Vec<_>>();
     assert!(codes.contains(&"E_HOUSE_PANEL_TITLE"), "{diagnostics}");
+    let house = diagnostics
+        .pointer("/params/diagnostics")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|diagnostic| diagnostic["code"] == "E_HOUSE_PANEL_TITLE")
+        .expect("house rule diagnostic");
+    assert_eq!(
+        house.pointer("/range/start/line"),
+        Some(&json!(10)),
+        "{diagnostics}"
+    );
+    assert_eq!(
+        house.pointer("/range/start/character"),
+        Some(&json!(0)),
+        "{diagnostics}"
+    );
+    server.close();
+}
+
+#[test]
+fn lsp_publishes_multiple_recovered_errors_and_keeps_symbols() {
+    let mut server = Server::start();
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"capabilities": {}}
+    }));
+    let _ = server.until(|message| message.get("id") == Some(&json!(1)));
+    server.send(&json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+
+    let uri = "file:///tmp/fugue-lsp-recovery.fugue";
+    let text = "module Room {\n    input broken: ;\n    input good: Signal<F64>;\n}\nsignal outside: Signal<F64> = ;\nsignal after: Signal<F64> = 0.0;\n";
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+            "textDocument": {
+                "uri": uri,
+                "languageId": "fugue",
+                "version": 1,
+                "text": text
+            }
+        }
+    }));
+    let diagnostics = server
+        .until(|message| message.get("method") == Some(&json!("textDocument/publishDiagnostics")));
+    let errors = diagnostics
+        .pointer("/params/diagnostics")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    assert!(errors.len() >= 2, "{diagnostics}");
+    assert!(
+        errors
+            .iter()
+            .all(|diagnostic| diagnostic["code"] == "E_PARSE")
+    );
+    let lines = errors
+        .iter()
+        .filter_map(|diagnostic| {
+            diagnostic
+                .pointer("/range/start/line")
+                .and_then(Value::as_u64)
+        })
+        .collect::<Vec<_>>();
+    assert!(lines.contains(&1), "{diagnostics}");
+    assert!(lines.contains(&4), "{diagnostics}");
+
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "textDocument/documentSymbol",
+        "params": {"textDocument": {"uri": uri}}
+    }));
+    let symbols = server.until(|message| message.get("id") == Some(&json!(2)));
+    let names = symbols
+        .pointer("/result")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|symbol| symbol.get("name").and_then(Value::as_str))
+        .collect::<Vec<_>>();
+    assert!(names.contains(&"Room"), "{symbols}");
+    assert!(names.contains(&"after"), "{symbols}");
+    server.close();
+}
+
+#[test]
+fn lsp_reports_package_manifest_failures_as_contextual_diagnostics() {
+    let root = std::env::temp_dir().join(format!("fugue-lsp-badmanifest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("fugue.toml"), "[package\nname = \"bad\"\n").unwrap();
+    let mut server =
+        Server::start_with(&["--package".to_owned(), format!("bad={}", root.display())]);
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"capabilities": {}}
+    }));
+    let _ = server.until(|message| message.get("id") == Some(&json!(1)));
+    server.send(&json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+    let uri = "file:///tmp/fugue-lsp-package-error.fugue";
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+            "textDocument": {
+                "uri": uri,
+                "languageId": "fugue",
+                "version": 1,
+                "text": "signal x: Signal<F64> = 0.0;\n"
+            }
+        }
+    }));
+    let diagnostics = server
+        .until(|message| message.get("method") == Some(&json!("textDocument/publishDiagnostics")));
+    let _ = std::fs::remove_dir_all(&root);
+    let error = diagnostics
+        .pointer("/params/diagnostics")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|diagnostic| diagnostic["code"] == "E_PACKAGE")
+        .expect("package diagnostic");
+    assert!(
+        error["message"].as_str().unwrap().contains("fugue.toml"),
+        "{diagnostics}"
+    );
     server.close();
 }

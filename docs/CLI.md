@@ -539,7 +539,11 @@ fugue lsp --package-root lib/fugue/std
 The editor client is in `editors/vscode`. It is still intentionally small:
 workspace symbols, package-module go-to-definition, rename, semantic tokens and
 incremental synchronization are not implemented yet. The server publishes
-warnings and errors after open/change/save and clears diagnostics on close.
+warnings and errors after open/change/save, uses exact source ranges for
+compiler, validator and runtime diagnostics, includes recovered parser errors
+while preserving document symbols/hover/definition on the partial AST, and
+reports diagnostics for other files with contextual `file:line:column` text.
+It clears diagnostics on close.
 
 ### Exit codes
 
@@ -613,11 +617,13 @@ lowering emits an `E_UNSUPPORTED_*` diagnostic.
 
 Diagnostic JSON objects across `check --json` and `run --json` use a shared
 shape: `severity`, `code`, `message` and an optional `location` with 1-based
-`file`, `line`, `column`, `end_line` and `end_column`. Stable codes, messages,
-ordering and exit codes are unchanged by locations. Text output prints the
-location line and source/caret context after the primary message when known;
-locations are omitted or `null` when unavailable. Package-manifest and lockfile
-errors report the file and line/column of the relevant entry when known.
+`file`, `line`, `column`, `end_line` and `end_column` (the end position is
+exclusive). Stable codes, messages, ordering and exit codes are unchanged by
+locations. Text output prints the location line and source/caret context after
+the primary message when known; locations are omitted or `null` when unavailable.
+Package-manifest and lockfile errors report the file and line/column of the
+relevant entry when known; package-load diagnostics in `check --json` use the
+same object shape and may also carry a `file` field when only the path is known.
 
 ## 4. Diagnostic families
 
@@ -692,9 +698,6 @@ trip, plus registry and package introspection output.
   diagnostics and whole-document formatting. Deployment commands are in
   §9, with a step-by-step guide in [`docs/DEPLOYMENT.md`](DEPLOYMENT.md).
 * Canonical graph artifact serialization; `build --json` is a summary.
-* Complete parser error recovery.
-* `OperatorInstance::source` metadata population; diagnostic spans are already
-  preserved and rendered.
 * Production CLI packaging, shell installation and credential handling.
 
 ## 8. Native modules and Cargo hosts

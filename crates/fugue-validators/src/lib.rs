@@ -270,9 +270,11 @@ pub fn validate_with_limits(
                     args,
                     limits,
                     &mut diagnostics,
-                    graph,
-                    assets,
-                    fallback,
+                    ValidatorContext {
+                        graph,
+                        assets,
+                        fallback,
+                    },
                 );
             }
         } else {
@@ -286,13 +288,21 @@ pub fn validate_with_limits(
                 args,
                 limits,
                 &mut diagnostics,
-                graph,
-                assets,
-                declaration.source.clone(),
+                ValidatorContext {
+                    graph,
+                    assets,
+                    fallback: declaration.source.clone(),
+                },
             );
         }
     }
     diagnostics
+}
+
+struct ValidatorContext<'a> {
+    graph: &'a Graph,
+    assets: &'a [CompiledAsset],
+    fallback: Option<SourceSpan>,
 }
 
 fn run_validator(
@@ -301,17 +311,16 @@ fn run_validator(
     args: Vec<PureValue>,
     limits: &EvalLimits,
     diagnostics: &mut Vec<ValidationDiagnostic>,
-    graph: &Graph,
-    assets: &[CompiledAsset],
-    fallback: Option<SourceSpan>,
+    context: ValidatorContext<'_>,
 ) {
     let result = env.call(&declaration.package, &declaration.function, args, limits);
     match result {
         Ok(value) => match parse_diagnostics(value) {
             Ok(produced) => {
                 for item in produced {
-                    let location = resolve_target_location(&item.target, graph, assets)
-                        .or_else(|| fallback.clone());
+                    let location =
+                        resolve_target_location(&item.target, context.graph, context.assets)
+                            .or_else(|| context.fallback.clone());
                     diagnostics.push(diagnostic_at(item.code, item.message, location));
                 }
             }
@@ -321,7 +330,10 @@ fn run_validator(
                     "validator `{}` returned an invalid result: {message}",
                     declaration.name
                 ),
-                fallback.or_else(|| declaration.source.clone()),
+                context
+                    .fallback
+                    .clone()
+                    .or_else(|| declaration.source.clone()),
             )),
         },
         Err(error) => {
@@ -333,7 +345,10 @@ fn run_validator(
             diagnostics.push(diagnostic_at(
                 code,
                 format!("validator `{}` failed: {error}", declaration.name),
-                fallback.or_else(|| declaration.source.clone()),
+                context
+                    .fallback
+                    .clone()
+                    .or_else(|| declaration.source.clone()),
             ));
         }
     }

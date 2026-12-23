@@ -504,7 +504,7 @@ The binding is a draft capability reference until deployment validation and auth
 
 ## 20. Diagnostics, source locations and recovery
 
-**Status:** specified by 19.1; implemented across 19.2–19.6.
+**Status — implemented.**
 
 ### 20.1 Source locations
 
