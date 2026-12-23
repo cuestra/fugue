@@ -1,6 +1,7 @@
 import {themes as prismThemes} from 'prism-react-renderer';
 import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
+import remarkExampleCode from './plugins/remark-example-code.mjs';
 
 // This runs in Node.js - don't use client-side code here (browser APIs, JSX...).
 const config: Config = {
@@ -39,6 +40,8 @@ const config: Config = {
           routeBasePath: '/',
           // The repository is private, so public pages must not link to source.
           editUrl: undefined,
+          // Transclude canonical examples with ```fugue file="examples/...".
+          remarkPlugins: [remarkExampleCode],
         },
         blog: false,
         theme: {

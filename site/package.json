@@ -10,6 +10,8 @@
     "swizzle": "docusaurus swizzle",
     "clear": "docusaurus clear",
     "serve": "docusaurus serve",
+    "check:snippets": "node scripts/check-snippets.mjs",
+    "test:snippets": "node --test scripts/remark-example-code.test.mjs",
     "typecheck": "tsc"
   },
   "packageManager": "pnpm@10.33.2",

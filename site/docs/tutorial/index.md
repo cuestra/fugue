@@ -26,6 +26,24 @@ the first chapter starts by building `fugue` from a source checkout.
 
 :::
 
-While the tutorial is in progress, see the [language reference](/reference/)
+While the tutorial chapters are in progress, see the [language reference](/reference/)
 for the implemented language subset or the [cookbook](/cookbook/) for
 task-focused recipes.
+
+## Reference project
+
+The completed project lives at `examples/tutorial/presence-thunder/`. It uses
+the `presence`, `time` and `audio.player` pieces from the chapters and adds
+four virtual-time tests.
+
+Run it from the repository root:
+
+```bash
+cargo run -q -p fugue-cli --bin fugue -- test examples/tutorial/presence-thunder/presence_thunder.fugue
+cargo run -q -p fugue-cli --bin fugue -- run examples/tutorial/presence-thunder/presence_thunder.fugue --virtual
+```
+
+The show logic below is read directly from the canonical project file:
+
+```fugue file="examples/tutorial/presence-thunder/presence_thunder.fugue" lines="13-46"
+```
