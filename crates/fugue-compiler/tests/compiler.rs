@@ -1490,3 +1490,37 @@ let a = Level { initial: calc::twice(2.0); };
         Some(&fugue_ir::ParamValue::F64(8.0))
     );
 }
+
+#[test]
+fn multiple_parse_errors_are_reported_without_lowering() {
+    let source = r#"
+module Room {
+    input broken: ;
+    input good: Signal<F64>;
+}
+signal outside: Signal<F64> = ;
+"#;
+    let output = compile("fixture", source, &registry());
+    assert!(output.graph.is_none());
+    assert!(output.diagnostics.len() >= 2, "{:?}", output.diagnostics);
+    assert_eq!(
+        output
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "E_PARSE")
+            .count(),
+        output.diagnostics.len()
+    );
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.span.is_some())
+    );
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.message != "")
+    );
+}
