@@ -27,6 +27,8 @@ pub struct CompileDiagnostic {
     pub code: &'static str,
     pub message: String,
     pub span: Option<Span>,
+    /// Source location in the main file or a package file, when known.
+    pub location: Option<SourceSpan>,
 }
 
 impl CompileDiagnostic {
@@ -36,6 +38,7 @@ impl CompileDiagnostic {
             code,
             message: message.into(),
             span,
+            location: None,
         }
     }
 
@@ -45,7 +48,25 @@ impl CompileDiagnostic {
             code,
             message: message.into(),
             span,
+            location: None,
         }
+    }
+
+    fn with_location(mut self, location: Option<SourceSpan>) -> Self {
+        self.location = location;
+        self
+    }
+}
+
+fn source_span_in(source_map: &SourceMap, span: Span) -> SourceSpan {
+    let start = source_map.location(span.start);
+    let end = source_map.location(span.end.max(span.start));
+    SourceSpan {
+        file: source_map.file.clone(),
+        line: start.line,
+        column: start.column,
+        end_line: end.line,
+        end_column: end.column,
     }
 }
 
@@ -354,14 +375,14 @@ fn compile_source(
     let parsed = match parse_with_recovery(source) {
         Ok(parsed) => parsed,
         Err(error) => {
+            let location = source_span_in(&source_map, error.span);
             return CompileOutput {
                 source_map,
                 graph: None,
-                diagnostics: vec![CompileDiagnostic::error(
-                    error.code,
-                    error.message,
-                    Some(error.span),
-                )],
+                diagnostics: vec![
+                    CompileDiagnostic::error(error.code, error.message, Some(error.span))
+                        .with_location(Some(location)),
+                ],
                 assets: Vec::new(),
                 modules: Vec::new(),
                 schedules: Vec::new(),
@@ -369,14 +390,19 @@ fn compile_source(
         }
     };
     if !parsed.errors.is_empty() {
+        let diagnostics = parsed
+            .errors
+            .into_iter()
+            .map(|error| {
+                let location = source_span_in(&source_map, error.span);
+                CompileDiagnostic::error(error.code, error.message, Some(error.span))
+                    .with_location(Some(location))
+            })
+            .collect();
         return CompileOutput {
             source_map,
             graph: None,
-            diagnostics: parsed
-                .errors
-                .into_iter()
-                .map(|error| CompileDiagnostic::error(error.code, error.message, Some(error.span)))
-                .collect(),
+            diagnostics,
             assets: Vec::new(),
             modules: Vec::new(),
             schedules: Vec::new(),
@@ -399,14 +425,18 @@ fn compile_program(
     let modules = lowerer.modules;
     let schedules = lowerer.schedules;
     for error in lowerer.pure.check_package("__program") {
-        diagnostics.push(CompileDiagnostic::error(
-            error.code,
-            match error.function {
-                Some(function) => format!("{} in `{function}`", error.message),
-                None => error.message,
-            },
-            error.span,
-        ));
+        let location = error.span.map(|span| source_span_in(&source_map, span));
+        diagnostics.push(
+            CompileDiagnostic::error(
+                error.code,
+                match error.function {
+                    Some(function) => format!("{} in `{function}`", error.message),
+                    None => error.message,
+                },
+                error.span,
+            )
+            .with_location(location),
+        );
     }
     let mut checked_packages = BTreeSet::new();
     for item in &program.items {
@@ -424,14 +454,20 @@ fn compile_program(
             package_env.add_native(function.clone());
         }
         for error in package_env.check_package(package) {
-            diagnostics.push(CompileDiagnostic::error(
-                error.code,
-                match &error.function {
-                    Some(function) => format!("{} in `{function}`", error.message),
-                    None => error.message,
-                },
-                error.span,
-            ));
+            let location = error
+                .span
+                .and_then(|span| packages.source_span(package, span));
+            diagnostics.push(
+                CompileDiagnostic::error(
+                    error.code,
+                    match &error.function {
+                        Some(function) => format!("{} in `{function}`", error.message),
+                        None => error.message,
+                    },
+                    error.span,
+                )
+                .with_location(location),
+            );
         }
     }
     let graph = if diagnostics
@@ -450,6 +486,7 @@ fn compile_program(
                     code: diagnostic.code,
                     message: diagnostic.message.clone(),
                     span: None,
+                    location: diagnostic.source.clone(),
                 }),
         );
         if diagnostics
@@ -4900,13 +4937,17 @@ impl<'r> Lowerer<'r> {
     }
 
     fn error(&mut self, code: &'static str, message: impl Into<String>, span: Span) {
-        self.diagnostics
-            .push(CompileDiagnostic::error(code, message, Some(span)));
+        let location = self.source_span(span);
+        self.diagnostics.push(
+            CompileDiagnostic::error(code, message, Some(span)).with_location(Some(location)),
+        );
     }
 
     fn warning(&mut self, code: &'static str, message: impl Into<String>, span: Span) {
-        self.diagnostics
-            .push(CompileDiagnostic::warning(code, message, Some(span)));
+        let location = self.source_span(span);
+        self.diagnostics.push(
+            CompileDiagnostic::warning(code, message, Some(span)).with_location(Some(location)),
+        );
     }
 }
 

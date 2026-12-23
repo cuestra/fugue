@@ -222,3 +222,76 @@ let gain = guest::Gain { value: level; };
     assert_eq!(main.file, "show.fugue");
     assert_eq!(main.line, 2);
 }
+
+#[test]
+fn compiler_and_package_diagnostics_carry_source_locations() {
+    let source = "signal level: Signal<F64> = 0.0;\nlet broken = missing.op(level);\n";
+    let output = compile_file_with_packages(
+        "fixture",
+        "show.fugue",
+        source,
+        &registry(),
+        &PackageRegistry::stdlib(),
+    );
+    let diagnostic = output
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E_UNKNOWN_OPERATOR")
+        .unwrap_or_else(|| panic!("{:?}", output.diagnostics));
+    let location = diagnostic.location.as_ref().expect("compiler location");
+    assert_eq!(location.file, "show.fugue");
+    assert_eq!(location.line, 2);
+    assert!(location.column >= 14, "{location:?}");
+    assert_eq!(location.end_line, 2);
+    assert!(location.end_column > location.column, "{location:?}");
+
+    let mut packages = PackageRegistry::stdlib();
+    packages
+        .register_source_package_files(
+            "guest",
+            &[(
+                "guest/gain.fugue".to_owned(),
+                "fn bad() -> F64 { \"no\" }\n".to_owned(),
+            )],
+        )
+        .unwrap();
+    let output = compile_file_with_packages(
+        "fixture",
+        "show.fugue",
+        "import guest;\nnode foh;\n",
+        &registry(),
+        &packages,
+    );
+    let diagnostic = output
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E_PURE_TYPE")
+        .unwrap_or_else(|| panic!("{:?}", output.diagnostics));
+    let location = diagnostic.location.as_ref().expect("package location");
+    assert_eq!(location.file, "guest/gain.fugue");
+    assert_eq!(location.line, 1);
+}
+
+#[test]
+fn core_validation_diagnostics_resolve_sources_from_the_graph() {
+    let source = "signal level: Signal<F64> = 0.0;\nlet doubled = test.mul2(level);\n";
+    let output = compile_file_with_packages(
+        "fixture",
+        "show.fugue",
+        source,
+        &registry(),
+        &PackageRegistry::stdlib(),
+    );
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let mut graph = output.graph.unwrap();
+    graph.edges[0].to.port = "missing".to_owned();
+    let report = fugue_ir::validate(&graph);
+    let diagnostic = report
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E_UNKNOWN_PORT")
+        .unwrap_or_else(|| panic!("{:?}", report.diagnostics));
+    let location = diagnostic.source.as_ref().expect("validation location");
+    assert_eq!(location.file, "show.fugue");
+    assert_eq!(location.line, 2);
+}

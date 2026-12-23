@@ -9,7 +9,7 @@
 use std::fmt;
 
 use fugue_ir::{
-    Endpoint, Epoch, HandlerId, OperatorId, Severity, Tag, TypeSchema, ValidationReport,
+    Endpoint, Epoch, HandlerId, OperatorId, Severity, SourceSpan, Tag, TypeSchema, ValidationReport,
 };
 use fugue_sdk::OperatorError;
 
@@ -385,6 +385,7 @@ pub struct RuntimeDiagnostic {
     pub message: String,
     pub operator: Option<OperatorId>,
     pub tag: Option<Tag>,
+    pub source: Option<SourceSpan>,
 }
 
 impl fmt::Display for RuntimeDiagnostic {

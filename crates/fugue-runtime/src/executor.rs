@@ -385,6 +385,8 @@ impl Executor {
                     message: cycle.to_string(),
                     operator: None,
                     edge: None,
+                    handler: None,
+                    source: None,
                 });
                 report
             })
@@ -1298,6 +1300,7 @@ impl Executor {
                 if let Err(error) = self.evaluate_op(index, tag) {
                     // A fault discards the whole transaction: staged writes are
                     // dropped, nothing commits and no effect is queued.
+                    let source = self.graph.source_of_operator(&self.ops[index].id).cloned();
                     self.push_diagnostic(RuntimeDiagnostic {
                         severity: Severity::Error,
                         code: "E_OPERATOR_FAULT",
@@ -1307,6 +1310,7 @@ impl Executor {
                         ),
                         operator: Some(self.ops[index].id.clone()),
                         tag: Some(tag),
+                        source,
                     });
                     self.discard_pending();
                     return Err(error);
@@ -1920,12 +1924,14 @@ impl Executor {
                             source,
                         } = &error
                         {
+                            let location = self.graph.source_of_handler(id).cloned();
                             self.push_diagnostic(RuntimeDiagnostic {
                                 severity: Severity::Error,
                                 code: "E_HANDLER_FAULT",
                                 message: format!("handler `{id}` failed: {source}"),
                                 operator: None,
                                 tag: Some(self.tag),
+                                source: location,
                             });
                         }
                         return Err(error);
@@ -1962,12 +1968,14 @@ impl Executor {
         let tag = Tag::new(self.epoch, logical_ns, microstep);
         if let Err(error) = self.begin_cause(tag, cause) {
             if let ExecError::HandlerFault { handler, source } = &error {
+                let location = self.graph.source_of_handler(handler).cloned();
                 self.push_diagnostic(RuntimeDiagnostic {
                     severity: Severity::Error,
                     code: "E_HANDLER_FAULT",
                     message: format!("handler `{handler}` failed: {source}"),
                     operator: None,
                     tag: Some(tag),
+                    source: location,
                 });
             }
             self.discard_pending();

@@ -2413,3 +2413,62 @@ fn preflight_uses_custom_venue_package() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn check_json_reports_compiler_locations_and_ok_state() {
+    let source = "signal level: Signal<F64> = 0.0;\nlet broken = missing.op(level);\n";
+    let (code, stdout, stderr) = run(&["check", "-", "--json"], Some(source));
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    let value: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["ok"], false);
+    let diagnostic = &value["diagnostics"][0];
+    assert_eq!(diagnostic["severity"], "error");
+    assert_eq!(diagnostic["code"], "E_UNKNOWN_OPERATOR");
+    assert_eq!(diagnostic["location"]["file"], "<stdin>");
+    assert_eq!(diagnostic["location"]["line"], 2);
+    assert!(diagnostic["location"]["column"].as_u64().unwrap() >= 14);
+    assert!(
+        diagnostic["location"]["end_column"].as_u64().unwrap()
+            > diagnostic["location"]["column"].as_u64().unwrap()
+    );
+
+    let valid = "signal level: Signal<F64> = 0.0;\nlet clamped = demo.clamp(level);\n";
+    let (code, stdout, stderr) = run(&["check", "-", "--json"], Some(valid));
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let value: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["ok"], true);
+    assert!(value["diagnostics"].as_array().is_some());
+}
+
+#[test]
+fn runtime_failures_report_source_locations_in_text_and_json() {
+    let source = r#"import time;
+let cmd = demo.command();
+event go: Event<Unit> = time::after(1s);
+on go {
+    let bad = 1 / 0;
+    cmd.set(level: 0.0);
+}
+"#;
+    let (code, stdout, stderr) = run(&["run", "-", "--virtual", "--advance", "2s"], Some(source));
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("E_HANDLER_FAULT"), "{stdout}");
+    assert!(stdout.contains("--> <stdin>:4:1"), "{stdout}");
+    assert!(stdout.contains("on go {"), "{stdout}");
+
+    let (code, stdout, stderr) = run(
+        &["run", "-", "--virtual", "--advance", "2s", "--json"],
+        Some(source),
+    );
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    let value: Value = serde_json::from_str(&stdout).unwrap();
+    let diagnostic = value["diagnostics"]
+        .as_array()
+        .and_then(|items| items.first())
+        .expect("runtime diagnostic");
+    assert_eq!(diagnostic["code"], "E_HANDLER_FAULT");
+    assert_eq!(diagnostic["location"]["file"], "<stdin>");
+    assert_eq!(diagnostic["location"]["line"], 4);
+    assert_eq!(diagnostic["location"]["column"], 1);
+    assert!(diagnostic["location"]["end_line"].as_u64().unwrap() >= 7);
+}
