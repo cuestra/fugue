@@ -80,7 +80,9 @@ the section landing page and the sidebar category link.
 
 ## Deployment
 
-The intended deployment target is GitHub Pages at
-<https://fugue.cuestra.io>. The workflow in `.github/workflows/docs.yml` and
-the custom-domain files are added separately; `static/.nojekyll` is already
-present for Pages.
+`.github/workflows/docs.yml` builds the site on pull requests that touch
+`site/` and deploys every relevant push to `main` to GitHub Pages at
+<https://fugue.cuestra.io>. `static/CNAME` pins the custom domain; the Pages
+site must stay configured with GitHub Actions as its build source and HTTPS
+enforced. The workflow runs on Node 22 with the pnpm version pinned in
+`package.json` and uses the frozen lockfile.
