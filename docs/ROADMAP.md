@@ -223,6 +223,31 @@ deployment leaves or restores the previous show.
 Shows across several nodes, clock synchronisation, device leases and live edits
 are not included.
 
+### 19 — Source-linked diagnostics and recovery
+
+**Contract:** [LANGUAGE_SPEC.md](LANGUAGE_SPEC.md) §20 and
+[CLI.md](CLI.md) §4. **Status — implemented.**
+
+**Goal:** diagnostics point at the source that caused them, and a broken edit
+reports all syntax problems without losing the rest of the file.
+
+* Extend source spans with end positions and populate source metadata through
+  compiler lowering, package files, edges, handlers, structures, declarations
+  and assets.
+* Resolve compiler, core-validation, planner and runtime diagnostics to source
+  locations in text, JSON and LSP without changing stable codes, messages or
+  ordering.
+* Add optional `check::Diagnostic.target` targeting and source locations for
+  validator, manifest, lock and package failures.
+* Recover at item, member, statement, action, test, match and constructor
+  boundaries; report multiple syntax errors, skip semantic lowering on invalid
+  syntax, and keep partial AST editor features working.
+
+**Done when:** malformed edits show multiple ranged diagnostics with symbols
+intact, and compiler, planner, runtime, validator and package failures identify
+their originating file and line in CLI text, JSON and LSP. Existing stable
+codes, messages, ordering and exit codes remain unchanged.
+
 ## 5. Deliberately not scheduled
 
 | Feature | Reconsider when |
@@ -241,6 +266,8 @@ are not included.
 14 typed boundary --> 15 library language --> 17 domain rules
         |
         +-----------> 16 Cargo-backed packages --> 18 deployment
+
+19 source-linked diagnostics and recovery
 ```
 
 Milestone 13 is first for its user value; 14 does not depend on it. Milestones

@@ -467,6 +467,9 @@ firing, cancellation on an early leave, and committed value observation;
 - `examples/cue-console.fugue` drives the interactive `cue::Player` through
   authorized UI commands and host events;
 - `tests/handlers.rs` checks atomic budget boundaries and records timings;
+- source metadata tests cover main-file and package-file ranges, compiler/
+  validator/package locations, and multi-error parser recovery with partial AST;
+  CLI text/JSON and LSP tests cover exact ranges and contextual file details;
 - existing control, audio and CLI tests remain green.
 
 ### Diagnostics and source locations
@@ -493,8 +496,8 @@ continues to reject invalid source.
 - package digests, registry-backed artifact discovery and resolving multiple
   versions of one package name in a single compilation;
 - generic constructors from arbitrary packages;
-- record defaults and optional fields, runtime records as graph ports,
-  auto-follow state updates, and runtime action values;
+- runtime records as graph ports, auto-follow state updates, and runtime action
+  values;
 - `Stream`/UI/spatial package libraries;
 - native package manifests and registry-backed package artifacts; native pure
   functions are statically registered and `fugue-cli` still provides the demo

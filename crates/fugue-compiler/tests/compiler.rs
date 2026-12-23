@@ -1521,6 +1521,6 @@ signal outside: Signal<F64> = ;
         output
             .diagnostics
             .iter()
-            .all(|diagnostic| diagnostic.message != "")
+            .all(|diagnostic| !diagnostic.message.is_empty())
     );
 }
