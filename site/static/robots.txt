@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://fugue.cuestra.io/sitemap.xml

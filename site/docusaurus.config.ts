@@ -69,6 +69,16 @@ const config: Config = {
   ],
 
   themeConfig: {
+    image: 'img/social-card.png',
+    metadata: [
+      {name: 'author', content: 'Cuestra'},
+      {
+        name: 'keywords',
+        content:
+          'Fugue, show control, dataflow, installations, language reference, tutorial, cookbook, Cuestra',
+      },
+      {name: 'theme-color', content: '#0b1220'},
+    ],
     colorMode: {
       defaultMode: 'light',
       respectPrefersColorScheme: true,

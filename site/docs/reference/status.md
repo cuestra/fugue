@@ -13,10 +13,10 @@ pages can describe one consistent surface.
 
 :::caution[Draft documents are not the reference]
 
-`docs/LANGUAGE_SPEC.md` and `docs/DESIGN.md` in the source repository describe
-a wider proposed language. Their examples are design material, not a guarantee
-that the current compiler accepts a construct. The public reference documents
-only behaviour implemented in the compiler and CLI.
+The source repository's internal design drafts describe a wider proposed
+language. Their examples are design material, not a guarantee that the current
+compiler accepts a construct. The public reference documents only behaviour
+implemented in the compiler and CLI.
 
 :::
 

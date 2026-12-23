@@ -4,6 +4,27 @@ A Rust-native runtime for distributed, time-aware, heterogeneous dataflow:
 show control, installations, audio, video, device orchestration. The design and
 the language are drafted in `docs/`.
 
+## Documentation
+
+Public documentation is at **<https://fugue.cuestra.io>**, with a hands-on
+tutorial, the implemented-language reference and a runnable cookbook.
+
+The Docusaurus site lives in [`site/`](site/README.md). Contributor
+instructions, local preview, snippet transclusion rules and CI checks are in
+[`site/README.md`](site/README.md). Run the docs checks from the repository
+root:
+
+```sh
+pnpm --dir site install --frozen-lockfile
+pnpm --dir site test:snippets
+pnpm --dir site check:snippets
+pnpm --dir site typecheck
+pnpm --dir site build
+pnpm --dir site test:docs-guards
+cargo build -p fugue-cli --bin fugue --locked
+pnpm --dir site check:examples
+```
+
 This repository requires Rust 1.97.1 or newer. It has **milestones 1–6 of
 `docs/DESIGN.md` §18 complete**, plus
 the Milestone 7 spatial subset: Fugue transforms/aim, scene validation, virtual
@@ -81,6 +102,7 @@ crates/fugue-viz       Bevy-backed read-only scene viewport with SVG/HTML export
 crates/fugue-demo      audio/lighting and scheduled-playback fixtures, children and tests
 examples/*.fugue       runnable text-frontend examples; see examples/README.md
 examples/assets/       small example assets, including the spatial glTF triangle
+site/                  public Docusaurus documentation site; see site/README.md
 docs/LANGUAGE_SPEC.md  language draft (0.3)
 docs/DESIGN.md         technical design draft (0.3)
 docs/SEMANTICS.md      executor semantics: the decisions the drafts leave open
