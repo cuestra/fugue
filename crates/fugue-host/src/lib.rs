@@ -30,7 +30,7 @@ use fugue_compiler::{
     CompileDiagnostic, CompileOutput, ScheduledAction, SourceMap, compile_file_with_packages,
     format_source,
 };
-use fugue_ir::{Duration, Endpoint, Graph, Severity, Value};
+use fugue_ir::{Duration, Endpoint, Graph, Severity, SourceSpan, Value};
 use fugue_media::AudioSummary;
 use fugue_runtime::{EffectRecord, Executor, RuntimeDiagnostic};
 use fugue_sdk::Registry;
@@ -385,8 +385,6 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
 
     match command.as_str() {
         "check" => {
-            render_diagnostics(&output);
-            render_validator_diagnostics(&validator_diagnostics);
             let errors = output.has_errors()
                 || !validator_diagnostics.is_empty()
                 || (deny_warnings
@@ -394,6 +392,24 @@ pub fn run_with_registry(args: &[String], registry: Registry) -> Result<ExitCode
                         .diagnostics
                         .iter()
                         .any(|diagnostic| diagnostic.severity == Severity::Warning));
+            if json {
+                let mut diagnostics = output
+                    .diagnostics
+                    .iter()
+                    .map(compile_diagnostic_json)
+                    .collect::<Vec<_>>();
+                diagnostics.extend(validator_diagnostics.iter().map(validator_diagnostic_json));
+                println!(
+                    "{}",
+                    json!({
+                        "ok": !errors,
+                        "diagnostics": diagnostics,
+                    })
+                );
+            } else {
+                render_diagnostics(&output);
+                render_validator_diagnostics(&validator_diagnostics);
+            }
             Ok(if errors {
                 ExitCode::from(1)
             } else {
@@ -812,6 +828,8 @@ fn format_command(path: &str, source: &str, check: bool) -> Result<ExitCode, Str
         Err(error) => {
             let file = if path == "-" { "<stdin>" } else { path };
             let source_map = SourceMap::new(file, source);
+            let start = source_map.location(error.span.start);
+            let end = source_map.location(error.span.end.max(error.span.start));
             render_diagnostic(
                 &source_map,
                 &CompileDiagnostic {
@@ -819,6 +837,13 @@ fn format_command(path: &str, source: &str, check: bool) -> Result<ExitCode, Str
                     code: error.code,
                     message: error.message,
                     span: Some(error.span),
+                    location: Some(SourceSpan {
+                        file: source_map.file.clone(),
+                        line: start.line,
+                        column: start.column,
+                        end_line: end.line,
+                        end_column: end.column,
+                    }),
                 },
             );
             return Ok(ExitCode::from(1));
@@ -873,6 +898,76 @@ fn render_validator_diagnostics(diagnostics: &[validators::ValidationDiagnostic]
     }
 }
 
+fn severity_name(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+        Severity::Info => "info",
+    }
+}
+
+fn location_json(location: Option<&SourceSpan>) -> JsonValue {
+    match location {
+        Some(location) => json!({
+            "file": location.file,
+            "line": location.line,
+            "column": location.column,
+            "end_line": location.end_line,
+            "end_column": location.end_column,
+        }),
+        None => JsonValue::Null,
+    }
+}
+
+fn compile_diagnostic_json(diagnostic: &CompileDiagnostic) -> JsonValue {
+    json!({
+        "severity": severity_name(diagnostic.severity),
+        "code": diagnostic.code,
+        "message": diagnostic.message,
+        "location": location_json(diagnostic.location.as_ref()),
+    })
+}
+
+fn validator_diagnostic_json(diagnostic: &validators::ValidationDiagnostic) -> JsonValue {
+    json!({
+        "severity": "error",
+        "code": diagnostic.code,
+        "message": diagnostic.message,
+        "location": JsonValue::Null,
+    })
+}
+
+fn location_lines(location: &SourceSpan, source_map: &SourceMap) -> Vec<String> {
+    let mut lines = vec![format!(
+        "  --> {}:{}:{}",
+        location.file, location.line, location.column
+    )];
+    let line_text = if location.file == source_map.file {
+        source_map.line_text(location.line).map(str::to_owned)
+    } else {
+        std::fs::read_to_string(&location.file)
+            .ok()
+            .and_then(|text| {
+                text.lines()
+                    .nth(location.line.saturating_sub(1) as usize)
+                    .map(str::to_owned)
+            })
+    };
+    if let Some(line) = line_text {
+        lines.push("   |".to_owned());
+        lines.push(format!("{:>3} | {line}", location.line));
+        let width = if location.end_line == location.line {
+            location.end_column.saturating_sub(location.column).max(1) as usize
+        } else {
+            1
+        }
+        .clamp(1, 80);
+        let start = location.column.saturating_sub(1) as usize;
+        lines.push(format!("   | {}{}", " ".repeat(start), "^".repeat(width)));
+    }
+    lines
+}
+
 fn asset_root_for(path: &str, configured: Option<&str>) -> PathBuf {
     let root = configured
         .map(PathBuf::from)
@@ -889,13 +984,13 @@ fn asset_root_for(path: &str, configured: Option<&str>) -> PathBuf {
 }
 
 fn render_diagnostic(source_map: &SourceMap, diagnostic: &CompileDiagnostic) {
-    let severity = match diagnostic.severity {
-        Severity::Error => "error",
-        Severity::Warning => "warning",
-        Severity::Info => "info",
-    };
+    let severity = severity_name(diagnostic.severity);
     println!("{severity}[{}]: {}", diagnostic.code, diagnostic.message);
-    if let Some(span) = diagnostic.span {
+    if let Some(location) = &diagnostic.location {
+        for line in location_lines(location, source_map) {
+            println!("{line}");
+        }
+    } else if let Some(span) = diagnostic.span {
         let location = source_map.location(span.start);
         println!(
             "  --> {}:{}:{}",
@@ -1396,7 +1491,7 @@ fn run_graph(
                 eprintln!("fugue run: cannot start graph: {error}");
             }
         }
-        render_runtime_diagnostics(&session);
+        render_runtime_diagnostics(&session, &output.source_map, graph, options.json);
         return Ok(ExitCode::from(1));
     }
     let ui_runtime = if options.serve_ui {
@@ -1446,7 +1541,7 @@ fn run_graph(
     }
     if let Err(error) = send_new_effects(&mut session, &mut sinks, &mut all_effects) {
         eprintln!("fugue run: effect sink: {error}");
-        render_runtime_diagnostics(&session);
+        render_runtime_diagnostics(&session, &output.source_map, graph, options.json);
         return Ok(ExitCode::from(1));
     }
 
@@ -1460,7 +1555,7 @@ fn run_graph(
         if let Err(error) = session.inject_input_endpoint(&endpoint, value) {
             eprintln!("fugue run: cannot emit `{name}`: {error}");
             if matches!(&error, SessionError::Exec(_)) {
-                render_runtime_diagnostics(&session);
+                render_runtime_diagnostics(&session, &output.source_map, graph, options.json);
             }
             return Ok(ExitCode::from(1));
         }
@@ -1497,7 +1592,7 @@ fn run_graph(
         let end_ns = end_ns.unwrap_or(current);
         if let Err(error) = session.advance_to(Duration::from_nanos(end_ns)) {
             eprintln!("fugue run: cannot advance virtual time: {error}");
-            render_runtime_diagnostics(&session);
+            render_runtime_diagnostics(&session, &output.source_map, graph, options.json);
             return Ok(ExitCode::from(1));
         }
         if let Some(runtime) = &ui_runtime {
@@ -1509,7 +1604,7 @@ fn run_graph(
         }
         if let Err(error) = send_new_effects(&mut session, &mut sinks, &mut all_effects) {
             eprintln!("fugue run: effect sink: {error}");
-            render_runtime_diagnostics(&session);
+            render_runtime_diagnostics(&session, &output.source_map, graph, options.json);
             return Ok(ExitCode::from(1));
         }
     } else if let Err(error) = run_realtime(
@@ -1522,7 +1617,7 @@ fn run_graph(
         ui_runtime.as_ref(),
     ) {
         eprintln!("fugue run: real-time execution: {error}");
-        render_runtime_diagnostics(&session);
+        render_runtime_diagnostics(&session, &output.source_map, graph, options.json);
         return Ok(ExitCode::from(1));
     }
 
@@ -1557,7 +1652,7 @@ fn run_graph(
         print_run_json(graph, &session, output.schedules.len(), &all_effects);
     } else {
         print_run(graph, &session, output.schedules.len(), &all_effects);
-        render_runtime_diagnostics(&session);
+        render_runtime_diagnostics(&session, &output.source_map, graph, options.json);
     }
     Ok(if failed {
         ExitCode::from(1)
@@ -1772,14 +1867,38 @@ fn parse_duration(raw: &str) -> Option<Duration> {
     Some(Duration::from_nanos(nanos.round() as i64))
 }
 
-fn render_runtime_diagnostics(session: &SimulationSession) {
+fn render_runtime_diagnostics(
+    session: &SimulationSession,
+    source_map: &SourceMap,
+    graph: &Graph,
+    json_output: bool,
+) {
+    if json_output {
+        let diagnostics = session
+            .diagnostics()
+            .iter()
+            .map(json_diagnostic_value)
+            .collect::<Vec<_>>();
+        println!(
+            "{}",
+            json!({
+                "graph": graph.name,
+                "diagnostics": diagnostics,
+            })
+        );
+        return;
+    }
     for diagnostic in session.diagnostics() {
-        println!("{}", format_runtime_diagnostic(diagnostic));
+        println!("{}", format_runtime_diagnostic(diagnostic, source_map));
     }
 }
 
-fn format_runtime_diagnostic(diagnostic: &RuntimeDiagnostic) -> String {
-    diagnostic.to_string()
+fn format_runtime_diagnostic(diagnostic: &RuntimeDiagnostic, source_map: &SourceMap) -> String {
+    let mut lines = vec![diagnostic.to_string()];
+    if let Some(location) = &diagnostic.source {
+        lines.extend(location_lines(location, source_map));
+    }
+    lines.join("\n")
 }
 
 fn print_run(
@@ -1893,18 +2012,17 @@ fn json_effect(effect: &EffectRecord) -> String {
     )
 }
 
+fn json_diagnostic_value(diagnostic: &RuntimeDiagnostic) -> JsonValue {
+    json!({
+        "severity": severity_name(diagnostic.severity),
+        "code": diagnostic.code,
+        "message": diagnostic.message,
+        "location": location_json(diagnostic.source.as_ref()),
+    })
+}
+
 fn json_diagnostic(diagnostic: &RuntimeDiagnostic) -> String {
-    let severity = match diagnostic.severity {
-        Severity::Error => "error",
-        Severity::Warning => "warning",
-        Severity::Info => "info",
-    };
-    format!(
-        "{{\"severity\":{},\"code\":{},\"message\":{}}}",
-        json_string(severity),
-        json_string(diagnostic.code),
-        json_string(&diagnostic.message)
-    )
+    json_diagnostic_value(diagnostic).to_string()
 }
 
 fn json_value(value: Option<&Value>) -> String {

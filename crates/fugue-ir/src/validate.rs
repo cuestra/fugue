@@ -34,7 +34,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::graph::{Consistency, Direction, ExecutionClass, Graph, Trigger};
+use crate::graph::{Consistency, Direction, ExecutionClass, Graph, SourceSpan, Trigger};
 use crate::ids::{ClockId, EdgeId, HandlerId, OperatorId};
 use crate::schema::{TypeSchema, element_schema};
 
@@ -67,6 +67,9 @@ pub struct Diagnostic {
     pub message: String,
     pub operator: Option<OperatorId>,
     pub edge: Option<EdgeId>,
+    pub handler: Option<HandlerId>,
+    /// Source location resolved from the graph, when available.
+    pub source: Option<SourceSpan>,
 }
 
 impl Diagnostic {
@@ -77,6 +80,8 @@ impl Diagnostic {
             message: message.into(),
             operator: None,
             edge: None,
+            handler: None,
+            source: None,
         }
     }
 
@@ -87,6 +92,8 @@ impl Diagnostic {
             message: message.into(),
             operator: None,
             edge: None,
+            handler: None,
+            source: None,
         }
     }
 
@@ -97,6 +104,11 @@ impl Diagnostic {
 
     pub fn at_edge(mut self, edge: &EdgeId) -> Self {
         self.edge = Some(edge.clone());
+        self
+    }
+
+    pub fn at_handler(mut self, handler: &HandlerId) -> Self {
+        self.handler = Some(handler.clone());
         self
     }
 }
@@ -190,8 +202,35 @@ pub fn validate(graph: &Graph) -> ValidationReport {
     check_structures(graph, &mut report);
     check_exports(graph, &mut report);
     check_connectivity(graph, &mut report);
+    attach_sources(&mut report, graph);
 
     report
+}
+
+/// Populate source locations from the graph's non-semantic source metadata.
+pub fn attach_sources(report: &mut ValidationReport, graph: &Graph) {
+    for diagnostic in &mut report.diagnostics {
+        if diagnostic.source.is_some() {
+            continue;
+        }
+        diagnostic.source = diagnostic
+            .operator
+            .as_ref()
+            .and_then(|id| graph.source_of_operator(id))
+            .or_else(|| {
+                diagnostic
+                    .edge
+                    .as_ref()
+                    .and_then(|id| graph.source_of_edge(id))
+            })
+            .or_else(|| {
+                diagnostic
+                    .handler
+                    .as_ref()
+                    .and_then(|id| graph.source_of_handler(id))
+            })
+            .cloned();
+    }
 }
 
 fn check_version(graph: &Graph, report: &mut ValidationReport) {

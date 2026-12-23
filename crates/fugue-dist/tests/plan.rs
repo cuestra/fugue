@@ -245,7 +245,19 @@ fn unplaced_operators_are_reported_with_their_ids() {
     builder
         .set_edge_timeout(&edge, Duration::from_millis(500))
         .unwrap();
-    let graph = builder.build().unwrap();
+    let mut graph = builder.build().unwrap();
+    graph
+        .operators
+        .iter_mut()
+        .find(|operator| operator.id.as_str() == "f")
+        .unwrap()
+        .source = Some(SourceSpan {
+        file: "show.fugue".to_owned(),
+        line: 4,
+        column: 2,
+        end_line: 4,
+        end_column: 12,
+    });
 
     let error = plan(&graph).expect_err("planning must fail");
     assert!(error.report.has_code("E_UNPLACED_OPERATOR"), "{error}");
@@ -256,6 +268,14 @@ fn unplaced_operators_are_reported_with_their_ids() {
         .filter_map(|diagnostic| diagnostic.operator.as_ref().map(|id| id.as_str()))
         .collect();
     assert_eq!(reported, vec!["f"]);
+    let diagnostic = error
+        .report
+        .errors()
+        .find(|diagnostic| diagnostic.code == "E_UNPLACED_OPERATOR")
+        .unwrap();
+    let source = diagnostic.source.as_ref().expect("planner source location");
+    assert_eq!(source.file, "show.fugue");
+    assert_eq!(source.line, 4);
 }
 
 #[test]
@@ -277,9 +297,27 @@ fn cross_node_delays_and_clocks_are_rejected() {
         .unwrap();
     builder.place_signal(&x, "A").unwrap();
     builder.place(&f, "B").unwrap();
-    let graph = builder.build().unwrap();
+    let mut graph = builder.build().unwrap();
+    graph.sources.edges.insert(
+        edge.clone(),
+        SourceSpan {
+            file: "show.fugue".to_owned(),
+            line: 6,
+            column: 5,
+            end_line: 6,
+            end_column: 20,
+        },
+    );
     let error = plan(&graph).expect_err("cross-node delay must fail");
     assert!(error.report.has_code("E_CROSS_NODE_DELAY"), "{error}");
+    let diagnostic = error
+        .report
+        .errors()
+        .find(|diagnostic| diagnostic.code == "E_CROSS_NODE_DELAY")
+        .unwrap();
+    let source = diagnostic.source.as_ref().expect("planner edge source");
+    assert_eq!(source.file, "show.fugue");
+    assert_eq!(source.line, 6);
 
     let mut builder = GraphBuilder::new("clocked", &registry);
     builder.declare_node("A").unwrap();

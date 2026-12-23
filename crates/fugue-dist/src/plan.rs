@@ -1176,12 +1176,14 @@ pub fn plan(graph: &Graph) -> Result<DeploymentPlan, PlanError> {
     }
 
     if !report.is_ok() {
+        fugue_ir::attach_sources(&mut report, graph);
         return Err(PlanError { report });
     }
 
     check_remote_edges(graph, &node_of, &mut report);
     check_handlers(graph, &node_of, &mut report);
     if !report.is_ok() {
+        fugue_ir::attach_sources(&mut report, graph);
         return Err(PlanError { report });
     }
 
@@ -1212,14 +1214,17 @@ fn check_action_nodes(
             continue;
         };
         if event_node != target_node {
-            report.push(Diagnostic::error(
-                "E_HANDLER_CROSS_NODE",
-                format!(
-                    "handler `{handler}` event is on `{event_node}` but action target `{}` is on \
-                     `{target_node}`; cross-node handlers are not implemented",
-                    action.target
-                ),
-            ));
+            report.push(
+                Diagnostic::error(
+                    "E_HANDLER_CROSS_NODE",
+                    format!(
+                        "handler `{handler}` event is on `{event_node}` but action target `{}` is on \
+                         `{target_node}`; cross-node handlers are not implemented",
+                        action.target
+                    ),
+                )
+                .at_handler(handler),
+            );
         }
     }
 }

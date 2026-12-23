@@ -35,7 +35,7 @@ pub use ids::{ClockId, EdgeId, HandlerId, ModuleName, NodeName, OperatorId, Orig
 pub use schema::{Schema, TypeSchema, element_schema};
 pub use tag::{Duration, Epoch, Tag};
 pub use update::Update;
-pub use validate::{Diagnostic, Severity, ValidationReport, validate};
+pub use validate::{Diagnostic, Severity, ValidationReport, attach_sources, validate};
 pub use value::Value;
 
 /// Version of the IR schema. Bump when the canonical representation changes in
