@@ -561,5 +561,9 @@ checks its scrutinee once and evaluates only the selected arm. Pure tests use
 the same checker and evaluator with no executor, clock or host capability.
 Timed tests (`using virtual`) instead compile the file graph and run each test
 on a fresh deterministic `SimulationSession` with virtual time, in-memory
-effects and mock inputs, never physical I/O. `fugue test` fails closed on
-compile diagnostics, false or failed assertions, runtime faults and pure errors.
+effects and mock inputs, never physical I/O. Temporal assertions (`assert
+eventually within D EXPR;` and `assert always for D EXPR;`) advance the full
+interval and evaluate committed output observations at the start and after
+every committed tag, including the endpoint; missing committed values never
+satisfy either predicate. `fugue test` fails closed on compile diagnostics,
+false or failed assertions, runtime faults and pure errors.

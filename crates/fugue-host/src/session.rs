@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 
 use fugue_compiler::{CompileOutput, PackageRegistry, ScheduledAction, compile_file_with_packages};
 use fugue_ir::{Duration, Endpoint, Graph, Tag, TypeSchema, Value, element_schema};
-use fugue_runtime::{EffectRecord, ExecError, Executor, RuntimeDiagnostic, Trace, TraceEvent};
+use fugue_runtime::{
+    CommitRecord, EffectRecord, ExecError, Executor, RuntimeDiagnostic, Trace, TraceEvent,
+};
 use fugue_sdk::{NativeModuleDescriptor, Registry};
 
 pub use crate::packages::MemoryPackage;
@@ -391,6 +393,11 @@ impl SimulationSession {
     /// The current committed value of one port, if it has one.
     pub fn committed(&self, endpoint: &Endpoint) -> Option<&Value> {
         self.executor.latest(endpoint)
+    }
+
+    /// Every observed committed change recorded so far, in commit order.
+    pub fn committed_history(&self) -> &[CommitRecord] {
+        self.executor.commit_records()
     }
 
     /// Tags that committed, in order.

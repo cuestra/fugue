@@ -1,0 +1,21 @@
+// Temporal assertions sample committed observations across an interval:
+//   fugue test examples/temporal-tests.fugue
+
+import time;
+
+signal level: Signal<F64> = 0.0;
+let clamped = demo.clamp(level);
+
+event boost: Event<Unit> = time::after(1s);
+on boost {
+    level.emit(1.0);
+}
+
+test "eventually sees a committed change within the interval" using virtual {
+    assert eventually within 2s clamped == 1.0;
+    assert clamped == 1.0;
+}
+
+test "always holds for the inclusive interval before a change" using virtual {
+    assert always for 999ms clamped <= 0.5;
+}

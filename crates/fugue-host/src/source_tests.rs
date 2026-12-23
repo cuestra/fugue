@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use fugue_compiler::ast::{BinaryOp, Expr, Item, Literal, TestBody, TestDecl, TestStmt};
 use fugue_compiler::pure::{EvalLimits, FunctionEnv, PureType, PureValue};
 use fugue_compiler::{CompileOutput, SourceMap, Span, compile_file_with_packages, parse};
-use fugue_ir::{Duration, Endpoint, Graph, Value, element_schema};
+use fugue_ir::{Duration, Endpoint, Graph, Tag, Value, element_schema};
 use fugue_runtime::{EffectRecord, TraceCause};
 use fugue_sdk::Registry;
 use serde_json::json;
@@ -61,6 +61,28 @@ impl VirtualFailure {
             trace_excerpt: Vec::new(),
         }
     }
+}
+
+#[derive(Clone)]
+struct Observation {
+    time: Duration,
+    tag: Option<Tag>,
+    values: BTreeMap<Endpoint, Value>,
+}
+
+impl Observation {
+    fn label(&self) -> String {
+        match &self.tag {
+            Some(tag) => format!("{} ({tag})", self.time),
+            None => format!("{}", self.time),
+        }
+    }
+}
+
+enum PredicateOutcome {
+    Satisfied,
+    False { detail: Option<String> },
+    Missing { endpoints: Vec<Endpoint> },
 }
 
 pub(crate) fn run(args: &[String], registry: &Registry) -> Result<ExitCode, String> {
@@ -539,7 +561,9 @@ fn execute_statement(
                         schema_to_pure_type(element_schema(&schema)).map_err(|message| {
                             VirtualFailure::at(*span, format!("emit `{name}`: {message}"))
                         })?;
-                    let mut context = RewriteContext::new(graph, session);
+                    let values = session.committed_values();
+                    let mut context =
+                        RewriteContext::new(graph, &values, session.now().to_string(), false);
                     let rewritten = context
                         .rewrite_expr(expression)
                         .map_err(|message| VirtualFailure::at(*span, message))?;
@@ -576,7 +600,8 @@ fn execute_statement(
             Ok(())
         }
         TestStmt::Assert { condition, span } => {
-            let mut context = RewriteContext::new(graph, session);
+            let values = session.committed_values();
+            let mut context = RewriteContext::new(graph, &values, session.now().to_string(), false);
             let rewritten = context
                 .rewrite_expr(condition)
                 .map_err(|message| VirtualFailure::at(*span, message))?;
@@ -704,7 +729,200 @@ fn execute_statement(
                 ),
             ))
         }
+        TestStmt::AssertEventuallyWithin {
+            duration,
+            condition,
+            span,
+        } => {
+            let duration =
+                duration_literal(duration).map_err(|message| VirtualFailure::at(*span, message))?;
+            let observations = observe_interval(session, duration, *span)?;
+            collect_effects(session, effects);
+            let start = observations.first().map(|o| o.time).unwrap_or(duration);
+            let end = observations.last().map(|o| o.time).unwrap_or(duration);
+            let predicate = source_text(source, condition.span());
+            let mut last = String::new();
+            for observation in &observations {
+                match evaluate_predicate(env, graph, observation, condition, *span)? {
+                    PredicateOutcome::Satisfied => return Ok(()),
+                    PredicateOutcome::False { detail } => {
+                        last = format!("at {}", observation.label());
+                        if let Some(detail) = detail {
+                            last.push_str(&format!(" ({detail})"));
+                        } else {
+                            last.push_str(" (predicate was false)");
+                        }
+                    }
+                    PredicateOutcome::Missing { endpoints } => {
+                        last = format!(
+                            "at {} (missing committed value for {})",
+                            observation.label(),
+                            missing_endpoints(&endpoints)
+                        );
+                    }
+                }
+            }
+            Err(VirtualFailure::at(
+                *span,
+                format!(
+                    "`eventually within {duration}` did not hold for `{predicate}` in {start}..={end}; last observation {last}"
+                ),
+            ))
+        }
+        TestStmt::AssertAlwaysFor {
+            duration,
+            condition,
+            span,
+        } => {
+            let duration =
+                duration_literal(duration).map_err(|message| VirtualFailure::at(*span, message))?;
+            let observations = observe_interval(session, duration, *span)?;
+            collect_effects(session, effects);
+            let predicate = source_text(source, condition.span());
+            for observation in &observations {
+                match evaluate_predicate(env, graph, observation, condition, *span)? {
+                    PredicateOutcome::Satisfied => {}
+                    PredicateOutcome::False { detail } => {
+                        let reason = detail.unwrap_or_else(|| "predicate was false".to_owned());
+                        return Err(VirtualFailure::at(
+                            *span,
+                            format!(
+                                "`always for {duration}` violated at {} for `{predicate}`: {reason}",
+                                observation.label()
+                            ),
+                        ));
+                    }
+                    PredicateOutcome::Missing { endpoints } => {
+                        return Err(VirtualFailure::at(
+                            *span,
+                            format!(
+                                "`always for {duration}` violated at {} for `{predicate}`: missing committed value for {}",
+                                observation.label(),
+                                missing_endpoints(&endpoints)
+                            ),
+                        ));
+                    }
+                }
+            }
+            Ok(())
+        }
     }
+}
+
+fn observe_interval(
+    session: &mut SimulationSession,
+    duration: Duration,
+    span: Span,
+) -> Result<Vec<Observation>, VirtualFailure> {
+    let start = session.now();
+    let history_start = session.committed_history().len();
+    let mut state = session.committed_values();
+    let mut observations = vec![Observation {
+        time: start,
+        tag: None,
+        values: state.clone(),
+    }];
+    session.advance_by(duration).map_err(|error| {
+        VirtualFailure::at(
+            span,
+            format!("cannot advance during temporal assertion: {error}"),
+        )
+    })?;
+    let end = session.now();
+    let mut current_tag: Option<Tag> = None;
+    for record in &session.committed_history()[history_start..] {
+        if current_tag.as_ref() != Some(&record.tag) {
+            if let Some(tag) = current_tag.take() {
+                observations.push(Observation {
+                    time: Duration::from_nanos(tag.logical_ns),
+                    tag: Some(tag),
+                    values: state.clone(),
+                });
+            }
+            current_tag = Some(record.tag);
+        }
+        state.insert(record.endpoint.clone(), record.value.clone());
+    }
+    if let Some(tag) = current_tag.take() {
+        observations.push(Observation {
+            time: Duration::from_nanos(tag.logical_ns),
+            tag: Some(tag),
+            values: state.clone(),
+        });
+    }
+    if observations
+        .last()
+        .is_none_or(|observation| observation.time != end)
+    {
+        observations.push(Observation {
+            time: end,
+            tag: None,
+            values: state,
+        });
+    }
+    Ok(observations)
+}
+
+fn evaluate_predicate(
+    env: &mut FunctionEnv,
+    graph: &Graph,
+    observation: &Observation,
+    condition: &Expr,
+    span: Span,
+) -> Result<PredicateOutcome, VirtualFailure> {
+    let mut context = RewriteContext::new(graph, &observation.values, observation.label(), true);
+    let rewritten = context
+        .rewrite_expr(condition)
+        .map_err(|message| VirtualFailure::at(span, message))?;
+    let checked = env
+        .check_expression(
+            "__program",
+            "assert",
+            context.locals.clone(),
+            &rewritten,
+            Some(&PureType::Bool),
+        )
+        .map_err(|error| {
+            VirtualFailure::at(span, format!("error[{}]: {}", error.code, error.message))
+        })?;
+    if !context.missing.is_empty() {
+        context.missing.sort();
+        context.missing.dedup();
+        return Ok(PredicateOutcome::Missing {
+            endpoints: context.missing,
+        });
+    }
+    let value = env
+        .eval_expression(&checked, &context.values, &EvalLimits::default())
+        .map_err(|error| {
+            VirtualFailure::at(span, format!("error[{}]: {}", error.code, error.message))
+        })?;
+    let passed = match value {
+        PureValue::Bool(value) => value,
+        other => {
+            return Err(VirtualFailure::at(
+                span,
+                format!(
+                    "assertion expression must be Bool, found {}",
+                    other.value_type().name()
+                ),
+            ));
+        }
+    };
+    if passed {
+        return Ok(PredicateOutcome::Satisfied);
+    }
+    let detail = describe_assert_failure(env, &rewritten, &context.locals, &context.values)
+        .map_err(|message| VirtualFailure::at(span, message))?;
+    Ok(PredicateOutcome::False { detail })
+}
+
+fn missing_endpoints(endpoints: &[Endpoint]) -> String {
+    endpoints
+        .iter()
+        .map(|endpoint| format!("port `{endpoint}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn collect_effects(session: &mut SimulationSession, effects: &mut Vec<EffectRecord>) {
@@ -713,17 +931,28 @@ fn collect_effects(session: &mut SimulationSession, effects: &mut Vec<EffectReco
 
 struct RewriteContext<'a> {
     graph: &'a Graph,
-    session: &'a SimulationSession,
+    values_at: &'a BTreeMap<Endpoint, Value>,
+    now: String,
+    allow_missing: bool,
+    missing: Vec<Endpoint>,
     locals: BTreeMap<String, PureType>,
     values: BTreeMap<String, PureValue>,
     next: usize,
 }
 
 impl<'a> RewriteContext<'a> {
-    fn new(graph: &'a Graph, session: &'a SimulationSession) -> Self {
+    fn new(
+        graph: &'a Graph,
+        values_at: &'a BTreeMap<Endpoint, Value>,
+        now: impl Into<String>,
+        allow_missing: bool,
+    ) -> Self {
         Self {
             graph,
-            session,
+            values_at,
+            now: now.into(),
+            allow_missing,
+            missing: Vec::new(),
             locals: BTreeMap::new(),
             values: BTreeMap::new(),
             next: 0,
@@ -741,14 +970,21 @@ impl<'a> RewriteContext<'a> {
                     .map(|port| port.schema.clone())
                     .ok_or_else(|| format!("port `{endpoint}` has no schema"))?;
                 let pure_type = schema_to_pure_type(element_schema(&schema))?;
-                let committed = self.session.committed(&endpoint).ok_or_else(|| {
-                    format!(
-                        "port `{endpoint}` has no committed value at {}",
-                        self.session.now()
-                    )
-                })?;
-                let pure_value = value_to_pure(committed)
-                    .ok_or_else(|| format!("port `{endpoint}` value is not a scalar"))?;
+                let committed = self.values_at.get(&endpoint).cloned();
+                let pure_value = match committed {
+                    Some(value) => value_to_pure(&value)
+                        .ok_or_else(|| format!("port `{endpoint}` value is not a scalar"))?,
+                    None if self.allow_missing => {
+                        self.missing.push(endpoint.clone());
+                        default_pure_value(&pure_type)
+                    }
+                    None => {
+                        return Err(format!(
+                            "port `{endpoint}` has no committed value at {}",
+                            self.now
+                        ));
+                    }
+                };
                 let local = format!("__fugue_port_{}", self.next);
                 self.next += 1;
                 self.locals.insert(local.clone(), pure_type);
@@ -942,6 +1178,18 @@ fn schema_to_pure_type(schema: &fugue_ir::TypeSchema) -> Result<PureType, String
         other => Err(format!(
             "port type `{other}` is not supported in test expressions"
         )),
+    }
+}
+
+fn default_pure_value(ty: &PureType) -> PureValue {
+    match ty {
+        PureType::Unit => PureValue::Unit,
+        PureType::Bool => PureValue::Bool(false),
+        PureType::I64 => PureValue::I64(0),
+        PureType::F64 => PureValue::F64(0.0),
+        PureType::String => PureValue::String(String::new()),
+        PureType::Duration => PureValue::Duration(Duration::from_nanos(0)),
+        _ => PureValue::Unit,
     }
 }
 

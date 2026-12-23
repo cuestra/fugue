@@ -89,7 +89,7 @@ fn rehearsal_package_is_canonically_formatted() {
 
 #[test]
 fn virtual_test_declarations_format_canonically() {
-    let messy = r#"test "timed" using virtual{emit start;advance 5s;assert x==1.0;assert effects count==2;assert effects order==["a","b"];assert no effects during 2s;}"#;
+    let messy = r#"test "timed" using virtual{emit start;advance 5s;assert x==1.0;assert effects count==2;assert effects order==["a","b"];assert no effects during 2s;assert eventually within 2s x==1.0;assert always for 500ms x<=1.0;}"#;
     let expected = r#"test "timed" using virtual {
     emit start;
     advance 5s;
@@ -100,6 +100,8 @@ fn virtual_test_declarations_format_canonically() {
         "b"
     ];
     assert no effects during 2s;
+    assert eventually within 2s x == 1.0;
+    assert always for 500ms x <= 1.0;
 }
 "#;
     let formatted = format_source(messy).unwrap();

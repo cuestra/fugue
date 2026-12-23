@@ -228,6 +228,16 @@ pub enum TestStmt {
         duration: Expr,
         span: Span,
     },
+    AssertEventuallyWithin {
+        duration: Expr,
+        condition: Expr,
+        span: Span,
+    },
+    AssertAlwaysFor {
+        duration: Expr,
+        condition: Expr,
+        span: Span,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
