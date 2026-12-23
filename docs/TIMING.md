@@ -165,7 +165,7 @@ version adds distribution printing.
 Run it with:
 
 ```sh
-cargo test -p fugue-lang-demo --test two_process_timing -- --nocapture
+cargo test -p fugue-lang-core --test two_process_timing -- --nocapture
 ```
 
 The M4 audio/lighting demo remains a separate test. No CI test opens an audio
@@ -185,11 +185,11 @@ device.
 ## 9. How to verify
 
 ```sh
-cargo test -p fugue-lang-clock
-cargo test -p fugue-lang-runtime
-cargo test -p fugue-lang-media
-cargo test -p fugue-lang-dist
-cargo test -p fugue-lang-demo --test two_process_timing -- --nocapture
+cargo test -p fugue-lang-core
+cargo test -p fugue-lang-core
+cargo test -p fugue-lang-core
+cargo test -p fugue-lang-core
+cargo test -p fugue-lang-core --test two_process_timing -- --nocapture
 cargo test --workspace
 ```
 

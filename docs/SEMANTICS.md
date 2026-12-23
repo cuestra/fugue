@@ -117,7 +117,7 @@ Three states must stay distinct, and §5 is emphatic about all three:
 
 Locally `NoChange` is derived from `staged_dirty`; over a remote edge it is the
 marker the sender puts on the wire. That is why the marker type lives in
-`fugue-lang-ir` rather than in the executor: a remote consumer has to be able to
+`fugue-lang-core` rather than in the executor: a remote consumer has to be able to
 receive "no change" as an explicit message, never as silence.
 
 `Value::equals` is the equality contract `changes()` is defined against (§5):

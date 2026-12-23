@@ -55,7 +55,7 @@ work. A separate regression test compares repeated runs with the Rust oracle
 under step and byte budgets proportional to the signal count.
 
 Run the manual benchmark with
-`cargo test -p fugue-lang-rehearsal --release rehearsal_timings -- --ignored --nocapture`.
+`cargo test -p fugue-lang-library --release rehearsal_timings -- --ignored --nocapture`.
 A Linux development run averaged 207 µs for 100 cold policy loads. Warm calls
 used 1,000 iterations for 0 and 8 signals and 50 for each larger size. Live
 measurements include the conversion of the observed map. Results vary by host.

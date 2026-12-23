@@ -138,4 +138,4 @@ and select it with `--package ui=house/ui`; no host rebuild is needed. Core
 
 ## Cargo-backed native host example
 
-`examples/native-host` is a standalone Cargo workspace using `fugue-lang-host` and `examples/fugue-semver-native` to provide the `semver_ext` native module. See its source package under `examples/native-host/packages/semver`.
+`examples/native-host` is a standalone Cargo workspace using `fugue-lang` and `examples/fugue-semver-native` to provide the `semver_ext` native module. See its source package under `examples/native-host/packages/semver`.

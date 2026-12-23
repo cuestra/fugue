@@ -1,0 +1,30 @@
+// Reusable finite sequence front-end.
+//
+// `expand` is elaboration-time: each step installs a start handler that
+// schedules its action relative to the start event. Starting again cancels the
+// previous invocation; stop cancels pending actions for this instance.
+
+record Step {
+    at: Duration;
+    action: Action;
+}
+
+module Sequence(steps: List<Step>) {
+    input start: Event<Unit>;
+    input stop: Event<Unit>;
+
+    // Starting again cancels the previous run: last start wins.
+    on start {
+        time::cancel_scope();
+    }
+
+    expand (index, step) in steps {
+        on start {
+            time::schedule_after(delay: step.at, action: step.action);
+        }
+    }
+
+    on stop {
+        time::cancel_scope();
+    }
+}

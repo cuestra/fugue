@@ -7,7 +7,7 @@ milestone-3 QUIC control carrier. This document records what the implementation
 does and every deliberate deferral. `docs/MILESTONE_4.md` is the plan and
 decision record; `docs/DISTRIBUTED.md` describes the control carrier underneath.
 
-The media layer is deliberately outside `fugue-lang-runtime`'s control executor.
+The media layer is deliberately outside `fugue-lang-core`'s control executor.
 Audio samples never enter the control transaction. The only media value that
 does is a bounded-rate RMS scalar on a normal consistent edge.
 
@@ -41,8 +41,8 @@ fugue-io (standalone OSC/sACN adapters)
 fugue-media + fugue-io + fugue-dist ← fugue-demo
 ```
 
-`fugue-lang-media` does not depend on `fugue-lang-dist`; the demo-layer bridge owns that
-combination. `fugue-lang-io` has no external dependencies.
+`fugue-lang-core` does not depend on `fugue-lang-core`; the demo-layer bridge owns that
+combination. `fugue-lang-core` has no external dependencies.
 
 ## 2. Asset store
 
@@ -154,7 +154,7 @@ Constraints and counters:
 No CI test opens a device. Manual playback example:
 
 ```sh
-cargo run -p fugue-lang-media --example cpal_play --features cpal-backend -- FILE.wav
+cargo run -p fugue-lang-core --example cpal_play --features cpal-backend -- FILE.wav
 ```
 
 On Linux the feature requires ALSA development headers. The example is a manual
@@ -247,9 +247,9 @@ effect contract.
 ```sh
 cargo test
 cargo test --workspace
-cargo test -p fugue-lang-media
-cargo test -p fugue-lang-io
-cargo test -p fugue-lang-demo --test two_process_audio -- --nocapture
+cargo test -p fugue-lang-core
+cargo test -p fugue-lang-core
+cargo test -p fugue-lang-core --test two_process_audio -- --nocapture
 ```
 
 The full default suite currently passes **120 integration tests and 2

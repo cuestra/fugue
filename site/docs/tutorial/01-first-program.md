@@ -38,7 +38,7 @@ cargo run -q -p fugue-lang --bin fugue -- --version
 ```
 
 ```text
-fugue 0.1.0
+fugue 0.1.1
 ```
 
 `cargo build` leaves the binary at `target/debug/fugue`. You can call that

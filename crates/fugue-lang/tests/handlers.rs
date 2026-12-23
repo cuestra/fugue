@@ -2,11 +2,11 @@
 
 use std::time::Instant;
 
-use fugue_compiler::compile;
-use fugue_ir::Endpoint;
-use fugue_runtime::Executor;
+use fugue_lang_core::compiler::compile;
+use fugue_lang_core::ir::Endpoint;
+use fugue_lang_core::runtime::Executor;
 
-fn graph() -> fugue_ir::Graph {
+fn graph() -> fugue_lang_core::ir::Graph {
     let source = r#"
 fn double(value: F64) -> F64 { value * 2.0 }
 module Keeper {
@@ -25,14 +25,14 @@ module Keeper {
 event go: Event<F64> = host::event();
 let k = Keeper { go: go; };
 "#;
-    let registry = fugue_demo::fixture::registry();
+    let registry = fugue_lang_core::demo::fixture::registry();
     let output = compile("handler-budget", source, &registry);
     assert!(!output.has_errors(), "{:?}", output.diagnostics);
     output.graph.expect("compiled graph")
 }
 
 fn executor() -> (Executor, Endpoint, Endpoint, Endpoint) {
-    let registry = fugue_demo::fixture::registry();
+    let registry = fugue_lang_core::demo::fixture::registry();
     let graph = graph();
     let go = Endpoint::new("go", "out");
     let count = Endpoint::new("k__count", "out");
@@ -51,8 +51,14 @@ fn handler_budget_boundaries_commit_nothing_and_leave_executor_usable() {
     exec.handler_limits_mut().max_steps = 0;
     let result = exec.emit(&go, 2.0);
     assert!(result.is_err(), "zero-step limit must fail");
-    assert_eq!(exec.latest(&count), Some(&fugue_ir::Value::F64(0.0)));
-    assert_eq!(exec.latest(&out), Some(&fugue_ir::Value::F64(0.0)));
+    assert_eq!(
+        exec.latest(&count),
+        Some(&fugue_lang_core::ir::Value::F64(0.0))
+    );
+    assert_eq!(
+        exec.latest(&out),
+        Some(&fugue_lang_core::ir::Value::F64(0.0))
+    );
     assert_eq!(exec.commits().len(), 2, "only the event tag committed");
     assert!(
         exec.diagnostics()
@@ -62,20 +68,38 @@ fn handler_budget_boundaries_commit_nothing_and_leave_executor_usable() {
 
     exec.handler_limits_mut().max_steps = 10_000;
     exec.emit(&go, 2.0).expect("executor remains usable");
-    assert_eq!(exec.latest(&count), Some(&fugue_ir::Value::F64(4.0)));
-    assert_eq!(exec.latest(&out), Some(&fugue_ir::Value::F64(4.0)));
+    assert_eq!(
+        exec.latest(&count),
+        Some(&fugue_lang_core::ir::Value::F64(4.0))
+    );
+    assert_eq!(
+        exec.latest(&out),
+        Some(&fugue_lang_core::ir::Value::F64(4.0))
+    );
 
     let (mut exec, go, count, out) = executor();
     exec.handler_limits_mut().max_bytes = 0;
     assert!(exec.emit(&go, 2.0).is_err());
-    assert_eq!(exec.latest(&count), Some(&fugue_ir::Value::F64(0.0)));
-    assert_eq!(exec.latest(&out), Some(&fugue_ir::Value::F64(0.0)));
+    assert_eq!(
+        exec.latest(&count),
+        Some(&fugue_lang_core::ir::Value::F64(0.0))
+    );
+    assert_eq!(
+        exec.latest(&out),
+        Some(&fugue_lang_core::ir::Value::F64(0.0))
+    );
 
     let (mut exec, go, count, out) = executor();
     exec.limits_mut().max_handler_actions = 0;
     assert!(exec.emit(&go, 2.0).is_err());
-    assert_eq!(exec.latest(&count), Some(&fugue_ir::Value::F64(0.0)));
-    assert_eq!(exec.latest(&out), Some(&fugue_ir::Value::F64(0.0)));
+    assert_eq!(
+        exec.latest(&count),
+        Some(&fugue_lang_core::ir::Value::F64(0.0))
+    );
+    assert_eq!(
+        exec.latest(&out),
+        Some(&fugue_lang_core::ir::Value::F64(0.0))
+    );
 
     // Find the exact step boundary for this fixture.
     let mut passing = None;
@@ -84,12 +108,24 @@ fn handler_budget_boundaries_commit_nothing_and_leave_executor_usable() {
         exec.handler_limits_mut().max_steps = limit;
         if exec.emit(&go, 2.0).is_ok() {
             passing = Some(limit);
-            assert_eq!(exec.latest(&count), Some(&fugue_ir::Value::F64(4.0)));
-            assert_eq!(exec.latest(&out), Some(&fugue_ir::Value::F64(4.0)));
+            assert_eq!(
+                exec.latest(&count),
+                Some(&fugue_lang_core::ir::Value::F64(4.0))
+            );
+            assert_eq!(
+                exec.latest(&out),
+                Some(&fugue_lang_core::ir::Value::F64(4.0))
+            );
             break;
         }
-        assert_eq!(exec.latest(&count), Some(&fugue_ir::Value::F64(0.0)));
-        assert_eq!(exec.latest(&out), Some(&fugue_ir::Value::F64(0.0)));
+        assert_eq!(
+            exec.latest(&count),
+            Some(&fugue_lang_core::ir::Value::F64(0.0))
+        );
+        assert_eq!(
+            exec.latest(&out),
+            Some(&fugue_lang_core::ir::Value::F64(0.0))
+        );
     }
     let passing = passing.expect("fixture fits a 200-step budget");
     assert!(passing > 0, "the fixture must consume at least one step");

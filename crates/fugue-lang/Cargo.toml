@@ -1,13 +1,13 @@
 [package]
 name = "fugue-lang"
-description = "Command-line frontend for Fugue."
+description = "Command-line frontend, reusable host and built-in libraries for the Fugue language."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
-repository.workspace = true
 
 [[bin]]
 name = "fugue"
@@ -15,34 +15,19 @@ path = "src/main.rs"
 
 [features]
 default = []
-cpal-backend = ["fugue-host/cpal-backend"]
+cpal-backend = ["fugue-lang-core/cpal-backend"]
 
 [dependencies]
-fugue-host = { workspace = true }
-fugue-compiler = { workspace = true }
-fugue-demo = { workspace = true }
-fugue-dist = { workspace = true }
-fugue-io = { workspace = true }
-fugue-ir = { workspace = true }
-fugue-pure = { workspace = true }
-fugue-media = { workspace = true }
-fugue-runtime = { workspace = true }
-fugue-scene = { workspace = true }
-fugue-sim = { workspace = true }
-fugue-lighting = { workspace = true }
-fugue-venue = { workspace = true }
-fugue-ui = { workspace = true }
-fugue-ui-web = { workspace = true }
-fugue-viz = { workspace = true }
-fugue-spatial = { workspace = true }
-fugue-sdk = { workspace = true }
+fugue-lang-core = { workspace = true }
+fugue-lang-library = { workspace = true }
+fugue-lang-viz = { workspace = true }
 semver = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
-tokio = { version = "1", features = ["rt-multi-thread", "io-std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "io-std", "signal", "time"] }
 tower-lsp-server = "0.23"
 
 [dev-dependencies]
-fugue-bundle = { workspace = true }
-fugue-rehearsal = { workspace = true, features = ["oracle"] }
+fugue-lang-library = { workspace = true, features = ["oracle"] }
 rcgen = "0.14"
