@@ -18,7 +18,17 @@ const sidebars: SidebarsConfig = {
       type: 'category',
       label: 'Language reference',
       link: {type: 'doc', id: 'reference/index'},
-      items: [],
+      items: [
+        'reference/status',
+        'reference/program-structure',
+        'reference/types',
+        'reference/expressions',
+        'reference/events-handlers',
+        'reference/modules-records',
+        'reference/packages',
+        'reference/time-testing',
+        'reference/diagnostics-cli',
+      ],
     },
     {
       type: 'category',
