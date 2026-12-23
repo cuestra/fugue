@@ -5,8 +5,7 @@
 // zero even if the previous sound has not finished.
 //
 // Run from the repository root:
-//   fugue run examples/one-shot-sound.fugue --package-root lib \
-//     --asset-root examples/assets --virtual
+//   fugue run examples/one-shot-sound.fugue --virtual
 
 import presence;
 import time;

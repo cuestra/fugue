@@ -2,13 +2,13 @@
 // logic.
 //
 // Check:
-//   fugue check examples/simple-lights.fugue --package-root lib
+//   fugue check examples/simple-lights.fugue
 // Simulate against the room venue:
 //   fugue sim examples/simple-lights.fugue --venue examples/venue-room.fugue \
-//     --asset-root examples/assets --package-root lib
+//     --asset-root examples/assets
 // Send real sACN frames to a loopback or console:
 //   fugue run examples/simple-lights.fugue --venue examples/venue-room.fugue \
-//     --asset-root examples/assets --package-root lib --virtual \
+//     --asset-root examples/assets --virtual \
 //     --sacn 127.0.0.1:5568
 
 import lighting;

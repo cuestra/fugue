@@ -1,8 +1,8 @@
 // Presence turns the sensor level into enter and leave events.
 //
 // Run from the repository root:
-//   cargo run -q -p fugue-lang --bin fugue -- check examples/tutorial/presence-thunder/03-events-and-presence.fugue
-//   cargo run -q -p fugue-lang --bin fugue -- run examples/tutorial/presence-thunder/03-events-and-presence.fugue --virtual --input sensor=1.0
+//   fugue check examples/tutorial/presence-thunder/03-events-and-presence.fugue
+//   fugue run examples/tutorial/presence-thunder/03-events-and-presence.fugue --virtual --input sensor=1.0
 
 import presence;
 

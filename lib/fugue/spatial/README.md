@@ -14,12 +14,12 @@ The canonical convention is right-handed, metres, +Z up. Angles at module
 boundaries are radians. Scene records are elaboration-only: dynamic properties
 are scalar signal ports referenced by name, not runtime records.
 
-Load the package explicitly while it is outside the standard-library search
-root:
+The bundled package resolves automatically; run these examples from the
+repository root:
 
 ```sh
-fugue check examples/spatial-transform.fugue --package-root lib
-fugue inspect examples/spatial-scene.fugue --package-root lib
+fugue check examples/spatial-transform.fugue
+fugue inspect examples/spatial-scene.fugue
 fugue sim examples/spatial-aim.fugue --virtual
 fugue viz examples/spatial-scene.fugue --output /tmp/stage.svg
 ```

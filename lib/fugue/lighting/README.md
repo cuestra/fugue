@@ -25,17 +25,18 @@ role and encodes from the device's dimmer or red/green/blue channels. The runtim
 from profile or patch data. `fugue check` validates every `lighting::Patch`
 footprint, profile mode, address range and pan/tilt limit.
 
-Load the package while it is outside the standard-library search root:
+The bundled package resolves automatically; run these examples from the
+repository root:
 
 ```sh
-fugue check examples/lighting-fixture.fugue --package-root lib
-fugue check examples/lighting-hybrid.fugue --package-root lib
-fugue sim examples/lighting-hybrid.fugue --package-root lib \
+fugue check examples/lighting-fixture.fugue
+fugue check examples/lighting-hybrid.fugue
+fugue sim examples/lighting-hybrid.fugue \
   --asset-root examples/assets --sacn 127.0.0.1:5568
 fugue preflight examples/simple-lights.fugue --venue examples/venue-room.fugue \
-  --asset-root examples/assets --package-root lib
+  --asset-root examples/assets
 fugue sim examples/simple-lights.fugue --venue examples/venue-room.fugue \
-  --asset-root examples/assets --package-root lib
+  --asset-root examples/assets
 ```
 
 The example profiles are `examples/assets/fixtures/spot.gdtf` and

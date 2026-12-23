@@ -1,7 +1,7 @@
 // A nested 2D transform and aim calculation written in the spatial package.
 //
 // Run:
-//   fugue check examples/spatial-transform.fugue --package-root lib
+//   fugue check examples/spatial-transform.fugue
 
 import spatial;
 
