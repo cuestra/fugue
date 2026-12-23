@@ -97,8 +97,13 @@ fn host_command(args: &[String]) -> Result<ExitCode, String> {
         .and_then(|s| s.to_str())
         .unwrap_or("fugue-host-app");
     let host_dependency = match host_path {
-        Some(path) => format!("fugue-host = {{ path = \"{path}\" }}"),
-        None => format!("fugue-host = \"{}\"", env!("CARGO_PKG_VERSION")),
+        Some(path) => {
+            format!("fugue-host = {{ package = \"fugue-lang-host\", path = \"{path}\" }}")
+        }
+        None => format!(
+            "fugue-host = {{ package = \"fugue-lang-host\", version = \"{}\" }}",
+            env!("CARGO_PKG_VERSION")
+        ),
     };
     let mut cargo = format!(
         "[package]\nname = \"{project}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n{host_dependency}\n"

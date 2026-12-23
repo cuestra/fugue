@@ -2440,36 +2440,46 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
-name = "fugue-clock"
+name = "fugue-lang-bundle"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
+ "blake3",
+ "semver",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
-name = "fugue-compiler"
+name = "fugue-lang-clock"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
- "fugue-pure",
- "fugue-sdk",
+ "fugue-lang-ir",
 ]
 
 [[package]]
-name = "fugue-demo"
+name = "fugue-lang-compiler"
 version = "0.1.0"
 dependencies = [
- "fugue-clock",
- "fugue-dist",
- "fugue-io",
- "fugue-ir",
- "fugue-media",
- "fugue-sdk",
+ "fugue-lang-ir",
+ "fugue-lang-pure",
+ "fugue-lang-sdk",
+]
+
+[[package]]
+name = "fugue-lang-demo"
+version = "0.1.0"
+dependencies = [
+ "fugue-lang-clock",
+ "fugue-lang-dist",
+ "fugue-lang-io",
+ "fugue-lang-ir",
+ "fugue-lang-media",
+ "fugue-lang-sdk",
  "tokio",
 ]
 
 [[package]]
-name = "fugue-derive"
+name = "fugue-lang-derive"
 version = "0.1.0"
 dependencies = [
  "proc-macro2",
@@ -2478,19 +2488,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "fugue-dist"
+name = "fugue-lang-dist"
 version = "0.1.0"
 dependencies = [
- "fugue-clock",
- "fugue-ir",
- "fugue-runtime",
- "fugue-sdk",
+ "fugue-lang-clock",
+ "fugue-lang-ir",
+ "fugue-lang-runtime",
+ "fugue-lang-sdk",
  "quinn",
+ "ring",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 
 [[package]]
-name = "fugue-gdtf"
+name = "fugue-lang-gdtf"
 version = "0.1.0"
 dependencies = [
  "flate2",
@@ -2498,27 +2511,32 @@ dependencies = [
 ]
 
 [[package]]
-name = "fugue-host"
+name = "fugue-lang-host"
 version = "0.1.0"
 dependencies = [
- "fugue-compiler",
- "fugue-demo",
- "fugue-dist",
- "fugue-io",
- "fugue-ir",
- "fugue-lighting",
- "fugue-media",
- "fugue-pure",
- "fugue-runtime",
- "fugue-scene",
- "fugue-sdk",
- "fugue-sim",
- "fugue-spatial",
- "fugue-ui",
- "fugue-ui-web",
- "fugue-venue",
- "fugue-viz",
+ "fugue-lang-bundle",
+ "fugue-lang-compiler",
+ "fugue-lang-demo",
+ "fugue-lang-dist",
+ "fugue-lang-io",
+ "fugue-lang-ir",
+ "fugue-lang-lighting",
+ "fugue-lang-media",
+ "fugue-lang-presence",
+ "fugue-lang-pure",
+ "fugue-lang-runtime",
+ "fugue-lang-scene",
+ "fugue-lang-sdk",
+ "fugue-lang-sim",
+ "fugue-lang-spatial",
+ "fugue-lang-stdlib",
+ "fugue-lang-ui",
+ "fugue-lang-ui-web",
+ "fugue-lang-validators",
+ "fugue-lang-venue",
+ "fugue-lang-viz",
  "semver",
+ "serde",
  "serde_json",
  "tokio",
  "toml 0.8.23",
@@ -2526,125 +2544,149 @@ dependencies = [
 ]
 
 [[package]]
-name = "fugue-io"
+name = "fugue-lang-io"
 version = "0.1.0"
 
 [[package]]
-name = "fugue-ir"
+name = "fugue-lang-ir"
 version = "0.1.0"
 
 [[package]]
-name = "fugue-lighting"
+name = "fugue-lang-lighting"
 version = "0.1.0"
 dependencies = [
- "fugue-gdtf",
- "fugue-ir",
- "fugue-sdk",
+ "fugue-lang-gdtf",
+ "fugue-lang-ir",
+ "fugue-lang-sdk",
 ]
 
 [[package]]
-name = "fugue-media"
+name = "fugue-lang-media"
 version = "0.1.0"
 dependencies = [
  "blake3",
- "fugue-clock",
- "fugue-ir",
- "fugue-sdk",
+ "fugue-lang-clock",
+ "fugue-lang-ir",
+ "fugue-lang-sdk",
  "serde",
  "serde_json",
  "symphonia",
 ]
 
 [[package]]
-name = "fugue-pure"
+name = "fugue-lang-presence"
 version = "0.1.0"
 dependencies = [
- "fugue-derive",
- "fugue-ir",
+ "fugue-lang-ir",
+ "fugue-lang-sdk",
 ]
 
 [[package]]
-name = "fugue-runtime"
+name = "fugue-lang-pure"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
- "fugue-pure",
- "fugue-sdk",
+ "fugue-lang-derive",
+ "fugue-lang-ir",
 ]
 
 [[package]]
-name = "fugue-scene"
+name = "fugue-lang-runtime"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
- "fugue-runtime",
+ "fugue-lang-ir",
+ "fugue-lang-pure",
+ "fugue-lang-sdk",
 ]
 
 [[package]]
-name = "fugue-sdk"
+name = "fugue-lang-scene"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
- "fugue-pure",
+ "fugue-lang-ir",
+ "fugue-lang-runtime",
+]
+
+[[package]]
+name = "fugue-lang-sdk"
+version = "0.1.0"
+dependencies = [
+ "fugue-lang-ir",
+ "fugue-lang-pure",
+]
+
+[[package]]
+name = "fugue-lang-sim"
+version = "0.1.0"
+dependencies = [
+ "fugue-lang-ir",
+ "fugue-lang-sdk",
+]
+
+[[package]]
+name = "fugue-lang-spatial"
+version = "0.1.0"
+dependencies = [
+ "fugue-lang-ir",
+ "fugue-lang-sdk",
+]
+
+[[package]]
+name = "fugue-lang-stdlib"
+version = "0.1.0"
+
+[[package]]
+name = "fugue-lang-ui"
+version = "0.1.0"
+dependencies = [
+ "fugue-lang-ir",
+]
+
+[[package]]
+name = "fugue-lang-ui-web"
+version = "0.1.0"
+dependencies = [
+ "fugue-lang-ui",
+ "serde_json",
+]
+
+[[package]]
+name = "fugue-lang-validators"
+version = "0.1.0"
+dependencies = [
+ "fugue-lang-compiler",
+ "fugue-lang-ir",
+ "fugue-lang-lighting",
+ "fugue-lang-pure",
+]
+
+[[package]]
+name = "fugue-lang-venue"
+version = "0.1.0"
+dependencies = [
+ "fugue-lang-compiler",
+ "fugue-lang-ir",
+ "fugue-lang-lighting",
+ "fugue-lang-pure",
+ "fugue-lang-stdlib",
+ "fugue-lang-validators",
+]
+
+[[package]]
+name = "fugue-lang-viz"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "fugue-lang-ir",
+ "fugue-lang-scene",
 ]
 
 [[package]]
 name = "fugue-semver-native"
 version = "0.1.0"
 dependencies = [
- "fugue-pure",
- "fugue-sdk",
+ "fugue-lang-pure",
+ "fugue-lang-sdk",
  "semver",
-]
-
-[[package]]
-name = "fugue-sim"
-version = "0.1.0"
-dependencies = [
- "fugue-ir",
- "fugue-sdk",
-]
-
-[[package]]
-name = "fugue-spatial"
-version = "0.1.0"
-dependencies = [
- "fugue-ir",
- "fugue-sdk",
-]
-
-[[package]]
-name = "fugue-ui"
-version = "0.1.0"
-dependencies = [
- "fugue-ir",
-]
-
-[[package]]
-name = "fugue-ui-web"
-version = "0.1.0"
-dependencies = [
- "fugue-ui",
- "serde_json",
-]
-
-[[package]]
-name = "fugue-venue"
-version = "0.1.0"
-dependencies = [
- "fugue-compiler",
- "fugue-ir",
- "fugue-lighting",
- "fugue-pure",
-]
-
-[[package]]
-name = "fugue-viz"
-version = "0.1.0"
-dependencies = [
- "bevy",
- "fugue-ir",
- "fugue-scene",
 ]
 
 [[package]]
@@ -3581,7 +3623,7 @@ dependencies = [
 name = "native-host"
 version = "0.1.0"
 dependencies = [
- "fugue-host",
+ "fugue-lang-host",
  "fugue-semver-native",
 ]
 

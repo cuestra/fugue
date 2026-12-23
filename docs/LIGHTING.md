@@ -2,8 +2,8 @@
 
 This document records the implemented fixture profile and simple light
 abstractions. The source package is `lib/fugue/lighting`; native profile parsing
-lives in `fugue-gdtf`, and channel encoding plus patch validation live in
-`fugue-lighting`. The runtime and compiler remain independent of GDTF, DMX and
+lives in `fugue-lang-gdtf`, and channel encoding plus patch validation live in
+`fugue-lang-lighting`. The runtime and compiler remain independent of GDTF, DMX and
 fixture libraries.
 
 ## 1. Source values
@@ -22,7 +22,7 @@ fixture libraries.
 * `BoundFixture`, the existing role-bound moving-fixture module that still
   carries `pan`, `tilt` and `intensity`.
 
-`Gdtf` is a native asset kind registered by `fugue-lighting`. A third-party
+`Gdtf` is a native asset kind registered by `fugue-lang-lighting`. A third-party
 native module can register its own kind with `Registry::register_asset_kind`;
 the compiler then accepts `asset name: Kind = "locator";` and `Asset<Kind>`
 values. The locator is opaque to the compiler, so a future GDTF rid can use
@@ -114,7 +114,7 @@ let physical = lighting::Fixture {
 
 ## 2. GDTF subset
 
-`fugue-gdtf` reads `Description.xml` from a `.gdtf` ZIP archive. It supports
+`fugue-lang-gdtf` reads `Description.xml` from a `.gdtf` ZIP archive. It supports
 stored and DEFLATE entries and rejects encrypted, multi-disk and Zip64 archives.
 It parses one fixture type, named DMX modes, coarse/fine pan and tilt, dimmer,
 red/green/blue color channels and channel offsets. Unsupported channels remain

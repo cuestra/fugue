@@ -1,5 +1,5 @@
 [package]
-name = "fugue-validators"
+name = "fugue-lang-validators"
 description = "Shared package validator runner and read-only validation context for Fugue."
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,9 @@ license.workspace = true
 homepage.workspace = true
 readme.workspace = true
 repository.workspace = true
+
+[lib]
+name = "fugue_validators"
 
 [dependencies]
 fugue-compiler = { workspace = true }

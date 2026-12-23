@@ -14,7 +14,7 @@ The implemented local profile is:
 * `asset name: Audio = ...` → `CompileOutput.assets`;
 * `audio.player(asset: name)` → one no-output effect operator with `gain` and
   `play` inputs and `play()`/`pause()` actions;
-* `AudioEngine` in `fugue-media` → `AssetStore` verification, decode,
+* `AudioEngine` in `fugue-lang-media` → `AssetStore` verification, decode,
   prepare/arm and optional CPAL output;
 * `fugue run --asset-root` → asset resolution, preparation, effect routing,
   duration extension and shutdown summary;
@@ -60,7 +60,7 @@ In the first implementation:
   feature-gated build;
 * `Signal<F64>` gain and `Signal<Bool>` play control plus one-shot trigger
   actions;
-* WAV/other Symphonia-supported files already accepted by `fugue-media`;
+* WAV/other Symphonia-supported files already accepted by `fugue-lang-media`;
 * asset paths resolved relative to the source file, with an override root;
 * asset identity through the existing `AssetStore`;
 * real-time `fugue run` integration and sequence-driven control;
@@ -139,7 +139,7 @@ pub struct CompiledAsset {
 }
 ```
 
-`CompileOutput` gains `assets: Vec<CompiledAsset>`. This keeps `fugue-ir`
+`CompileOutput` gains `assets: Vec<CompiledAsset>`. This keeps `fugue-lang-ir`
 independent of the media crate while the asset/canonical-plan shape is still
 being designed. The CLI resolves paths and inserts bytes into `AssetStore`,
 letting the existing content-addressed store compute the `AssetId`.
@@ -150,7 +150,7 @@ asset identity is local-run metadata and is not part of graph equality.
 
 ### 3.4 Where the audio engine lives
 
-Put the device-independent engine in `fugue-media`, next to `AudioPlayer` and
+Put the device-independent engine in `fugue-lang-media`, next to `AudioPlayer` and
 `CpalOutput`. The CLI owns the process-level sink and registry wiring:
 
 ```text
@@ -162,7 +162,7 @@ fugue-cli
   └── CPAL feature gate → fugue-media::CpalOutput
 ```
 
-`fugue-runtime` remains unchanged: no audio samples, no device callbacks and no
+`fugue-lang-runtime` remains unchanged: no audio samples, no device callbacks and no
 media decoding in the control executor.
 
 ### 3.5 Lifecycle

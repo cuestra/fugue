@@ -1,5 +1,5 @@
 [package]
-name = "fugue-rehearsal"
+name = "fugue-lang-rehearsal"
 description = "Rehearsal entry presets, compatibility checks and virtual state restoration for Fugue."
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,9 @@ license.workspace = true
 homepage.workspace = true
 readme.workspace = true
 repository.workspace = true
+
+[lib]
+name = "fugue_rehearsal"
 
 [dependencies]
 fugue-compiler = { workspace = true }

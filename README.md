@@ -37,7 +37,7 @@ registry, a logical-time executor, and recorded-cause replay. It demonstrates
 the diamond consistency case, delayed feedback, scheduled actions under virtual
 time, and a run replayed to the same tags, commits, effects and diagnostics.
 
-Milestone 3.1 adds `fugue-dist`: a validated graph is split by explicit
+Milestone 3.1 adds `fugue-lang-dist`: a validated graph is split by explicit
 placement into one plan per node, every cross-node edge is recorded on both
 sides, and the destination gets a synthetic local source. Milestone 3.2 adds
 resumable tags to the executor. Milestone 3.3 adds the bounded frame codec,
@@ -49,27 +49,27 @@ plan-revision handshake and a real two-process diamond. Milestone 3.7 adds
 `docs/DISTRIBUTED.md` and replayable `SimTrace` scenarios. Link-drop
 resend/resume and per-edge queue lowering remain the transport gaps.
 
-Milestone 4.1 adds the allocation-free audio-processor contract to `fugue-sdk`.
-Milestone 4.2 adds `fugue-media` with a BLAKE3 content-addressed asset store:
+Milestone 4.1 adds the allocation-free audio-processor contract to `fugue-lang-sdk`.
+Milestone 4.2 adds `fugue-lang-media` with a BLAKE3 content-addressed asset store:
 atomic writes, verified reads, corruption eviction, pinning, quotas and JSON
 manifests. Milestone 4.3 adds Symphonia probing/decoding, planar audio buffers,
 a play/stop source, gain, a fixed-input mixer, an RMS window, a deterministic
 offline renderer and a 16-bit WAV writer. Milestone 4.4 adds the
 feature-gated CPAL output adapter: a callback-safe device renderer, atomic
 position/underrun/timing counters and a manual playback example. Milestone 4.5
-adds `fugue-io`: a dependency-free OSC 1.0 codec, exact address matching,
+adds `fugue-lang-io`: a dependency-free OSC 1.0 codec, exact address matching,
 nested bundles, and bounded UDP listener/sender adapters; a loopback test drives
 the audio engine. Milestone 4.6 adds the sACN/E1.31 data packet, level effects,
 unicast sender/receiver and strict layer validation. Milestone 4.7 adds
-`fugue-demo`: a consistent RMS edge across two processes over QUIC, host effect
+`fugue-lang-demo`: a consistent RMS edge across two processes over QUIC, host effect
 draining, a child sACN sender and an integration test that combines the offline
 audio engine, OSC commands, sACN lighting and clean shutdown. `docs/MEDIA.md`
 records the implemented media profile, reproduction steps and every deferral.
-Milestone 5 adds `fugue-clock` and the lifecycle layer: show/local clock
+Milestone 5 adds `fugue-lang-clock` and the lifecycle layer: show/local clock
 mapping with drift/step rejection, absolute executor time, prepared/armed
 scheduled players, PREPARE/ARM/START/STOP over QUIC, start reports and a
 two-process coordinated-playback test. `docs/TIMING.md` records the implemented
-timing profile and measured behavior. Milestone 6 adds `fugue-compiler` and
+timing profile and measured behavior. Milestone 6 adds `fugue-lang-compiler` and
 `fugue-lang`: a hand-written span-preserving lexer/parser, resolver and v1
 lowering to the canonical IR, stable diagnostics with rendered source locations,
 `fugue check`, `inspect`, `build` and local `run`, graph-driven single-player
@@ -147,12 +147,12 @@ docs/DISTRIBUTED.md    implemented distributed profile, transport and limits
 editors/vscode/        minimal VS Code language client for `fugue lsp`
 ```
 
-Dependency direction is one way: `fugue-ir` ← `fugue-sdk` ← `fugue-runtime`,
-`fugue-ir` ← `fugue-dist`, `fugue-ir` ← `fugue-sdk` ← `fugue-media`,
-`fugue-ir` ← `fugue-clock`, and `fugue-ir` ← `fugue-sdk` ← `fugue-compiler`.
-`fugue-lang` is the process boundary over `fugue-compiler`, `fugue-dist` and the
-built-in demo registry. `fugue-io` is a standalone protocol/transport crate; the
-audio/OSC bridge lives in the media and demo integration tests. `fugue-demo`
+Dependency direction is one way: `fugue-lang-ir` ← `fugue-lang-sdk` ← `fugue-lang-runtime`,
+`fugue-lang-ir` ← `fugue-lang-dist`, `fugue-lang-ir` ← `fugue-lang-sdk` ← `fugue-lang-media`,
+`fugue-lang-ir` ← `fugue-lang-clock`, and `fugue-lang-ir` ← `fugue-lang-sdk` ← `fugue-lang-compiler`.
+`fugue-lang` is the process boundary over `fugue-lang-compiler`, `fugue-lang-dist` and the
+built-in demo registry. `fugue-lang-io` is a standalone protocol/transport crate; the
+audio/OSC bridge lives in the media and demo integration tests. `fugue-lang-demo`
 combines the media, I/O, clock and distributed crates for the two-process demos.
 The IR is data, so a graph authored here can be shipped to a node that has no SDK
 code at all; operators are resolved by `(kind, version)` at deployment.
@@ -239,7 +239,7 @@ Symphonia, checks analytic gain/RMS/peak, exercises the mixer and RMS window,
 and round-trips the rendered WAV. `crates/fugue-media/tests/device.rs` covers
 the callback core; `device_no_alloc.rs` proves that core does not allocate.
 For a manual CPAL run (feature `cpal-backend`, real output device):
-`cargo run -p fugue-media --example cpal_play --features cpal-backend -- FILE.wav`.
+`cargo run -p fugue-lang-media --example cpal_play --features cpal-backend -- FILE.wav`.
 `crates/fugue-io/tests/osc_codec.rs` round-trips every supported OSC argument
 and nested bundles; `osc_udp.rs` exercises loopback, malformed and oversized
 datagrams and shutdown. `crates/fugue-media/tests/osc_control.rs` sends

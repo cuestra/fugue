@@ -1,5 +1,5 @@
 [package]
-name = "fugue-pure"
+name = "fugue-lang-pure"
 description = "Bounded pure-function checker and evaluator shared by compiler and runtime."
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,9 @@ license.workspace = true
 homepage.workspace = true
 readme.workspace = true
 repository.workspace = true
+
+[lib]
+name = "fugue_pure"
 
 [dependencies]
 fugue-derive = { workspace = true }

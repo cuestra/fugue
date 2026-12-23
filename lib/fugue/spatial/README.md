@@ -28,5 +28,5 @@ The package is pinned by the repository `fugue.lock`. `spatial::validation`
 provides the `spatial.scene` validator declared in its manifest. It rejects
 empty/duplicate IDs, missing parents, parent cycles, duplicate properties and
 property ports that do not resolve in the read-only `check::GraphSummary`.
-`fugue-scene` keeps snapshot capture and a test-only Rust oracle; it is no
+`fugue-lang-scene` keeps snapshot capture and a test-only Rust oracle; it is no
 longer the production validation path.

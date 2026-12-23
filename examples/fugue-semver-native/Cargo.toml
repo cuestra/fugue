@@ -6,6 +6,6 @@ edition = "2024"
 [workspace]
 
 [dependencies]
-fugue-pure = { path = "../../crates/fugue-pure" }
-fugue-sdk = { path = "../../crates/fugue-sdk" }
+fugue-pure = { package = "fugue-lang-pure", path = "../../crates/fugue-pure" }
+fugue-sdk = { package = "fugue-lang-sdk", path = "../../crates/fugue-sdk" }
 semver = "1"

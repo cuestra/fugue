@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "fugue-derive"
+name = "fugue-lang-derive"
 version = "0.1.0"
 dependencies = [
  "proc-macro2",
@@ -12,31 +12,31 @@ dependencies = [
 ]
 
 [[package]]
-name = "fugue-ir"
+name = "fugue-lang-ir"
 version = "0.1.0"
 
 [[package]]
-name = "fugue-pure"
+name = "fugue-lang-pure"
 version = "0.1.0"
 dependencies = [
- "fugue-derive",
- "fugue-ir",
+ "fugue-lang-derive",
+ "fugue-lang-ir",
 ]
 
 [[package]]
-name = "fugue-sdk"
+name = "fugue-lang-sdk"
 version = "0.1.0"
 dependencies = [
- "fugue-ir",
- "fugue-pure",
+ "fugue-lang-ir",
+ "fugue-lang-pure",
 ]
 
 [[package]]
 name = "fugue-semver-native"
 version = "0.1.0"
 dependencies = [
- "fugue-pure",
- "fugue-sdk",
+ "fugue-lang-pure",
+ "fugue-lang-sdk",
  "semver",
 ]
 

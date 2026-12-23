@@ -1,5 +1,5 @@
 [package]
-name = "fugue-ui-web"
+name = "fugue-lang-ui-web"
 description = "Accessible browser DOM renderer for Fugue UI panel descriptors."
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,9 @@ license.workspace = true
 homepage.workspace = true
 readme.workspace = true
 repository.workspace = true
+
+[lib]
+name = "fugue_ui_web"
 
 [dependencies]
 fugue-ui = { workspace = true }

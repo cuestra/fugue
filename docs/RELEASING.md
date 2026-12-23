@@ -1,18 +1,24 @@
 # Releasing Fugue crates
 
 Fugue publishes its command-line install crate as **`fugue-lang`** (the binary
-is `fugue`), together with the workspace library crates it depends on.
-`fugue` and `fugue-ir` are already owned by unrelated crates on crates.io; the
-internal IR package is therefore published as **`fugue-lang-ir`** while keeping
-the `fugue_ir` Rust library name and dependency alias.
+is `fugue`), together with the workspace library crates. Every other workspace
+package is published under the **`fugue-lang-*`** namespace (for example
+`fugue-lang-ir`, `fugue-lang-host` and `fugue-lang-stdlib`). Existing Rust
+library/import names such as `fugue_ir`, `fugue_sdk` and `fugue_host` are kept
+unchanged through explicit `[lib]` names and workspace dependency aliases.
 
 ## Packaging layout
 
 - `fugue-lang` (in `crates/fugue-lang/`) installs the `fugue` binary.
-- `fugue-stdlib` (in `lib/`) embeds the source packages under `lib/fugue`, so an
-  installed binary resolves `std`, `time`, `presence`, `lighting`, `venue`, `ui`,
-  `check`, `script`, `timeline`, `cue`, `rehearsal` and `spatial` without a
-  repository checkout.
+- `fugue-lang-stdlib` (in `lib/`) embeds the source packages under `lib/fugue`,
+  so an installed binary resolves `std`, `time`, `presence`, `lighting`,
+  `venue`, `ui`, `check`, `script`, `timeline`, `cue`, `rehearsal` and `spatial`
+  without a repository checkout.
+- All internal libraries publish as `fugue-lang-*` packages (for example
+  `fugue-lang-compiler`, `fugue-lang-runtime`, `fugue-lang-media` and
+  `fugue-lang-ui-web`). Workspace dependency keys keep the short `fugue-*`
+  aliases so Cargo resolves the packages through their `package = "fugue-lang-*"`
+  entries.
 - All workspace crates are versioned together through `[workspace.package]`.
   Internal dependencies carry their version alongside their workspace path so
   Cargo can replace paths with crates.io versions when packaging.
@@ -26,7 +32,7 @@ both places in the root `Cargo.toml`:
 - every internal `[workspace.dependencies]` entry with `version = "..."`
 
 Then run `cargo check --workspace` to refresh `Cargo.lock` (including the
-`fugue-lang-ir` package name). The tag `vX.Y.Z` must match the `fugue-lang`
+`fugue-lang-*` package names). The tag `vX.Y.Z` must match the `fugue-lang`
 package version; the publish workflow rejects mismatches.
 
 ## Local checks
@@ -66,7 +72,8 @@ wanted before upload.
 ### Switch to crates.io Trusted Publishing
 
 After the first version of every workspace crate exists on crates.io, configure
-Trusted Publishing for each crate in its crates.io settings:
+Trusted Publishing for each `fugue-lang` / `fugue-lang-*` crate in its crates.io
+settings:
 
 - GitHub repository: `cuestra/fugue`
 - Workflow: `.github/workflows/publish.yml`

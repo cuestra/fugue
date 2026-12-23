@@ -1,5 +1,5 @@
 [package]
-name = "fugue-media"
+name = "fugue-lang-media"
 description = "Asset cache, audio and media adapters for Fugue."
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,9 @@ license.workspace = true
 homepage.workspace = true
 readme.workspace = true
 repository.workspace = true
+
+[lib]
+name = "fugue_media"
 
 [features]
 default = []
