@@ -29,7 +29,7 @@ diagnostic is rendered.
 ## 2. Commands
 
 ```text
-fugue check FILE [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]
+fugue check FILE [--json] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--deny-warnings] [--registry demo]
 fugue test FILE... [--filter NAME] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
 fugue preflight FILE --venue FILE [--deployment FILE] [--observed FILE] [--asset-root DIR] [--package NAME=FILE|DIR] [--package-root DIR] [--lockfile PATH] [--locked] [--json]
 fugue fmt FILE [--check]
@@ -93,8 +93,12 @@ reported even when no patch references them.
 ### `check`
 
 Parses, resolves, lowers and validates the source, then prints diagnostics.
-After core `fugue_ir::validate`, declared package validators run in deterministic
-order. Spatial scene structures are checked for unique IDs, parent
+`fugue check FILE [--json]` prints `{"ok":bool,"diagnostics":[...]}` in JSON
+mode where each diagnostic has `severity`, `code`, `message` and an optional
+`location` `{file,line,column,end_line,end_column}`; exit codes match text mode.
+Text output keeps `error[CODE]: message` and adds the source location and caret
+context when known. After core `fugue_ir::validate`, declared package validators
+run in deterministic order. Spatial scene structures are checked for unique IDs, parent
 existence/cycles and resolvable property ports. UI panels are checked for unique
 IDs, known widget kinds, slider ranges and interactive widget command/capability
 metadata. Lighting patches are checked against GDTF profiles under the source
@@ -600,11 +604,20 @@ Scalar types supported by the v1 checker are `Bool`, `I64`, `F64`, `String`,
 `event` bindings require an explicit type. Other schemas parse but produce
 `E_UNSUPPORTED_TYPE`.
 
-Top-level syntax errors are collected and the parser resumes at the next
-semicolon, balanced block or declaration. A lexical error stops immediately, and
-recovery inside every nested production is not complete. Unsupported valid
-syntax is different: it parses, then lowering emits an `E_UNSUPPORTED_*`
-diagnostic.
+Syntax errors are collected in source order while the parser recovers at
+statement, member and block boundaries and returns a partial AST for editor
+features. A lexical error stops immediately. Compilation does not lower a
+recovered AST with syntax errors, so parse errors are reported without semantic
+cascade diagnostics. Unsupported valid syntax is different: it parses, then
+lowering emits an `E_UNSUPPORTED_*` diagnostic.
+
+Diagnostic JSON objects across `check --json` and `run --json` use a shared
+shape: `severity`, `code`, `message` and an optional `location` with 1-based
+`file`, `line`, `column`, `end_line` and `end_column`. Stable codes, messages,
+ordering and exit codes are unchanged by locations. Text output prints the
+location line and source/caret context after the primary message when known;
+locations are omitted or `null` when unavailable. Package-manifest and lockfile
+errors report the file and line/column of the relevant entry when known.
 
 ## 4. Diagnostic families
 

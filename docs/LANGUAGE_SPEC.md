@@ -499,6 +499,114 @@ let show = Production(key_light: theatre.spot.control);
 
 The binding is a draft capability reference until deployment validation and authorization. Configured inventory and discovered live inventory remain separate. Discovery does not authorize control. Semantic roles may suggest matches; ambiguous or incompatible matches require explicit resolution. Validate endpoint conflicts in network scope, fixture address ranges, channel allocation, capability/format compatibility, calibration and clock requirements. Exclusive resources require leases or equivalent enforced ownership with explicit arbitration for shared resources; stale owners must not continue commanding devices where fencing is supported. Devices without fencing require conservative operational isolation. Secrets are external references. Venue overlays are explicit and revision-pinned. Virtual venues substitute adapters, not physical addresses, and cannot access real devices by default.
 
+## 20. Diagnostics, source locations and recovery
+
+**Status:** specified by 19.1; implemented across 19.2–19.6.
+
+### 20.1 Source locations
+
+A source location has a file identity and 1-based inclusive start/end positions:
+
+```text
+SourceSpan {
+    file: String;
+    line: u32;        // start line, 1-based
+    column: u32;      // start column, 1-based
+    end_line: u32;
+    end_column: u32;
+}
+```
+
+The main file uses its compiler source-map file name. A bundled package source
+uses its logical path from the package root (for example
+`guest/presence.fugue` or the actual file path supplied by the loader). Byte
+offsets remain a compiler/frontend concern; hosts map line/column positions to
+their own encodings (the LSP uses zero-based UTF-16 ranges).
+
+Source metadata is non-semantic. `OperatorInstance.source` and the source spans
+on edges, handlers, structures, state/clock declarations and compiled assets
+describe where an item came from; they are excluded from deployment revisions,
+semantic fingerprints, capability checks and execution decisions. Synthetic or
+generated items without a source declaration carry `None`; generated constants
+and lifted expressions inherit the span of the expression that created them.
+Items lowered from source declarations carry the declaration or use span. When
+one source construct lowers to several graph items, each points to the
+originating expression or the specific argument that controls it.
+
+### 20.2 Diagnostic representation
+
+Stable diagnostic codes, messages, ordering and exit codes are unchanged by
+source linking. A location is additive information. JSON diagnostics use one
+shape in `fugue check --json`, `fugue run --json` and other structured outputs:
+
+```json
+{
+  "severity": "error",
+  "code": "E_UNKNOWN_PORT",
+  "message": "operator `clamp` has no input port `missing`",
+  "location": {
+    "file": "examples/basic-level.fugue",
+    "line": 8,
+    "column": 21,
+    "end_line": 8,
+    "end_column": 28
+  }
+}
+```
+
+`location` is omitted or `null` when no source location is known. Text output
+keeps `error[CODE]: message` on the first line and, when a location is known,
+adds an arrow line (`  --> file:line:column`) and source/caret context. Multi-line
+ranges point at the start position in text; JSON and LSP retain both endpoints.
+Compiler, core-validation, planner and runtime diagnostics resolve locations
+from graph source metadata; validator and package diagnostics follow §14.5 and
+§20.4. A diagnostic with no resolvable location still reports its stable code
+and message.
+
+`fugue check --json` prints:
+
+```json
+{
+  "ok": false,
+  "diagnostics": [ /* the diagnostic objects above, in stable order */ ]
+}
+```
+
+Compiler diagnostics precede package-validator diagnostics in the same order
+as text output; warnings are included and `--deny-warnings` changes only the
+exit status. `ok` is true only when the command would exit zero.
+
+### 20.3 Parser recovery
+
+`parse` continues to return the first syntax error. `parse_with_recovery`
+returns a partial `Program` plus all recovered `ParseError`s. Recovery applies
+at top-level items, module members, function/test/handler statements, handler
+action blocks and test blocks; it synchronizes on statement semicolons, balanced
+braces, and member/declaration keywords appropriate to the enclosing block. A
+malformed construct yields one primary error and resumes at the next safe
+boundary rather than discarding the rest of the file. Errors are emitted in
+source order, duplicate errors at the same span/code/message are removed, and
+recovery must make progress so it cannot loop or panic on truncated input. A
+lexical error still stops parsing because there is no reliable token stream.
+
+Syntax errors suppress semantic analysis for that file: compilation returns the
+parse diagnostics without lowering a recovered AST, so bogus cascade errors
+are not reported. The partial AST remains available to editor features such as
+document symbols, hover and go-to-definition. The formatter refuses invalid
+source and returns its first parse error.
+
+### 20.4 Package and manifest diagnostics
+
+Validator and package-loader failures use the same diagnostic object shape.
+Validator failures produced while checking a loaded `fugue.toml` or lock entry
+point at the manifest/lock file and the line/column of the relevant field or
+table entry when available; otherwise they report the file path without a
+location. Runtime validator failures (missing function, signature mismatch,
+malformed result, failed call, asset preparation) point at the validator's
+`[[validators]]` entry when available, else the package manifest. LSP publishes
+exact ranges when a location refers to the open document and carries other
+files as contextual `file:line:column` details.
+
 ## 19. Machine introspection and AI tooling contract
 
 Compiler, SDK and package registry expose machine-readable versioned types, signatures, units, effects, execution constraints, examples and diagnostics with stable codes and source/graph locations. The formatter produces canonical source; partial inspection is supported where possible. Documentation examples should be compiled and tested in CI. Agents may generate source or transactional semantic edits against a pinned draft revision; both paths undergo identical validation. The runtime has no LLM dependency. Tooling distinguishes syntactic, semantic, deployment, behavioral and measured operational validity from human intent alignment. Generated acceptance tests do not independently prove intent; review the behavioral contract and use independent regression tests. Agent access defaults to draft editing and simulation, not arming or live commands. No generated program is declared safe solely because it compiles or passes tests.
@@ -587,7 +695,7 @@ names an asset kind whose prepared records are passed as an extra argument.
 Validation context records live in the `check` standard package:
 
 ```text
-record Diagnostic { code: String; message: String; }
+record Diagnostic { code: String; message: String; target: String = ""; }
 record Descriptor { id: String; schema: String; }
 record Structure { id: String; schema: String; }
 record Operator { id: String; kind: String; version: String; execution: String; }
@@ -612,6 +720,25 @@ validator is called. The descriptor id and schema are passed separately as
 `check::Descriptor`, and `GraphSummary` is an immutable projection built once
 from the compiled graph. Pure functions cannot mutate the graph, device state
 or validation context.
+
+`Diagnostic.target` is optional and defaults to the empty string, so existing
+`{ code, message }` validators remain valid. A non-empty target selects a
+source-linked item with one of these forms:
+
+```text
+structure:<id>   an elaboration-time structure descriptor
+asset:<name>     a declared asset
+operator:<id>    a lowered graph operator
+edge:<id>        a lowered graph edge
+```
+
+The host resolves the target against the compiled graph and its source metadata.
+An empty target, unknown prefix, or unresolved id falls back to the item being
+validated: the current structure for a schema validator, the current asset list
+for an asset validator, or the validator declaration in `fugue.toml` for a
+graph-wide validator. An unresolved target never fails validation and never
+changes the diagnostic code or message; it only affects the additive source
+location.
 
 The supported validator signatures are:
 
