@@ -633,6 +633,35 @@ impl<'a> Checker<'a> {
         error
     }
 
+    fn literal_value(
+        &self,
+        literal: &Literal,
+        span: Span,
+    ) -> Result<(PureType, PureValue), PureError> {
+        match literal {
+            Literal::Integer(value) => Ok((PureType::I64, PureValue::I64(*value))),
+            Literal::String(value) => Ok((PureType::String, PureValue::String(value.clone()))),
+            Literal::Bool(value) => Ok((PureType::Bool, PureValue::Bool(*value))),
+            Literal::Unit => Ok((PureType::Unit, PureValue::Unit)),
+            Literal::Number { value, unit } => match unit.as_deref() {
+                None => Ok((PureType::F64, PureValue::F64(*value))),
+                Some("ms") => Ok((
+                    PureType::Duration,
+                    PureValue::Duration(Duration::from_nanos((*value * 1_000_000.0) as i64)),
+                )),
+                Some("s") => Ok((
+                    PureType::Duration,
+                    PureValue::Duration(Duration::from_nanos((*value * 1_000_000_000.0) as i64)),
+                )),
+                Some(other) => Err(self.error(
+                    "E_PURE_LITERAL",
+                    format!("unsupported unit `{other}` in pure function"),
+                    span,
+                )),
+            },
+        }
+    }
+
     fn check_expr(
         &mut self,
         expr: &Expr,
@@ -640,34 +669,7 @@ impl<'a> Checker<'a> {
     ) -> Result<PureExpr, PureError> {
         match expr {
             Expr::Literal { value, span } => {
-                let (ty, value) = match value {
-                    Literal::Integer(value) => (PureType::I64, PureValue::I64(*value)),
-                    Literal::String(value) => (PureType::String, PureValue::String(value.clone())),
-                    Literal::Bool(value) => (PureType::Bool, PureValue::Bool(*value)),
-                    Literal::Unit => (PureType::Unit, PureValue::Unit),
-                    Literal::Number { value, unit } => match unit.as_deref() {
-                        None => (PureType::F64, PureValue::F64(*value)),
-                        Some("ms") => (
-                            PureType::Duration,
-                            PureValue::Duration(Duration::from_nanos(
-                                (*value * 1_000_000.0) as i64,
-                            )),
-                        ),
-                        Some("s") => (
-                            PureType::Duration,
-                            PureValue::Duration(Duration::from_nanos(
-                                (*value * 1_000_000_000.0) as i64,
-                            )),
-                        ),
-                        Some(other) => {
-                            return Err(self.error(
-                                "E_PURE_LITERAL",
-                                format!("unsupported unit `{other}` in pure function"),
-                                *span,
-                            ));
-                        }
-                    },
-                };
+                let (ty, value) = self.literal_value(value, *span)?;
                 Ok(PureExpr {
                     ty,
                     kind: PureKind::Const(value),
@@ -800,161 +802,7 @@ impl<'a> Checker<'a> {
                 scrutinee,
                 arms,
                 span,
-            } => {
-                let scrutinee = self.check_expr(scrutinee, None)?;
-                let PureType::Enum(enum_key) = scrutinee.ty.clone() else {
-                    return Err(self.error(
-                        "E_PURE_TYPE",
-                        format!("match requires an enum, found {}", scrutinee.ty.name()),
-                        *span,
-                    ));
-                };
-                let definition = self
-                    .env
-                    .world
-                    .enums
-                    .get(&enum_key)
-                    .cloned()
-                    .ok_or_else(|| self.error("E_PURE_UNKNOWN", "enum type disappeared", *span))?;
-                let saved = self.locals.clone();
-                let mut seen = BTreeSet::new();
-                let mut wildcard_seen = false;
-                let mut result_ty: Option<PureType> = None;
-                let mut typed_arms = Vec::new();
-                for arm in arms {
-                    if wildcard_seen {
-                        self.locals = saved.clone();
-                        return Err(self.error(
-                            "E_PURE_MATCH",
-                            "unreachable match arm after wildcard",
-                            arm.span,
-                        ));
-                    }
-                    let (pattern, bindings) = match &arm.pattern {
-                        crate::pure::ast::Pattern::Wildcard => {
-                            wildcard_seen = true;
-                            (crate::ir::pure::PurePattern::Wildcard, Vec::new())
-                        }
-                        crate::pure::ast::Pattern::Variant { path, fields, span } => {
-                            let variant_name = path.last().cloned().unwrap_or_default();
-                            let enum_ref = path[..path.len().saturating_sub(1)].join("::");
-                            if !enum_ref.is_empty() {
-                                let expected_short =
-                                    enum_key.rsplit("::").next().unwrap_or(&enum_key);
-                                if enum_ref != enum_key
-                                    && enum_ref.rsplit("::").next() != Some(expected_short)
-                                    && enum_ref != definition.name
-                                {
-                                    return Err(self.error(
-                                        "E_PURE_MATCH",
-                                        format!(
-                                            "pattern for enum `{enum_ref}` does not match `{}`",
-                                            definition.name
-                                        ),
-                                        *span,
-                                    ));
-                                }
-                            }
-                            let Some(variant_fields) =
-                                definition.variants.get(&variant_name).cloned()
-                            else {
-                                return Err(self.error(
-                                    "E_PURE_MATCH",
-                                    format!(
-                                        "enum `{}` has no variant `{variant_name}`",
-                                        definition.name
-                                    ),
-                                    *span,
-                                ));
-                            };
-                            if !seen.insert(variant_name.clone()) {
-                                return Err(self.error(
-                                    "E_PURE_MATCH",
-                                    format!("duplicate match arm for variant `{variant_name}`"),
-                                    arm.span,
-                                ));
-                            }
-                            if fields.len() != variant_fields.len()
-                                || fields
-                                    .iter()
-                                    .any(|field| !variant_fields.contains_key(field))
-                            {
-                                return Err(self.error(
-                                    "E_PURE_MATCH",
-                                    format!("variant `{variant_name}` fields do not match its declaration"),
-                                    *span,
-                                ));
-                            }
-                            let mut bound = Vec::new();
-                            for field in fields {
-                                let ty = self
-                                    .env
-                                    .resolve_type(&definition.package, &variant_fields[field])?;
-                                bound.push((field.clone(), ty));
-                            }
-                            (
-                                crate::ir::pure::PurePattern::Variant {
-                                    enum_name: enum_key.clone(),
-                                    variant: variant_name,
-                                    fields: fields.clone(),
-                                },
-                                bound,
-                            )
-                        }
-                    };
-                    self.locals = saved.clone();
-                    for (name, ty) in &bindings {
-                        self.locals.insert(name.clone(), ty.clone());
-                    }
-                    let body = self.check_expr(&arm.body, result_ty.as_ref())?;
-                    if let Some(existing) = &result_ty {
-                        if existing != &body.ty {
-                            self.locals = saved;
-                            return Err(self.error(
-                                "E_PURE_BRANCH",
-                                format!(
-                                    "match arms have different types {} and {}",
-                                    existing.name(),
-                                    body.ty.name()
-                                ),
-                                arm.span,
-                            ));
-                        }
-                    } else {
-                        result_ty = Some(body.ty.clone());
-                    }
-                    typed_arms.push(crate::ir::pure::PureMatchArm { pattern, body });
-                }
-                self.locals = saved;
-                if !wildcard_seen {
-                    let missing: Vec<String> = definition
-                        .variants
-                        .keys()
-                        .filter(|name| !seen.contains(*name))
-                        .cloned()
-                        .collect();
-                    if !missing.is_empty() {
-                        return Err(self.error(
-                            "E_PURE_MATCH",
-                            format!(
-                                "non-exhaustive match; missing variants: {}",
-                                missing.join(", ")
-                            ),
-                            *span,
-                        ));
-                    }
-                }
-                let ty = result_ty
-                    .ok_or_else(|| self.error("E_PURE_MATCH", "match has no arms", *span))?;
-                Ok(PureExpr {
-                    ty,
-                    kind: PureKind::Match {
-                        scrutinee: Box::new(scrutinee),
-                        arms: typed_arms,
-                    },
-                    span: *span,
-                })
-            }
+            } => self.check_match_expr(scrutinee, arms, *span),
             Expr::Unary { op, value, span } => {
                 let value = self.check_expr(value, None)?;
                 let ty = match op {
@@ -1381,6 +1229,228 @@ impl<'a> Checker<'a> {
                 *span,
             )),
         }
+    }
+
+    fn check_match_expr(
+        &mut self,
+        scrutinee: &Expr,
+        arms: &[crate::pure::ast::MatchArm],
+        span: Span,
+    ) -> Result<PureExpr, PureError> {
+        let span = &span;
+        let scrutinee = self.check_expr(scrutinee, None)?;
+        let enum_key = match &scrutinee.ty {
+            PureType::Enum(key) => Some(key.clone()),
+            PureType::Bool
+            | PureType::I64
+            | PureType::F64
+            | PureType::String
+            | PureType::Duration => None,
+            other => {
+                return Err(self.error(
+                    "E_PURE_TYPE",
+                    format!("match requires an enum or scalar, found {}", other.name()),
+                    *span,
+                ));
+            }
+        };
+        let definition =
+            match &enum_key {
+                Some(key) => {
+                    Some(self.env.world.enums.get(key).cloned().ok_or_else(|| {
+                        self.error("E_PURE_UNKNOWN", "enum type disappeared", *span)
+                    })?)
+                }
+                None => None,
+            };
+        let saved = self.locals.clone();
+        let mut seen_variants = BTreeSet::new();
+        let mut seen_literals: Vec<PureValue> = Vec::new();
+        let mut wildcard_seen = false;
+        let mut result_ty: Option<PureType> = None;
+        let mut typed_arms = Vec::new();
+        for arm in arms {
+            if wildcard_seen {
+                self.locals = saved.clone();
+                return Err(self.error(
+                    "E_PURE_MATCH",
+                    "unreachable match arm after wildcard",
+                    arm.span,
+                ));
+            }
+            let (pattern, bindings) = match &arm.pattern {
+                crate::pure::ast::Pattern::Wildcard => {
+                    wildcard_seen = true;
+                    (crate::ir::pure::PurePattern::Wildcard, Vec::new())
+                }
+                crate::pure::ast::Pattern::Literal { value, span } => {
+                    if let Some(definition) = &definition {
+                        return Err(self.error(
+                            "E_PURE_MATCH",
+                            format!("literal pattern cannot match enum `{}`", definition.name),
+                            *span,
+                        ));
+                    }
+                    let (literal_ty, literal_value) = self.literal_value(value, *span)?;
+                    if literal_ty != scrutinee.ty {
+                        return Err(self.error(
+                            "E_PURE_MATCH",
+                            format!(
+                                "pattern literal is {} but match scrutinee is {}",
+                                literal_ty.name(),
+                                scrutinee.ty.name()
+                            ),
+                            *span,
+                        ));
+                    }
+                    if seen_literals.iter().any(|seen| seen == &literal_value) {
+                        return Err(self.error(
+                            "E_PURE_MATCH",
+                            "duplicate match arm for the same literal",
+                            arm.span,
+                        ));
+                    }
+                    seen_literals.push(literal_value.clone());
+                    (
+                        crate::ir::pure::PurePattern::Literal(literal_value),
+                        Vec::new(),
+                    )
+                }
+                crate::pure::ast::Pattern::Variant { path, fields, span } => {
+                    let Some((enum_key, definition)) = enum_key.as_ref().zip(definition.as_ref())
+                    else {
+                        return Err(self.error(
+                            "E_PURE_MATCH",
+                            format!(
+                                "enum pattern requires an enum, found {}",
+                                scrutinee.ty.name()
+                            ),
+                            *span,
+                        ));
+                    };
+                    let variant_name = path.last().cloned().unwrap_or_default();
+                    let enum_ref = path[..path.len().saturating_sub(1)].join("::");
+                    if !enum_ref.is_empty() {
+                        let expected_short = enum_key.rsplit("::").next().unwrap_or(enum_key);
+                        if enum_ref != *enum_key
+                            && enum_ref.rsplit("::").next() != Some(expected_short)
+                            && enum_ref != definition.name
+                        {
+                            return Err(self.error(
+                                "E_PURE_MATCH",
+                                format!(
+                                    "pattern for enum `{enum_ref}` does not match `{}`",
+                                    definition.name
+                                ),
+                                *span,
+                            ));
+                        }
+                    }
+                    let Some(variant_fields) = definition.variants.get(&variant_name).cloned()
+                    else {
+                        return Err(self.error(
+                            "E_PURE_MATCH",
+                            format!("enum `{}` has no variant `{variant_name}`", definition.name),
+                            *span,
+                        ));
+                    };
+                    if !seen_variants.insert(variant_name.clone()) {
+                        return Err(self.error(
+                            "E_PURE_MATCH",
+                            format!("duplicate match arm for variant `{variant_name}`"),
+                            arm.span,
+                        ));
+                    }
+                    if fields.len() != variant_fields.len()
+                        || fields
+                            .iter()
+                            .any(|field| !variant_fields.contains_key(field))
+                    {
+                        return Err(self.error(
+                            "E_PURE_MATCH",
+                            format!("variant `{variant_name}` fields do not match its declaration"),
+                            *span,
+                        ));
+                    }
+                    let mut bound = Vec::new();
+                    for field in fields {
+                        let ty = self
+                            .env
+                            .resolve_type(&definition.package, &variant_fields[field])?;
+                        bound.push((field.clone(), ty));
+                    }
+                    (
+                        crate::ir::pure::PurePattern::Variant {
+                            enum_name: enum_key.clone(),
+                            variant: variant_name,
+                            fields: fields.clone(),
+                        },
+                        bound,
+                    )
+                }
+            };
+            self.locals = saved.clone();
+            for (name, ty) in &bindings {
+                self.locals.insert(name.clone(), ty.clone());
+            }
+            let body = self.check_expr(&arm.body, result_ty.as_ref())?;
+            if let Some(existing) = &result_ty {
+                if existing != &body.ty {
+                    self.locals = saved;
+                    return Err(self.error(
+                        "E_PURE_BRANCH",
+                        format!(
+                            "match arms have different types {} and {}",
+                            existing.name(),
+                            body.ty.name()
+                        ),
+                        arm.span,
+                    ));
+                }
+            } else {
+                result_ty = Some(body.ty.clone());
+            }
+            typed_arms.push(crate::ir::pure::PureMatchArm { pattern, body });
+        }
+        self.locals = saved;
+        if !wildcard_seen {
+            if let Some(definition) = &definition {
+                let missing: Vec<String> = definition
+                    .variants
+                    .keys()
+                    .filter(|name| !seen_variants.contains(*name))
+                    .cloned()
+                    .collect();
+                if !missing.is_empty() {
+                    return Err(self.error(
+                        "E_PURE_MATCH",
+                        format!(
+                            "non-exhaustive match; missing variants: {}",
+                            missing.join(", ")
+                        ),
+                        *span,
+                    ));
+                }
+            } else {
+                return Err(self.error(
+                    "E_PURE_MATCH",
+                    format!(
+                        "non-exhaustive match; add a `_` arm for {}",
+                        scrutinee.ty.name()
+                    ),
+                    *span,
+                ));
+            }
+        }
+        let ty = result_ty.ok_or_else(|| self.error("E_PURE_MATCH", "match has no arms", *span))?;
+        Ok(PureExpr {
+            ty,
+            kind: PureKind::Match {
+                scrutinee: Box::new(scrutinee),
+                arms: typed_arms,
+            },
+            span: *span,
+        })
     }
 
     fn check_call(
@@ -3455,32 +3525,47 @@ impl FunctionEnv {
             }
             PureKind::Match { scrutinee, arms } => {
                 let value = self.eval_expr(scrutinee, locals, state)?;
-                let PureValue::Enum {
-                    variant, fields, ..
-                } = value
-                else {
-                    return Err(state.error(
-                        "E_PURE_TYPE",
-                        "match scrutinee is not an enum",
-                        expr.span,
-                    ));
+                let fields = match &value {
+                    PureValue::Enum { fields, .. } => Some(fields),
+                    _ => None,
                 };
                 let mut selected = None;
-                for arm in arms {
-                    match &arm.pattern {
-                        crate::ir::pure::PurePattern::Wildcard => {
-                            selected = Some((arm, None));
-                            break;
+                match &value {
+                    PureValue::Enum { variant, .. } => {
+                        for arm in arms {
+                            match &arm.pattern {
+                                crate::ir::pure::PurePattern::Wildcard => {
+                                    selected = Some((arm, None));
+                                    break;
+                                }
+                                crate::ir::pure::PurePattern::Variant {
+                                    variant: arm_variant,
+                                    fields: bind_names,
+                                    ..
+                                } if arm_variant == variant => {
+                                    selected = Some((arm, Some(bind_names)));
+                                    break;
+                                }
+                                _ => {}
+                            }
                         }
-                        crate::ir::pure::PurePattern::Variant {
-                            variant: arm_variant,
-                            fields: bind_names,
-                            ..
-                        } if arm_variant == &variant => {
-                            selected = Some((arm, Some(bind_names)));
-                            break;
+                    }
+                    _ => {
+                        for arm in arms {
+                            match &arm.pattern {
+                                crate::ir::pure::PurePattern::Wildcard => {
+                                    selected = Some((arm, None));
+                                    break;
+                                }
+                                crate::ir::pure::PurePattern::Literal(pattern)
+                                    if pattern == &value =>
+                                {
+                                    selected = Some((arm, None));
+                                    break;
+                                }
+                                _ => {}
+                            }
                         }
-                        _ => {}
                     }
                 }
                 let Some((arm, bind_names)) = selected else {
@@ -3488,6 +3573,13 @@ impl FunctionEnv {
                 };
                 let saved = locals.clone();
                 if let Some(names) = bind_names {
+                    let fields = fields.ok_or_else(|| {
+                        state.error(
+                            "E_PURE_MATCH",
+                            "match bindings require an enum scrutinee",
+                            expr.span,
+                        )
+                    })?;
                     for name in names {
                         let value = fields.get(name).cloned().ok_or_else(|| {
                             state.error(

@@ -544,6 +544,109 @@ impl Parser {
         })
     }
 
+    fn parse_match_pattern(&mut self) -> Result<Pattern, ParseError> {
+        if self.eat_ident("_") {
+            return Ok(Pattern::Wildcard);
+        }
+        let start = self.peek().span;
+        let negative = self.eat_punct(TokenKind::Minus);
+        if negative
+            && !matches!(
+                self.peek().kind,
+                TokenKind::Number { .. } | TokenKind::Ident(_)
+            )
+        {
+            return Err(self.error_here("expected number or identifier after `-` in match pattern"));
+        }
+        let parsed = match &self.peek().kind {
+            TokenKind::Number { value, raw, unit } => {
+                let mut value = *value;
+                let mut raw = raw.clone();
+                let unit = unit.clone();
+                let span = self.peek().span;
+                self.position += 1;
+                let literal = if unit.is_none() && !raw.contains('.') {
+                    if negative {
+                        raw.insert(0, '-');
+                    }
+                    match raw.parse::<i64>() {
+                        Ok(value) => Literal::Integer(value),
+                        Err(_) => {
+                            return Err(ParseError {
+                                code: "E_PARSE",
+                                span,
+                                message: format!("integer literal `{raw}` is out of range"),
+                            });
+                        }
+                    }
+                } else {
+                    if negative {
+                        value = -value;
+                    }
+                    Literal::Number { value, unit }
+                };
+                return Ok(Pattern::Literal {
+                    value: literal,
+                    span: start.join(span),
+                });
+            }
+            TokenKind::String(value) if !negative => {
+                let value = value.clone();
+                let span = self.peek().span;
+                self.position += 1;
+                return Ok(Pattern::Literal {
+                    value: Literal::String(value),
+                    span: start.join(span),
+                });
+            }
+            TokenKind::Ident(name) if !negative && (name == "true" || name == "false") => {
+                let value = name == "true";
+                let span = self.peek().span;
+                self.position += 1;
+                return Ok(Pattern::Literal {
+                    value: Literal::Bool(value),
+                    span: start.join(span),
+                });
+            }
+            _ if negative => {
+                return Err(
+                    self.error_here("expected number or identifier after `-` in match pattern")
+                );
+            }
+            _ => {
+                let pstart = self.peek().span;
+                let mut path = vec![self.expect_ident()?];
+                while self.eat_punct(TokenKind::ColonColon) || self.eat_punct(TokenKind::Dot) {
+                    path.push(self.expect_ident()?);
+                }
+                let mut fields = Vec::new();
+                if self.eat_punct(TokenKind::LBrace) {
+                    while !self.eat_punct(TokenKind::RBrace) {
+                        if self.at_eof() {
+                            return Err(self.error_here("unterminated match pattern"));
+                        }
+                        let field = self.expect_ident()?;
+                        if self.eat_punct(TokenKind::Colon) {
+                            return Err(self.error_here("pattern field aliases are not supported; bind the field name directly"));
+                        }
+                        fields.push(field);
+                        if self.eat_punct(TokenKind::Comma) {
+                            continue;
+                        }
+                        self.expect_punct(TokenKind::RBrace)?;
+                        break;
+                    }
+                }
+                Pattern::Variant {
+                    path,
+                    fields,
+                    span: pstart.join(self.previous_span()),
+                }
+            }
+        };
+        Ok(parsed)
+    }
+
     fn parse_match(&mut self, start: Span) -> Result<Expr, ParseError> {
         let scrutinee = self.parse_expr()?;
         self.expect_punct(TokenKind::LBrace)?;
@@ -555,38 +658,7 @@ impl Parser {
             }
             let arm_start = self.peek().span;
             let parsed = (|| -> Result<MatchArm, ParseError> {
-                let pattern = if self.eat_ident("_") {
-                    Pattern::Wildcard
-                } else {
-                    let pstart = self.peek().span;
-                    let mut path = vec![self.expect_ident()?];
-                    while self.eat_punct(TokenKind::ColonColon) || self.eat_punct(TokenKind::Dot) {
-                        path.push(self.expect_ident()?);
-                    }
-                    let mut fields = Vec::new();
-                    if self.eat_punct(TokenKind::LBrace) {
-                        while !self.eat_punct(TokenKind::RBrace) {
-                            if self.at_eof() {
-                                return Err(self.error_here("unterminated match pattern"));
-                            }
-                            let field = self.expect_ident()?;
-                            if self.eat_punct(TokenKind::Colon) {
-                                return Err(self.error_here("pattern field aliases are not supported; bind the field name directly"));
-                            }
-                            fields.push(field);
-                            if self.eat_punct(TokenKind::Comma) {
-                                continue;
-                            }
-                            self.expect_punct(TokenKind::RBrace)?;
-                            break;
-                        }
-                    }
-                    Pattern::Variant {
-                        path,
-                        fields,
-                        span: pstart.join(self.previous_span()),
-                    }
-                };
+                let pattern = self.parse_match_pattern()?;
                 self.expect_punct(TokenKind::FatArrow)?;
                 let body = self.parse_expr()?;
                 let span = arm_start.join(body.span());

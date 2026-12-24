@@ -356,6 +356,7 @@ pub enum PureKind {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PurePattern {
     Wildcard,
+    Literal(PureValue),
     Variant {
         enum_name: String,
         variant: String,
