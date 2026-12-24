@@ -103,6 +103,120 @@ fn missing(value: Outcome) -> I64 { match value { Outcome::A => 1 } }
 }
 
 #[test]
+fn match_accepts_scalar_literals_and_wildcards() {
+    let registry = package(
+        r#"
+fn cue(cue: I64) -> String {
+    match cue {
+        0 => "preshow",
+        1 => "curtain",
+        -1 => "negative",
+        _ => "other",
+    }
+}
+fn flag(value: Bool) -> I64 {
+    match value {
+        true => 1,
+        _ => 0,
+    }
+}
+fn name(value: String) -> I64 {
+    match value {
+        "warm" => 2,
+        _ => 0,
+    }
+}
+fn timing(value: Duration) -> String {
+    match value {
+        500ms => "half",
+        _ => "other",
+    }
+}
+fn real(value: F64) -> String {
+    match value {
+        1.5 => "one and a half",
+        _ => "other",
+    }
+}
+"#,
+    );
+    let cases = [
+        (
+            "cue",
+            PureValue::I64(0),
+            PureValue::String("preshow".into()),
+        ),
+        (
+            "cue",
+            PureValue::I64(1),
+            PureValue::String("curtain".into()),
+        ),
+        (
+            "cue",
+            PureValue::I64(-1),
+            PureValue::String("negative".into()),
+        ),
+        ("cue", PureValue::I64(9), PureValue::String("other".into())),
+        ("flag", PureValue::Bool(true), PureValue::I64(1)),
+        ("flag", PureValue::Bool(false), PureValue::I64(0)),
+        ("name", PureValue::String("warm".into()), PureValue::I64(2)),
+        ("name", PureValue::String("cold".into()), PureValue::I64(0)),
+        (
+            "timing",
+            PureValue::Duration(fugue_lang_core::ir::Duration::from_nanos(500_000_000)),
+            PureValue::String("half".into()),
+        ),
+        (
+            "real",
+            PureValue::F64(1.5),
+            PureValue::String("one and a half".into()),
+        ),
+    ];
+    for (name, input, expected) in cases {
+        assert_eq!(call(&registry, name, vec![input]).unwrap(), expected);
+    }
+
+    let missing_wildcard = package("fn pick(value: I64) -> I64 { match value { 1 => 1, 2 => 2 } }");
+    assert!(
+        pure::check_package(&missing_wildcard, "m15")
+            .iter()
+            .any(|error| error.code == "E_PURE_MATCH"),
+        "{:?}",
+        pure::check_package(&missing_wildcard, "m15")
+    );
+    let duplicate =
+        package("fn pick(value: I64) -> I64 { match value { 1 => 1, 1 => 2, _ => 0 } }");
+    assert!(
+        pure::check_package(&duplicate, "m15")
+            .iter()
+            .any(|error| error.code == "E_PURE_MATCH"),
+        "{:?}",
+        pure::check_package(&duplicate, "m15")
+    );
+    let wrong_type = package("fn pick(value: I64) -> I64 { match value { \"one\" => 1, _ => 0 } }");
+    assert!(
+        pure::check_package(&wrong_type, "m15")
+            .iter()
+            .any(|error| error.code == "E_PURE_MATCH"),
+        "{:?}",
+        pure::check_package(&wrong_type, "m15")
+    );
+    let enum_literal = package(
+        r#"
+enum Outcome { A, B }
+fn pick(value: Outcome) -> I64 { match value { 1 => 1, _ => 0 } }
+"#,
+    );
+    assert!(
+        pure::check_package(&enum_literal, "m15")
+            .iter()
+            .any(|error| error.code == "E_PURE_MATCH"),
+        "{:?}",
+        pure::check_package(&enum_literal, "m15")
+    );
+}
+
+#[test]
 fn string_builtins_and_ordering_are_deterministic() {
     let registry = package(
         r#"

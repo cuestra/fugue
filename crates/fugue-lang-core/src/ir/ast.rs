@@ -150,6 +150,10 @@ pub struct EnumVariant {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pattern {
     Wildcard,
+    Literal {
+        value: Literal,
+        span: Span,
+    },
     Variant {
         path: Vec<String>,
         fields: Vec<String>,

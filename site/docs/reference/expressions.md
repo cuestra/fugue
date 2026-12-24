@@ -139,7 +139,8 @@ test "if selects one branch" {
   result expression. `if` is an expression and requires an `else` branch; only
   the selected branch evaluates.
 - Parameters are typed and positional. Runtime records, enums, lists, maps,
-  options, results, assets and scalars can be passed in pure contexts.
+  options, results, assets and scalars can be passed in pure contexts, including
+  record-returning pure functions bound in handlers for their field values.
 - A pure function called with scalar signals as `let y = f(signal)` lifts to a
   pointwise pure operator. The graph records the checked function and source
   digest so replay and deployment fail closed if the function changes.

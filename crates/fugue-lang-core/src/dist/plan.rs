@@ -685,6 +685,10 @@ fn hash_pure_kind(hash: &mut Fnv, kind: &PureKind) {
                 let PureMatchArm { pattern, body } = arm;
                 match pattern {
                     PurePattern::Wildcard => hash.str("wildcard"),
+                    PurePattern::Literal(value) => {
+                        hash.str("literal");
+                        hash_pure_value(hash, value);
+                    }
                     PurePattern::Variant {
                         enum_name,
                         variant,

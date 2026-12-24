@@ -135,6 +135,20 @@ test "match selects the active level" {
 - `match` is an expression. Each arm destructures a variant; all variants must
   be covered and only the selected arm evaluates. Missing or duplicate arms
   report `E_PURE_MATCH`.
+- `match` also accepts scalar scrutinees of type `Bool`, `I64`, `F64`,
+  `String` or `Duration`. Scalar arms use literal patterns or `_`; the literal
+  must have the same type as the scrutinee, a `_` arm is required for
+  exhaustiveness, and duplicate literal arms report `E_PURE_MATCH`:
+
+```fugue
+fn cue_label(cue: I64) -> String {
+    match cue {
+        0 => "preshow",
+        1 => "curtain",
+        _ => "other",
+    }
+}
+```
 - `Option<T>` values use `None` and `Some(value)`. In pure code a field declared
   as `Option<T>` requires `Some(value)` or `None`; `None` needs an expected
   `Option` type. Structure elaboration also accepts a direct value in an

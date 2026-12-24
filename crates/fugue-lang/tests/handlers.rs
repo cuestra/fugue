@@ -132,6 +132,56 @@ fn handler_budget_boundaries_commit_nothing_and_leave_executor_usable() {
 }
 
 #[test]
+fn handler_can_bind_record_returned_by_pure_lookup() {
+    let source = r#"
+record Look { wash: F64; foot: F64; }
+fn look_for(cue: I64) -> Look {
+    match cue {
+        1 => Look { wash: 0.45; foot: 0.25; },
+        _ => Look { wash: 0.05; foot: 0.0; },
+    }
+}
+event go: Event<I64> = host::event();
+signal wash: Signal<F64> = 0.0;
+signal foot: Signal<F64> = 0.0;
+on go(cue) {
+    let look = look_for(cue);
+    wash.emit(look.wash);
+    foot.emit(look.foot);
+}
+"#;
+    let registry = fugue_lang_core::demo::fixture::registry();
+    let output = compile("handler-record", source, &registry);
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.expect("compiled graph");
+    let go = Endpoint::new("go", "out");
+    let wash = Endpoint::new("wash", "out");
+    let foot = Endpoint::new("foot", "out");
+    let mut exec = Executor::new(graph, &registry).expect("executor");
+    exec.observe(&wash).unwrap();
+    exec.observe(&foot).unwrap();
+    exec.start().unwrap();
+    exec.emit(&go, 1).unwrap();
+    assert_eq!(
+        exec.latest(&wash),
+        Some(&fugue_lang_core::ir::Value::F64(0.45))
+    );
+    assert_eq!(
+        exec.latest(&foot),
+        Some(&fugue_lang_core::ir::Value::F64(0.25))
+    );
+    exec.emit(&go, 0).unwrap();
+    assert_eq!(
+        exec.latest(&wash),
+        Some(&fugue_lang_core::ir::Value::F64(0.05))
+    );
+    assert_eq!(
+        exec.latest(&foot),
+        Some(&fugue_lang_core::ir::Value::F64(0.0))
+    );
+}
+
+#[test]
 #[ignore]
 fn handler_timings() {
     let (mut exec, go, count, _) = executor();
