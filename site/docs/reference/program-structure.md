@@ -28,6 +28,7 @@ digits or `_`.
 | `asset` | Declare a typed asset with a locator |
 | `clock` | Declare a logical clock |
 | `record` / `enum` | Declare elaboration-record and enum types |
+| `const` | Declare an immutable elaboration-time constant |
 | `fn` | Declare a first-order pure function |
 | `module` | Declare a reusable graph template |
 | `structure` | Declare a typed structural descriptor |

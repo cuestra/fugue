@@ -29,6 +29,9 @@ pub trait PureRegistry {
     fn enum_decls(&self) -> Vec<(String, crate::pure::ast::EnumDecl)> {
         Vec::new()
     }
+    fn const_decls(&self) -> Vec<(String, crate::pure::ast::ConstDecl)> {
+        Vec::new()
+    }
 }
 
 /// A checked typed handle to one source package export.
@@ -91,10 +94,19 @@ struct EnumDef {
 }
 
 #[derive(Clone, Debug)]
+struct ConstDef {
+    package: String,
+    ty: TypeExpr,
+    body: Expr,
+    span: Span,
+}
+
+#[derive(Clone, Debug)]
 struct World {
     records: BTreeMap<String, RecordDef>,
     functions: BTreeMap<String, FunctionDef>,
     enums: BTreeMap<String, EnumDef>,
+    consts: BTreeMap<String, ConstDef>,
 }
 
 fn build_world<R: PureRegistry + ?Sized>(registry: &R) -> World {
@@ -169,10 +181,24 @@ fn build_world<R: PureRegistry + ?Sized>(registry: &R) -> World {
             },
         );
     }
+    let mut consts = BTreeMap::new();
+    for (package, declaration) in registry.const_decls() {
+        let full = format!("{package}::{}", declaration.name);
+        consts.insert(
+            full,
+            ConstDef {
+                package: package.to_owned(),
+                ty: declaration.ty.clone(),
+                body: declaration.expr.clone(),
+                span: declaration.span,
+            },
+        );
+    }
     World {
         records,
         functions,
         enums,
+        consts,
     }
 }
 
@@ -281,7 +307,9 @@ pub fn value_bytes(value: &PureValue) -> usize {
 pub struct FunctionEnv {
     world: World,
     checked: BTreeMap<String, CheckedFunction>,
+    checked_consts: BTreeMap<String, (PureType, PureValue)>,
     checking: Vec<String>,
+    checking_consts: Vec<String>,
     sources: BTreeMap<String, std::sync::Arc<str>>,
     revision: u64,
     natives: BTreeMap<String, NativeFunction>,
@@ -292,7 +320,9 @@ impl FunctionEnv {
         Self {
             world: build_world(registry),
             checked: BTreeMap::new(),
+            checked_consts: BTreeMap::new(),
             checking: Vec::new(),
+            checking_consts: Vec::new(),
             sources: registry.sources().clone(),
             revision: registry.revision(),
             natives: BTreeMap::new(),
@@ -317,9 +347,16 @@ impl FunctionEnv {
         }
     }
 
-    /// Type-check every pure function declared by `package`.
+    /// Type-check every pure constant and function declared by `package`.
     pub fn check_package(&mut self, package: &str) -> Vec<PureError> {
         let prefix = format!("{package}::");
+        let const_keys = self
+            .world
+            .consts
+            .keys()
+            .filter(|key| key.starts_with(&prefix))
+            .cloned()
+            .collect::<Vec<_>>();
         let keys = self
             .world
             .functions
@@ -328,6 +365,11 @@ impl FunctionEnv {
             .cloned()
             .collect::<Vec<_>>();
         let mut errors = Vec::new();
+        for key in const_keys {
+            if let Err(error) = self.check_const(&key) {
+                errors.push(error);
+            }
+        }
         for key in keys {
             if let Err(error) = self.check_function(&key) {
                 errors.push(error);
@@ -336,16 +378,136 @@ impl FunctionEnv {
         errors
     }
 
-    /// Type-check every pure function in every registered package.
+    /// Type-check every pure constant and function in every registered package.
     pub fn check_all(&mut self) -> Vec<PureError> {
+        let const_keys = self.world.consts.keys().cloned().collect::<Vec<_>>();
         let keys = self.world.functions.keys().cloned().collect::<Vec<_>>();
         let mut errors = Vec::new();
+        for key in const_keys {
+            if let Err(error) = self.check_const(&key) {
+                errors.push(error);
+            }
+        }
         for key in keys {
             if let Err(error) = self.check_function(&key) {
                 errors.push(error);
             }
         }
         errors
+    }
+
+    fn lookup_const(&self, package: &str, name: &str) -> Result<String, PureError> {
+        if self.world.consts.contains_key(name) {
+            return Ok(name.to_owned());
+        }
+        let local = format!("{package}::{name}");
+        if self.world.consts.contains_key(&local) {
+            return Ok(local);
+        }
+        let matches = self
+            .world
+            .consts
+            .keys()
+            .filter(|key| key.rsplit("::").next() == Some(name))
+            .cloned()
+            .collect::<Vec<_>>();
+        match matches.as_slice() {
+            [only] => Ok(only.clone()),
+            [] => Err(error(
+                "E_PURE_UNKNOWN",
+                format!("unknown constant `{name}`"),
+                None,
+            )),
+            _ => Err(error(
+                "E_PURE_UNKNOWN",
+                format!(
+                    "ambiguous constant `{name}`; qualify it as one of {}",
+                    matches.join(", ")
+                ),
+                None,
+            )),
+        }
+    }
+
+    fn check_const(&mut self, key: &str) -> Result<(PureType, PureValue), PureError> {
+        if let Some(cached) = self.checked_consts.get(key) {
+            return Ok(cached.clone());
+        }
+        if self.checking_consts.iter().any(|name| name == key) {
+            return Err(error(
+                "E_PURE_RECURSION",
+                format!("recursive constant definition involving `{key}`"),
+                None,
+            ));
+        }
+        let definition =
+            self.world.consts.get(key).cloned().ok_or_else(|| {
+                error("E_PURE_UNKNOWN", format!("unknown constant `{key}`"), None)
+            })?;
+        let ty = self
+            .resolve_type(&definition.package, &definition.ty)
+            .map_err(|mut error| {
+                if error.function.is_none() {
+                    error.function = Some(key.to_owned());
+                }
+                if error.span.is_none() {
+                    error.span = Some(definition.span);
+                }
+                error
+            })?;
+        self.checking_consts.push(key.to_owned());
+        let body_result = {
+            let mut checker = Checker {
+                env: self,
+                package: definition.package.clone(),
+                function: key.to_owned(),
+                locals: BTreeMap::new(),
+            };
+            checker.check_expr(&definition.body, Some(&ty))
+        };
+        let body = match body_result {
+            Ok(body) => body,
+            Err(mut error) => {
+                if error.function.is_none() {
+                    error.function = Some(key.to_owned());
+                }
+                if error.span.is_none() {
+                    error.span = Some(definition.span);
+                }
+                self.checking_consts.pop();
+                return Err(error);
+            }
+        };
+        if body.ty != ty {
+            self.checking_consts.pop();
+            return Err(pure_error_for(
+                "E_PURE_TYPE",
+                format!(
+                    "constant `{key}` has type {} but its value is {}",
+                    ty.name(),
+                    body.ty.name()
+                ),
+                Some(definition.body.span()),
+                Some(key.to_owned()),
+            ));
+        }
+        let value = match self.eval_expression(&body, &BTreeMap::new(), &EvalLimits::default()) {
+            Ok(value) => value,
+            Err(mut error) => {
+                if error.function.is_none() {
+                    error.function = Some(key.to_owned());
+                }
+                if error.span.is_none() {
+                    error.span = Some(definition.span);
+                }
+                self.checking_consts.pop();
+                return Err(error);
+            }
+        };
+        self.checking_consts.pop();
+        self.checked_consts
+            .insert(key.to_owned(), (ty.clone(), value.clone()));
+        Ok((ty, value))
     }
 
     fn lookup_function(&self, package: &str, name: &str) -> Result<String, PureError> {
@@ -633,6 +795,23 @@ impl<'a> Checker<'a> {
         error
     }
 
+    fn const_expr(&mut self, key: &str, span: Span) -> Result<PureExpr, PureError> {
+        let (ty, value) = self.env.check_const(key).map_err(|mut error| {
+            if error.span.is_none() {
+                error.span = Some(span);
+            }
+            if error.function.is_none() {
+                error.function = Some(self.function.clone());
+            }
+            error
+        })?;
+        Ok(PureExpr {
+            ty,
+            kind: PureKind::Const(value),
+            span,
+        })
+    }
+
     fn literal_value(
         &self,
         literal: &Literal,
@@ -726,6 +905,13 @@ impl<'a> Checker<'a> {
                             span: *span,
                         });
                     }
+                    match self.env.lookup_const(&self.package, name) {
+                        Ok(key) => return self.const_expr(&key, *span),
+                        Err(error) if error.message.starts_with("unknown constant") => {}
+                        Err(error) => {
+                            return Err(self.error(error.code, error.message, *span));
+                        }
+                    }
                     return Err(self.error(
                         "E_PURE_UNKNOWN",
                         format!("unknown pure value `{name}`"),
@@ -733,19 +919,41 @@ impl<'a> Checker<'a> {
                     ));
                 }
                 let base_name = &segments[0];
-                let Some(base_ty) = self.locals.get(base_name).cloned() else {
-                    return Err(self.error(
-                        "E_PURE_UNKNOWN",
-                        format!("unknown pure value `{base_name}`"),
-                        *span,
-                    ));
-                };
-                let mut expr = PureExpr {
-                    ty: base_ty,
-                    kind: PureKind::Var(base_name.clone()),
-                    span: *span,
-                };
-                for field_name in &segments[1..] {
+                let (mut expr, fields_start) =
+                    if let Some(base_ty) = self.locals.get(base_name).cloned() {
+                        (
+                            PureExpr {
+                                ty: base_ty,
+                                kind: PureKind::Var(base_name.clone()),
+                                span: *span,
+                            },
+                            1,
+                        )
+                    } else if segments.len() >= 2
+                        && self
+                            .env
+                            .world
+                            .consts
+                            .contains_key(&format!("{}::{}", segments[0], segments[1]))
+                    {
+                        let key = format!("{}::{}", segments[0], segments[1]);
+                        (self.const_expr(&key, *span)?, 2)
+                    } else {
+                        match self.env.lookup_const(&self.package, base_name) {
+                            Ok(key) => (self.const_expr(&key, *span)?, 1),
+                            Err(error) if error.message.starts_with("unknown constant") => {
+                                return Err(self.error(
+                                    "E_PURE_UNKNOWN",
+                                    format!("unknown pure value `{base_name}`"),
+                                    *span,
+                                ));
+                            }
+                            Err(error) => {
+                                return Err(self.error(error.code, error.message, *span));
+                            }
+                        }
+                    };
+                for field_name in &segments[fields_start..] {
                     if matches!(expr.ty, PureType::Asset(_))
                         && matches!(field_name.as_str(), "kind" | "locator")
                     {
@@ -1635,6 +1843,8 @@ impl<'a> Checker<'a> {
             "list.length" => Some("list.length"),
             "list.is_empty" => Some("list.is_empty"),
             "list.append" => Some("list.append"),
+            "list.get" => Some("list.get"),
+            "list.get_or" => Some("list.get_or"),
             "list.find_with" => Some("list.find_with"),
             "list.filter_with" => Some("list.filter_with"),
             "list.fold_with" => Some("list.fold_with"),
@@ -1643,6 +1853,7 @@ impl<'a> Checker<'a> {
             "option.is_some" => Some("option.is_some"),
             "option.is_none" => Some("option.is_none"),
             "option.value" => Some("option.value"),
+            "option.value_or" => Some("option.value_or"),
             "result.is_ok" => Some("result.is_ok"),
             "result.is_err" => Some("result.is_err"),
             "result.value" => Some("result.value"),
@@ -2191,6 +2402,45 @@ impl<'a> Checker<'a> {
                 };
                 (PureCallTarget::Builtin(builtin), vec![map, key], ty, None)
             }
+            "list.get" | "list.get_or" => {
+                expect_arity(if builtin == "list.get" { 2 } else { 3 })?;
+                let list = self.check_expr(&args[0].value, None)?;
+                let PureType::List(element) = &list.ty else {
+                    return Err(self.error("E_PURE_TYPE", "list lookup expects a list", span));
+                };
+                let element = (**element).clone();
+                let index = self.check_expr(&args[1].value, Some(&PureType::I64))?;
+                if index.ty != PureType::I64 {
+                    return Err(self.error("E_PURE_TYPE", "list index must be I64", args[1].span));
+                }
+                if builtin == "list.get" {
+                    (
+                        PureCallTarget::Builtin("list.get"),
+                        vec![list, index],
+                        PureType::Option(Box::new(element)),
+                        None,
+                    )
+                } else {
+                    let default = self.check_expr(&args[2].value, Some(&element))?;
+                    if default.ty != element {
+                        return Err(self.error(
+                            "E_PURE_TYPE",
+                            format!(
+                                "list.get_or default is {} but element is {}",
+                                default.ty.name(),
+                                element.name()
+                            ),
+                            args[2].span,
+                        ));
+                    }
+                    (
+                        PureCallTarget::Builtin("list.get_or"),
+                        vec![list, index, default],
+                        element,
+                        None,
+                    )
+                }
+            }
             "option.is_some" | "option.is_none" | "option.value" => {
                 expect_arity(1)?;
                 let value = self.check_expr(&args[0].value, None)?;
@@ -2203,6 +2453,32 @@ impl<'a> Checker<'a> {
                     PureType::Bool
                 };
                 (PureCallTarget::Builtin(builtin), vec![value], ty, None)
+            }
+            "option.value_or" => {
+                expect_arity(2)?;
+                let value = self.check_expr(&args[0].value, None)?;
+                let PureType::Option(inner) = &value.ty else {
+                    return Err(self.error("E_PURE_TYPE", "option operation expects Option", span));
+                };
+                let inner = (**inner).clone();
+                let fallback = self.check_expr(&args[1].value, Some(&inner))?;
+                if fallback.ty != inner {
+                    return Err(self.error(
+                        "E_PURE_TYPE",
+                        format!(
+                            "option.value_or default is {} but value is {}",
+                            fallback.ty.name(),
+                            inner.name()
+                        ),
+                        args[1].span,
+                    ));
+                }
+                (
+                    PureCallTarget::Builtin("option.value_or"),
+                    vec![value, fallback],
+                    inner,
+                    None,
+                )
             }
             "result.is_ok" | "result.is_err" | "result.value" | "result.error" => {
                 expect_arity(1)?;
@@ -2731,9 +3007,12 @@ impl FunctionEnv {
                 records: BTreeMap::new(),
                 functions: BTreeMap::new(),
                 enums: BTreeMap::new(),
+                consts: BTreeMap::new(),
             },
             checked,
+            checked_consts: BTreeMap::new(),
             checking: Vec::new(),
+            checking_consts: Vec::new(),
             sources: BTreeMap::new(),
             revision: 0,
             natives: BTreeMap::new(),
@@ -3961,12 +4240,28 @@ impl FunctionEnv {
             ("map.contains", [PureValue::Map(map), PureValue::String(key)]) => {
                 Ok(PureValue::Bool(map.contains_key(key)))
             }
+            ("list.get", [PureValue::List(list), PureValue::I64(index)]) => {
+                state.work(1, span)?;
+                let item = usize::try_from(*index)
+                    .ok()
+                    .and_then(|index| list.get(index));
+                Ok(PureValue::Option(item.cloned().map(Box::new)))
+            }
+            ("list.get_or", [PureValue::List(list), PureValue::I64(index), default]) => {
+                state.work(1, span)?;
+                let item = usize::try_from(*index)
+                    .ok()
+                    .and_then(|index| list.get(index));
+                Ok(item.cloned().unwrap_or_else(|| (**default).clone()))
+            }
             ("option.is_some", [PureValue::Option(value)]) => Ok(PureValue::Bool(value.is_some())),
             ("option.is_none", [PureValue::Option(value)]) => Ok(PureValue::Bool(value.is_none())),
             ("option.value", [PureValue::Option(Some(value))]) => Ok((**value).clone()),
             ("option.value", [PureValue::Option(None)]) => {
                 Err(state.error("E_PURE_OPTION", "option.value called on None", span))
             }
+            ("option.value_or", [PureValue::Option(Some(value)), _]) => Ok((**value).clone()),
+            ("option.value_or", [PureValue::Option(None), default]) => Ok((**default).clone()),
             ("result.is_ok", [PureValue::ResultOk(_)]) => Ok(PureValue::Bool(true)),
             ("result.is_ok", [PureValue::ResultErr(_)]) => Ok(PureValue::Bool(false)),
             ("result.is_err", [PureValue::ResultOk(_)]) => Ok(PureValue::Bool(false)),

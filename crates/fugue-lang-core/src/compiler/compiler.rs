@@ -104,6 +104,7 @@ pub struct PackageRegistry {
     source_files: BTreeMap<String, Vec<PackageSourceFile>>,
     source_functions: Vec<(String, FunctionDecl)>,
     source_enums: Vec<(String, crate::compiler::ast::EnumDecl)>,
+    source_consts: Vec<(String, crate::compiler::ast::ConstDecl)>,
     validators: Vec<ValidatorDeclaration>,
     revision: u64,
 }
@@ -123,6 +124,9 @@ impl crate::pure::PureRegistry for PackageRegistry {
     }
     fn enum_decls(&self) -> Vec<(String, crate::compiler::ast::EnumDecl)> {
         self.source_enums.clone()
+    }
+    fn const_decls(&self) -> Vec<(String, crate::compiler::ast::ConstDecl)> {
+        self.source_consts.clone()
     }
 }
 
@@ -186,6 +190,7 @@ impl PackageRegistry {
         self.source_records.retain(|(package, _)| package != name);
         self.source_functions.retain(|(package, _)| package != name);
         self.source_enums.retain(|(package, _)| package != name);
+        self.source_consts.retain(|(package, _)| package != name);
         self.validators
             .retain(|validator| validator.package != name);
         for item in parsed.items {
@@ -194,6 +199,7 @@ impl PackageRegistry {
                 Item::Module(module) => self.source_modules.push((name.to_owned(), module)),
                 Item::Record(record) => self.source_records.push((name.to_owned(), record)),
                 Item::Function(function) => self.source_functions.push((name.to_owned(), function)),
+                Item::Const(constant) => self.source_consts.push((name.to_owned(), constant)),
                 _ => {}
             }
         }
@@ -245,6 +251,14 @@ impl PackageRegistry {
         self.source_functions
             .iter()
             .map(|(package, function)| (package.as_str(), function))
+    }
+
+    pub(crate) fn const_decls(
+        &self,
+    ) -> impl Iterator<Item = (&str, &crate::compiler::ast::ConstDecl)> {
+        self.source_consts
+            .iter()
+            .map(|(package, constant)| (package.as_str(), constant))
     }
 
     /// Replace the validator declarations registered for one package.
@@ -618,6 +632,7 @@ struct Lowerer<'r> {
     elab_values: BTreeMap<String, ElabValue>,
     module_values: BTreeMap<String, ElabValue>,
     expand_values: BTreeMap<String, ElabValue>,
+    const_values: BTreeMap<String, ElabValue>,
     next_edge: u64,
     next_generated: u64,
     next_handler: u64,
@@ -677,6 +692,7 @@ impl<'r> Lowerer<'r> {
             elab_values: BTreeMap::new(),
             module_values: BTreeMap::new(),
             expand_values: BTreeMap::new(),
+            const_values: BTreeMap::new(),
             next_edge: 1,
             next_generated: 1,
             next_handler: 1,
@@ -686,11 +702,12 @@ impl<'r> Lowerer<'r> {
     }
 
     fn lower_program(&mut self, program: &Program) {
-        if program
-            .items
-            .iter()
-            .any(|item| matches!(item, Item::Function(_) | Item::Record(_)))
-        {
+        if program.items.iter().any(|item| {
+            matches!(
+                item,
+                Item::Function(_) | Item::Record(_) | Item::Enum(_) | Item::Const(_)
+            )
+        }) {
             let mut local = self.packages.clone();
             for item in &program.items {
                 match item {
@@ -700,6 +717,7 @@ impl<'r> Lowerer<'r> {
                     }
                     Item::Record(r) => local.source_records.push(("__program".into(), r.clone())),
                     Item::Enum(e) => local.source_enums.push(("__program".into(), e.clone())),
+                    Item::Const(c) => local.source_consts.push(("__program".into(), c.clone())),
                     _ => {}
                 }
             }
@@ -761,6 +779,15 @@ impl<'r> Lowerer<'r> {
                     {
                         self.add_record(&record, Some(&package));
                     }
+                    let package_consts = self
+                        .packages
+                        .const_decls()
+                        .filter(|(owner, _)| *owner == package)
+                        .map(|(_, constant)| constant.clone())
+                        .collect::<Vec<_>>();
+                    for constant in package_consts {
+                        self.register_const_value(&package, &constant);
+                    }
                     let module = ModuleName::new(import.path.join("::"));
                     if self
                         .graph
@@ -782,6 +809,13 @@ impl<'r> Lowerer<'r> {
                 }
                 Item::Node(_) => {}
                 Item::Record(_) => {}
+                Item::Const(constant) => {
+                    let package = self
+                        .current_package
+                        .clone()
+                        .unwrap_or_else(|| "__program".to_owned());
+                    self.register_const_value(&package, constant);
+                }
                 Item::Use(use_decl) => self.lower_use(use_decl),
                 Item::Clock(clock) => self.lower_clock(clock),
                 Item::Binding(binding) => self.lower_binding(binding),
@@ -805,6 +839,31 @@ impl<'r> Lowerer<'r> {
             if let Item::Structure(structure) = item {
                 self.lower_structure(structure);
             }
+        }
+    }
+
+    fn register_const_value(&mut self, package: &str, constant: &crate::compiler::ast::ConstDecl) {
+        let outer_package = self.current_package.replace(package.to_owned());
+        let value = self
+            .elab_type(&constant.ty)
+            .and_then(|ty| self.elab_value(&ty, &constant.expr, constant.span));
+        self.current_package = outer_package;
+        if let Some(value) = value {
+            self.const_values
+                .insert(format!("{}::{}", package, constant.name), value);
+        }
+    }
+
+    fn lookup_const_elab(&self, segments: &[String]) -> Option<&ElabValue> {
+        match segments {
+            [name] => {
+                let package = self.current_package.as_deref().unwrap_or("__program");
+                self.const_values
+                    .get(&format!("{package}::{name}"))
+                    .or_else(|| self.const_values.get(name))
+            }
+            [package, name] => self.const_values.get(&format!("{package}::{name}")),
+            _ => None,
         }
     }
 
@@ -2063,11 +2122,15 @@ impl<'r> Lowerer<'r> {
             },
             ElabType::Record(name) => {
                 if let Expr::Path { segments, .. } = expr
-                    && segments.len() == 1
                     && let Some(value) = self
-                        .elab_values
-                        .get(&segments[0])
-                        .or_else(|| self.module_values.get(&segments[0]))
+                        .lookup_const_elab(segments)
+                        .or_else(|| {
+                            (segments.len() == 1).then(|| {
+                                self.elab_values
+                                    .get(&segments[0])
+                                    .or_else(|| self.module_values.get(&segments[0]))
+                            })?
+                        })
                         .cloned()
                 {
                     return Some(value);
@@ -2076,11 +2139,15 @@ impl<'r> Lowerer<'r> {
             }
             ElabType::List(element) => {
                 if let Expr::Path { segments, .. } = expr
-                    && segments.len() == 1
                     && let Some(value) = self
-                        .elab_values
-                        .get(&segments[0])
-                        .or_else(|| self.module_values.get(&segments[0]))
+                        .lookup_const_elab(segments)
+                        .or_else(|| {
+                            (segments.len() == 1).then(|| {
+                                self.elab_values
+                                    .get(&segments[0])
+                                    .or_else(|| self.module_values.get(&segments[0]))
+                            })?
+                        })
                         .cloned()
                 {
                     return Some(value);
@@ -2786,19 +2853,32 @@ impl<'r> Lowerer<'r> {
             Expr::Literal { value, span } => {
                 self.literal_value(value, *span).map(|value| (value, *span))
             }
-            Expr::Path { segments, span, .. } if segments.len() == 1 => self
-                .constants
-                .get(&segments[0])
-                .cloned()
-                .or_else(|| match self.expand_values.get(&segments[0]) {
-                    Some(ElabValue::Scalar(value)) => Some(value.clone()),
-                    _ => None,
-                })
-                .or_else(|| match self.elab_values.get(&segments[0]) {
-                    Some(ElabValue::Scalar(value)) => Some(value.clone()),
-                    _ => None,
-                })
-                .map(|value| (value, *span)),
+            Expr::Path { segments, span, .. }
+                if segments.len() == 1 || self.lookup_const_elab(segments).is_some() =>
+            {
+                self.lookup_const_elab(segments)
+                    .and_then(|value| match value {
+                        ElabValue::Scalar(value) => Some(value.clone()),
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        if segments.len() != 1 {
+                            return None;
+                        }
+                        self.constants
+                            .get(&segments[0])
+                            .cloned()
+                            .or_else(|| match self.expand_values.get(&segments[0]) {
+                                Some(ElabValue::Scalar(value)) => Some(value.clone()),
+                                _ => None,
+                            })
+                            .or_else(|| match self.elab_values.get(&segments[0]) {
+                                Some(ElabValue::Scalar(value)) => Some(value.clone()),
+                                _ => None,
+                            })
+                    })
+                    .map(|value| (value, *span))
+            }
             Expr::Path { segments, span, .. } if segments.len() == 2 => {
                 let value = match self
                     .expand_values
@@ -5167,6 +5247,7 @@ fn item_span(item: &Item) -> Span {
         Item::Connection(value) => value.span,
         Item::Record(value) => value.span,
         Item::Enum(value) => value.span,
+        Item::Const(value) => value.span,
         Item::Structure(value) => value.span,
         Item::Handler(value) => value.span,
         Item::Module(value) => value.span,

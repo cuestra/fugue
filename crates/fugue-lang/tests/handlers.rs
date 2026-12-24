@@ -182,6 +182,67 @@ on go(cue) {
 }
 
 #[test]
+fn const_values_feed_handlers_signals_and_structures() {
+    let source = r#"
+record Look { wash: F64; foot: F64; }
+const PRESHOW: Look = Look { wash: 0.05; foot: 0.0; };
+const LOOKS: List<Look> = [
+    PRESHOW,
+    Look { wash: 0.45; foot: 0.25; },
+];
+const START: F64 = 0.05;
+fn look(cue: I64) -> Look { list.get_or(LOOKS, cue, PRESHOW) }
+event go: Event<I64> = host::event();
+signal wash: Signal<F64> = START;
+signal foot: Signal<F64> = 0.0;
+structure sheet: List<Look> = LOOKS;
+on go(cue) {
+    let picked = look(cue);
+    wash.emit(picked.wash);
+    foot.emit(picked.foot);
+}
+"#;
+    let registry = fugue_lang_core::demo::fixture::registry();
+    let output = compile("handler-const", source, &registry);
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let graph = output.graph.expect("compiled graph");
+    let stage = graph
+        .structures
+        .iter()
+        .find(|structure| structure.id == "sheet")
+        .expect("const-backed structure");
+    assert!(matches!(
+        &stage.value,
+        fugue_lang_core::ir::StructureValue::List(items) if items.len() == 2
+    ));
+    let go = Endpoint::new("go", "out");
+    let wash = Endpoint::new("wash", "out");
+    let foot = Endpoint::new("foot", "out");
+    let mut exec = Executor::new(graph, &registry).expect("executor");
+    exec.observe(&wash).unwrap();
+    exec.observe(&foot).unwrap();
+    exec.start().unwrap();
+    assert_eq!(
+        exec.latest(&wash),
+        Some(&fugue_lang_core::ir::Value::F64(0.05))
+    );
+    exec.emit(&go, 1).unwrap();
+    assert_eq!(
+        exec.latest(&wash),
+        Some(&fugue_lang_core::ir::Value::F64(0.45))
+    );
+    assert_eq!(
+        exec.latest(&foot),
+        Some(&fugue_lang_core::ir::Value::F64(0.25))
+    );
+    exec.emit(&go, 5).unwrap();
+    assert_eq!(
+        exec.latest(&wash),
+        Some(&fugue_lang_core::ir::Value::F64(0.05))
+    );
+}
+
+#[test]
 #[ignore]
 fn handler_timings() {
     let (mut exec, go, count, _) = executor();

@@ -27,7 +27,7 @@ implemented in the compiler and CLI.
 | Source and diagnostics | UTF-8 source, `//` line comments, span-preserving lexer and recursive-descent parser, resolver, graph lowering, IR validation, formatter and LSP |
 | Types and values | `Bool`, `I64`, `F64`, `String`, `Unit`, `Duration`, `Signal<T>` and `Event<T>` over supported scalars |
 | Reactive graph | Nodes and placement, signal bindings, connections, pure operator calls, scalar `F64` arithmetic, `demo.*` and `math.*` operators, clocks and edge policies |
-| Composition | Modules with parameters, ports, private state and handlers; records with defaults; enums and exhaustive `match`; compile-time lists and `expand`; action values; structural descriptors |
+| Composition | Modules with parameters, ports, private state and handlers; records with defaults; enums and exhaustive `match` (including scalar literal patterns); top-level `const` values; compile-time lists and `expand`; action values; structural descriptors |
 | Events and effects | `demo.changes`, `time::after`, `time::every`, `host::event`, payload and unit handlers, guarded actions, typed effect actions and host-input writes |
 | Packages | Imports and `use` aliases, source package directories, `fugue.toml`, semver dependencies, `fugue.lock`, package validators, native modules and Cargo-backed hosts |
 | Timing and tests | `time::Sequence`, `time::Step`, scheduled actions, pure tests, timed virtual tests, effect assertions and temporal assertions |
