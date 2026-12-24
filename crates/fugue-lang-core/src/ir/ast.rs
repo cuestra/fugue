@@ -18,6 +18,7 @@ pub enum Item {
     Binding(Binding),
     Connection(Connection),
     Record(RecordDecl),
+    Const(ConstDecl),
     Structure(StructureDecl),
     Handler(HandlerDecl),
     Module(ModuleDecl),
@@ -95,6 +96,14 @@ pub struct Connection {
     pub placement: Option<String>,
     pub target: Expr,
     pub source: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConstDecl {
+    pub name: String,
+    pub ty: TypeExpr,
+    pub expr: Expr,
     pub span: Span,
 }
 

@@ -217,6 +217,83 @@ fn pick(value: Outcome) -> I64 { match value { 1 => 1, _ => 0 } }
 }
 
 #[test]
+fn constants_and_collection_lookups_work_in_pure_code() {
+    let registry = package(
+        r#"
+record Look { wash: F64; foot: F64; }
+const PRESHOW: Look = Look { wash: 0.05; foot: 0.0; };
+const LOOKS: List<Look> = [
+    PRESHOW,
+    Look { wash: 0.45; foot: 0.25; },
+    Look { wash: 1.0; foot: 0.85; },
+];
+const MAX_CUE: I64 = 2;
+fn look(cue: I64) -> Look { list.get_or(LOOKS, cue, PRESHOW) }
+fn wash(cue: I64) -> F64 { let picked = look(cue); picked.wash }
+fn foot(cue: I64) -> F64 { let picked = look(cue); picked.foot }
+fn maybe_wash(cue: I64) -> F64 {
+    let picked = option.value_or(list.get(LOOKS, cue), PRESHOW);
+    picked.wash
+}
+fn bounds() -> I64 { MAX_CUE }
+"#,
+    );
+    assert_eq!(
+        call(&registry, "wash", vec![PureValue::I64(1)]).unwrap(),
+        PureValue::F64(0.45)
+    );
+    assert_eq!(
+        call(&registry, "foot", vec![PureValue::I64(2)]).unwrap(),
+        PureValue::F64(0.85)
+    );
+    assert_eq!(
+        call(&registry, "wash", vec![PureValue::I64(99)]).unwrap(),
+        PureValue::F64(0.05)
+    );
+    assert_eq!(
+        call(&registry, "wash", vec![PureValue::I64(-1)]).unwrap(),
+        PureValue::F64(0.05)
+    );
+    assert_eq!(
+        call(&registry, "maybe_wash", vec![PureValue::I64(2)]).unwrap(),
+        PureValue::F64(1.0)
+    );
+    assert_eq!(
+        call(&registry, "maybe_wash", vec![PureValue::I64(7)]).unwrap(),
+        PureValue::F64(0.05)
+    );
+    assert_eq!(
+        call(&registry, "bounds", vec![]).unwrap(),
+        PureValue::I64(2)
+    );
+
+    let bad_type = package("const COUNT: I64 = \"many\";");
+    assert!(
+        pure::check_package(&bad_type, "m15")
+            .iter()
+            .any(|error| error.code == "E_PURE_TYPE"),
+        "{:?}",
+        pure::check_package(&bad_type, "m15")
+    );
+    let recursive = package("const A: I64 = B;\nconst B: I64 = A;");
+    assert!(
+        pure::check_package(&recursive, "m15")
+            .iter()
+            .any(|error| error.code == "E_PURE_RECURSION"),
+        "{:?}",
+        pure::check_package(&recursive, "m15")
+    );
+    let bad_index = package("fn pick(items: List<I64>) -> I64 { list.get_or(items, \"one\", 0) }");
+    assert!(
+        pure::check_package(&bad_index, "m15")
+            .iter()
+            .any(|error| error.code == "E_PURE_TYPE"),
+        "{:?}",
+        pure::check_package(&bad_index, "m15")
+    );
+}
+
+#[test]
 fn string_builtins_and_ordering_are_deterministic() {
     let registry = package(
         r#"

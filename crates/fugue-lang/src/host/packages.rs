@@ -1278,6 +1278,7 @@ fn module_names(files: &[CandidateFile]) -> Result<Vec<String>, String> {
                 match item {
                     Item::Module(module) => names.push(module.name),
                     Item::Record(record) => names.push(record.name),
+                    Item::Const(constant) => names.push(constant.name),
                     _ => {}
                 }
             }

@@ -155,6 +155,35 @@ fn cue_label(cue: I64) -> String {
   `Option` field as `Some(value)`.
 - `Result<T, E>` values use `Ok(value)` and `Err(value)`.
 
+## Constants
+
+Top-level `const` declarations bind immutable elaboration-time values. They are
+usable from pure functions, handler expressions, module parameters, signal
+initializers and `structure` values:
+
+```fugue
+record Look {
+    wash: F64;
+}
+
+const PRESHOW: Look = Look { wash: 0.05; };
+const LOOKS: List<Look> = [
+    PRESHOW,
+    Look { wash: 0.45; },
+];
+const START: F64 = 0.05;
+
+fn look(cue: I64) -> Look {
+    list.get_or(LOOKS, cue, PRESHOW)
+}
+```
+
+Constants are evaluated once during checking. They cannot call graph operators,
+clocks or effects; recursive constant definitions report `E_PURE_RECURSION` and
+type mismatches report `E_PURE_TYPE`. A constant used by a checked function is
+embedded in the graph's checked-function body and participates in deployment
+digests.
+
 ## Structures
 
 A `structure` declaration attaches a typed elaboration value to the graph as a

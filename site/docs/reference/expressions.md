@@ -172,17 +172,19 @@ are:
   `list.flat_map_with`, `list.flat_map_by`, `list.any`, `list.all`,
   `list.contains`, `list.distinct`, `list.group_by`, `list.first`,
   `list.last`, `list.length`, `list.is_empty`, `list.append`,
-  `list.filter_with`, `list.find_with`, `list.fold_with`, `list.index_by`,
-  `list.filter_map_with`
+  `list.get`, `list.get_or`, `list.filter_with`, `list.find_with`,
+  `list.fold_with`, `list.index_by`, `list.filter_map_with`
 - **Maps:** `map.keys`, `map.values`, `map.get`, `map.insert`, `map.contains`
 - **Options and results:** `option.is_some`, `option.is_none`,
-  `option.value`, `result.is_ok`, `result.is_err`, `result.value`,
-  `result.error`
+  `option.value`, `option.value_or`, `result.is_ok`, `result.is_err`,
+  `result.value`, `result.error`
 
 Collection callbacks are passed as function paths and are checked before
-evaluation. `String` comparisons use UTF-8 byte order; `string.length` counts
-UTF-8 bytes. `Option.value` on `None` and `result.value` on `Err` are evaluation
-errors (`E_PURE_OPTION`, `E_PURE_RESULT`).
+evaluation. `list.get` returns `None` for negative or out-of-range indexes;
+`list.get_or` returns its default for the same cases and `option.value_or`
+returns its fallback on `None`. `String` comparisons use UTF-8 byte order;
+`string.length` counts UTF-8 bytes. `Option.value` on `None` and `result.value`
+on `Err` are evaluation errors (`E_PURE_OPTION`, `E_PURE_RESULT`).
 
 Hosts can also register **native pure functions** with a qualified name, exact
 signature and resource bounds; a linked host may expose calls such as

@@ -1,7 +1,7 @@
 //! Recursive-descent parser for the core source grammar.
 
 use crate::compiler::ast::{
-    ActionStmt, Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl, Connection,
+    ActionStmt, Arg, AssetDecl, BinaryOp, Binding, BindingKind, ClockDecl, Connection, ConstDecl,
     ConstructField, DeployStmt, EnumDecl, EnumVariant, ExpandDecl, Expr, FunctionDecl,
     FunctionParam, HandlerDecl, HandlerStmt, ImportDecl, Item, Literal, LocalBinding, MatchArm,
     ModuleDecl, ModuleMember, ModuleParam, ModulePortDirection, NodeDecl, Pattern, Program,
@@ -163,6 +163,8 @@ impl Parser {
             Ok(Item::Record(self.parse_record()?))
         } else if self.eat_ident("enum") {
             Ok(Item::Enum(self.parse_enum()?))
+        } else if self.eat_ident("const") {
+            Ok(Item::Const(self.parse_const()?))
         } else if self.eat_ident("structure") {
             Ok(Item::Structure(self.parse_structure()?))
         } else if self.eat_ident("let") {
@@ -944,6 +946,22 @@ impl Parser {
             name,
             fields,
             span: start.join(self.previous_span()),
+        })
+    }
+
+    fn parse_const(&mut self) -> Result<ConstDecl, ParseError> {
+        let start = self.previous_span();
+        let name = self.expect_ident()?;
+        self.expect_punct(TokenKind::Colon)?;
+        let ty = self.parse_type()?;
+        self.expect_punct(TokenKind::Eq)?;
+        let expr = self.parse_expr()?;
+        let end = self.expect_semicolon()?;
+        Ok(ConstDecl {
+            name,
+            ty,
+            expr,
+            span: start.join(end),
         })
     }
 
