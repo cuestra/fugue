@@ -74,9 +74,9 @@ on EVENT[(payload)] {
 - The optional `(payload)` binds the event payload for the handler body. The
   payload is available to `let` bindings, conditions and action arguments.
 - `let` bindings are allowed only at the top of the handler, before action
-  statements. They may read the payload, committed module state, elaboration
-  constants and pure functions; they may not read graph signals, clocks or
-  effects (`E_PURE_EFFECT` / `E_PURE_TYPE`).
+  statements. They may read the payload, module parameters, committed module
+  state, elaboration constants and pure functions; they may not read graph
+  signals, clocks or effects (`E_PURE_EFFECT` / `E_PURE_TYPE`).
 - Statements after bindings are host-input writes, state updates, typed effect
   actions, `do name;` action references, or guarded `if` / `else if` / `else`
   blocks. Every branch is checked; only the selected branch evaluates.
