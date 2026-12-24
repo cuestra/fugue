@@ -48,7 +48,9 @@ let out = demo.clamp(c.result);
   exposes one of the module's graph outputs.
 - Module bodies are expanded in a local symbol scope with stable prefixed
   identity. Duplicate names, missing input/parameter arguments and wrong arity
-  are diagnosed.
+  are diagnosed. Module parameters are immutable pure locals in state
+  initializers and handler expressions, so a list parameter can drive a lookup
+  table defined by a show package.
 - Implemented module members include `input`, `output`, `state`, `let`,
   `signal`, `event`, `on`, `expand` and nested bindings/connections. Module
   placement propagation and conditional runtime topology are not implemented.

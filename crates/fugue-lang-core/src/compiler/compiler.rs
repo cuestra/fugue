@@ -631,6 +631,7 @@ struct Lowerer<'r> {
     constants: BTreeMap<String, Value>,
     elab_values: BTreeMap<String, ElabValue>,
     module_values: BTreeMap<String, ElabValue>,
+    module_pure_params: BTreeMap<String, (crate::pure::PureType, crate::pure::PureValue)>,
     expand_values: BTreeMap<String, ElabValue>,
     const_values: BTreeMap<String, ElabValue>,
     next_edge: u64,
@@ -691,6 +692,7 @@ impl<'r> Lowerer<'r> {
             constants: BTreeMap::new(),
             elab_values: BTreeMap::new(),
             module_values: BTreeMap::new(),
+            module_pure_params: BTreeMap::new(),
             expand_values: BTreeMap::new(),
             const_values: BTreeMap::new(),
             next_edge: 1,
@@ -2431,12 +2433,21 @@ impl<'r> Lowerer<'r> {
             );
             return;
         }
-        let empty = BTreeMap::new();
-        let transformed = self.transform_handler_expr(expr, &empty);
+        let param_locals = self
+            .module_pure_params
+            .iter()
+            .map(|(name, (ty, _))| (name.clone(), ty.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let param_values = self
+            .module_pure_params
+            .iter()
+            .map(|(name, (_, value))| (name.clone(), value.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let transformed = self.transform_handler_expr(expr, &param_locals);
         let checked = match self.pure.check_expression(
             "__handler",
             &format!("state {name}"),
-            empty.clone(),
+            param_locals,
             &transformed,
             Some(&pure_ty),
         ) {
@@ -2447,11 +2458,10 @@ impl<'r> Lowerer<'r> {
             }
         };
         self.add_pure_expression(&checked);
-        let initial = match self.pure.eval_expression(
-            &checked,
-            &BTreeMap::<String, crate::compiler::pure::PureValue>::new(),
-            &Default::default(),
-        ) {
+        let initial = match self
+            .pure
+            .eval_expression(&checked, &param_values, &Default::default())
+        {
             Ok(value) => value,
             Err(error) => {
                 self.error(error.code, error.message, error.span.unwrap_or(expr.span()));
@@ -2554,6 +2564,8 @@ impl<'r> Lowerer<'r> {
         let mut consumed = BTreeSet::new();
         let mut module_constants = BTreeMap::new();
         let mut module_values = BTreeMap::new();
+        let mut module_pure_params = BTreeMap::new();
+        let module_package = package.unwrap_or("__program");
         for parameter in &module.params {
             let Some(field) = fields.iter().find(|field| field.name == parameter.name) else {
                 self.error(
@@ -2581,6 +2593,11 @@ impl<'r> Lowerer<'r> {
                 );
                 continue;
             };
+            if let Some(pure_value) = elab_value_to_pure(&value)
+                && let Ok(pure_type) = self.pure.resolve_source_type(module_package, &parameter.ty)
+            {
+                module_pure_params.insert(parameter.name.clone(), (pure_type, pure_value));
+            }
             match value {
                 ElabValue::Scalar(value) => {
                     module_constants.insert(parameter.name.clone(), value);
@@ -2637,6 +2654,7 @@ impl<'r> Lowerer<'r> {
         let outer_constants = std::mem::take(&mut self.constants);
         let outer_elab = std::mem::take(&mut self.elab_values);
         let outer_values = std::mem::take(&mut self.module_values);
+        let outer_pure_params = std::mem::take(&mut self.module_pure_params);
         let outer_expand = std::mem::take(&mut self.expand_values);
         let outer_schedule_scope = std::mem::take(&mut self.schedule_scope);
         let outer_prefix = std::mem::take(&mut self.scope_prefix);
@@ -2652,6 +2670,7 @@ impl<'r> Lowerer<'r> {
         self.symbols = locals;
         self.constants = module_constants;
         self.module_values = module_values;
+        self.module_pure_params = module_pure_params;
         self.expand_values.clear();
         for member in &module.members {
             if let ModuleMember::State {
@@ -2714,6 +2733,7 @@ impl<'r> Lowerer<'r> {
         self.constants = outer_constants;
         self.elab_values = outer_elab;
         self.module_values = outer_values;
+        self.module_pure_params = outer_pure_params;
         self.expand_values = outer_expand;
         self.schedule_scope = outer_schedule_scope;
         self.scope_prefix = outer_prefix;
@@ -4442,6 +4462,27 @@ impl<'r> Lowerer<'r> {
                 state: info.id.clone(),
             });
         }
+        let mut bindings = Vec::new();
+        for (name, (ty, value)) in self.module_pure_params.clone() {
+            if locals.contains_key(&name) {
+                self.error(
+                    "E_DUPLICATE_BINDING",
+                    format!("module parameter `{name}` conflicts with a state or payload"),
+                    handler.span,
+                );
+                continue;
+            }
+            locals.insert(name.clone(), ty.clone());
+            bindings.push(HandlerBinding {
+                name: name.clone(),
+                ty: ty.clone(),
+                value: crate::pure::PureExpr {
+                    ty,
+                    kind: crate::pure::PureKind::Const(value),
+                    span: handler.span,
+                },
+            });
+        }
         if let Some(payload) = handler.payload.as_deref() {
             match pure_type_from_schema(&payload_schema) {
                 Some(ty) => {
@@ -4459,7 +4500,6 @@ impl<'r> Lowerer<'r> {
                 }
             }
         }
-        let mut bindings = Vec::new();
         for binding in &handler.bindings {
             if locals.contains_key(&binding.name) {
                 self.error(
@@ -5062,6 +5102,38 @@ fn schema_from_pure_type(ty: &crate::compiler::pure::PureType) -> Option<TypeSch
         PureType::String => Some(TypeSchema::String),
         PureType::Duration => Some(TypeSchema::Duration),
         _ => None,
+    }
+}
+
+fn elab_value_to_pure(value: &ElabValue) -> Option<crate::compiler::pure::PureValue> {
+    use crate::compiler::pure::PureValue;
+    match value {
+        ElabValue::Scalar(value) => match value {
+            Value::Unit => Some(PureValue::Unit),
+            Value::Bool(value) => Some(PureValue::Bool(*value)),
+            Value::I64(value) => Some(PureValue::I64(*value)),
+            Value::F64(value) => Some(PureValue::F64(*value)),
+            Value::String(value) => Some(PureValue::String(value.clone())),
+            Value::Duration(value) => Some(PureValue::Duration(*value)),
+        },
+        ElabValue::Action(_) => None,
+        ElabValue::Asset(asset) => Some(PureValue::Asset(asset.clone())),
+        ElabValue::Record { fields } => fields
+            .iter()
+            .map(|(name, value)| Some((name.clone(), elab_value_to_pure(value)?)))
+            .collect::<Option<BTreeMap<_, _>>>()
+            .map(PureValue::Record),
+        ElabValue::List(values) => values
+            .iter()
+            .map(elab_value_to_pure)
+            .collect::<Option<Vec<_>>>()
+            .map(PureValue::List),
+        ElabValue::Option(value) => match value {
+            None => Some(PureValue::Option(None)),
+            Some(value) => Some(PureValue::Option(Some(Box::new(elab_value_to_pure(
+                value,
+            )?)))),
+        },
     }
 }
 
