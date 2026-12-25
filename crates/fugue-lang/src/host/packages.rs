@@ -1231,10 +1231,10 @@ fn parse_validators(
         };
         validators.push(ValidatorDeclaration {
             package: package.to_owned(),
-            name: required("name").map_err(&at)?,
-            function: required("function").map_err(&at)?,
-            schema: optional("schema").map_err(&at)?,
-            asset: optional("asset").map_err(&at)?,
+            name: required("name").map_err(at)?,
+            function: required("function").map_err(at)?,
+            schema: optional("schema").map_err(at)?,
+            asset: optional("asset").map_err(at)?,
             order,
             source,
         });
