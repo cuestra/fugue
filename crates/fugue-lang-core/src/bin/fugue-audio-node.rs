@@ -4,14 +4,21 @@
 //! waits for the parent's lifecycle commands. The eventual audio output is
 //! reported through the lifecycle start report; no device is opened.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::net::SocketAddr;
 
+#[cfg(not(target_arch = "wasm32"))]
 use fugue_lang_core::clock::LeadBudget;
+#[cfg(not(target_arch = "wasm32"))]
 use fugue_lang_core::demo::scheduled::ScheduledAudioLifecycle;
+#[cfg(not(target_arch = "wasm32"))]
 use fugue_lang_core::dist::{NodeHost, QuicPeer, TlsFiles};
+#[cfg(not(target_arch = "wasm32"))]
 use fugue_lang_core::ir::{Epoch, NodeName};
+#[cfg(not(target_arch = "wasm32"))]
 use fugue_lang_core::media::AssetId;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut connect = None;
@@ -69,3 +76,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     host.run().await?;
     Ok(())
 }
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}

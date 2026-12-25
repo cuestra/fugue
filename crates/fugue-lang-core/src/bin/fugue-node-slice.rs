@@ -3,11 +3,15 @@
 //! It builds the shared diamond fixture, selects the requested node plan and
 //! dials the parent. This is a test harness binary, not the eventual CLI.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::net::SocketAddr;
 
+#[cfg(not(target_arch = "wasm32"))]
 use fugue_lang_core::dist::{NodeHost, QuicPeer, TlsFiles, fixture};
+#[cfg(not(target_arch = "wasm32"))]
 use fugue_lang_core::ir::{Epoch, NodeName};
 
+#[cfg(not(target_arch = "wasm32"))]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut connect = None;
@@ -56,3 +60,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     host.run().await?;
     Ok(())
 }
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}
