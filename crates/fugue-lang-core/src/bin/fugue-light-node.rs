@@ -4,16 +4,24 @@
 //! effects and sends them to the parent-provided UDP address. This is a test
 //! harness, not the eventual CLI.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::net::SocketAddr;
 
+#[cfg(not(target_arch = "wasm32"))]
 use fugue_lang_core::demo::fixture::{self, SACN_EFFECT_LABEL};
+#[cfg(not(target_arch = "wasm32"))]
 use fugue_lang_core::dist::{DistError, EffectRecord, NodeHost, QuicPeer, TlsFiles};
+#[cfg(not(target_arch = "wasm32"))]
 use fugue_lang_core::io::{SacnLevel, SacnSender};
+#[cfg(not(target_arch = "wasm32"))]
 use fugue_lang_core::ir::{Epoch, NodeName};
 
+#[cfg(not(target_arch = "wasm32"))]
 const CID: [u8; 16] = [0x4d; 16];
+#[cfg(not(target_arch = "wasm32"))]
 const SOURCE_NAME: &str = "fugue-light";
 
+#[cfg(not(target_arch = "wasm32"))]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut connect = None;
@@ -76,6 +84,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn send_effect(sender: &SacnSender, effect: &EffectRecord) -> Result<(), DistError> {
     if effect.label != SACN_EFFECT_LABEL {
         return Ok(());
@@ -98,6 +107,7 @@ fn send_effect(sender: &SacnSender, effect: &EffectRecord) -> Result<(), DistErr
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn field(effect: &EffectRecord, name: &str) -> Result<i64, DistError> {
     effect
         .payload
@@ -106,3 +116,6 @@ fn field(effect: &EffectRecord, name: &str) -> Result<i64, DistError> {
         .and_then(|(_, value)| value.as_i64())
         .ok_or_else(|| DistError::Protocol(format!("sACN effect lacks `{name}`")))
 }
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}
